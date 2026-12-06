@@ -55,10 +55,12 @@ The help is a section of the panel, not a popup: opening it gives the keys the r
 rule, taken from the list, and closing it gives them back. The panel itself does not move. It
 does not take over the keyboard: typing, moving and Enter still work while it is open, and Esc
 closes it before a second Esc quits. The footer says `Close esc` meanwhile. If the keys do not
-fit, the list keeps at least three lines and the last row of the help is
-`+N more · keyway pick --help`. A key row is cut with `…` when the panel is too narrow to hold
-it; `keyway pick --help` has the whole text. The arrow keys are in this list, not in the
-footer.
+fit, the list gives up rows down to one, so the selected host stays in sight, and then the help
+is paged: each page shows as many keys as fit, and its last row says where you are,
+`1/2 · f1 next`, or `2/2 · f1 closes` on the last page. `f1`, or `?` on an empty filter, shows
+the next page and closes the help after the last; Esc closes it from any page, and it always
+opens on the first. A key row is cut with `…` when the panel is too narrow to hold it;
+`keyway pick --help` has the whole text. The arrow keys are in this list, not in the footer.
 
 The list is top-down with the best match first and the selection on it, like fzf's
 `--layout=reverse`. The text cursor is always at the end of the query.
