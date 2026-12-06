@@ -13,7 +13,10 @@ repository = "https://github.com/PunGrumpy/keyway"
 unsafe_code = "forbid"
 
 [workspace.lints.clippy]
+dbg_macro = "deny"
 expect_used = "deny"
+print_stderr = "deny"
+print_stdout = "deny"
 unwrap_used = "deny"
 
 # Dependencies build at -O2 in tests too. The terminal-size sweep tests in
