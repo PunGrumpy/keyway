@@ -116,22 +116,9 @@ pub(crate) fn did_you_mean(query: &str) -> Option<String> {
     )
 }
 
-/// A query as a person can paste it after `keyway ls`: each word is left bare when it is only
-/// letters, digits and `-_.,:@%+=/`, and single-quoted otherwise.
+/// A query as a person can paste it after `keyway ls`, each word quoted for the shell.
 pub(crate) fn shell_words(query: &str) -> String {
-    query
-        .split_whitespace()
-        .map(shell_word)
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn shell_word(word: &str) -> String {
-    let bare = |c: char| c.is_ascii_alphanumeric() || "-_.,:@%+=/".contains(c);
-    if word.chars().all(bare) {
-        return word.to_owned();
-    }
-    format!("'{}'", word.replace('\'', "'\\''"))
+    keyway_core::shell_line(query.split_whitespace())
 }
 
 #[derive(Serialize)]
