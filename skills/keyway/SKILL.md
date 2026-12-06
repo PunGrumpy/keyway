@@ -84,7 +84,9 @@ spaces, on stdout and nothing else. stderr stays empty when the command succeeds
 `pick`, the command that connects, takes `--json` only with `--print`:
 `keyway --print --json --non-interactive -- <host>` prints the host's
 `{host, env, what, names}` and connects nothing.
-`--json` without `--print` is a usage error that exits 2. Its failures are `Error:` and `Fix:` lines on stderr, with the exit codes below.
+`--json` without `--print` is a usage error that exits 2.
+Under `--json`, with or without `--print`, a failure is one JSON line on stderr with a `reason`,
+as in [Errors](#errors), and the exit codes are below.
 
 - `ls`: `query`, `total`, `hosts` and `warnings`. Each entry of `hosts` has `host`, `env`, `what`
   and `names`. `total` counts every host in the config, not the matches. `env` and `what` are `""`
