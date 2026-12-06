@@ -466,25 +466,39 @@ fn the_docs_name_every_environment_variable() {
     }
 }
 
-#[test]
-fn the_docs_options_table_lists_every_visible_option() {
-    let docs = include_str!("../../../../docs/commands.md");
-    let documented: Vec<&str> = table_rows(docs, "| Option")
+/// Every way to spell an option that help shows: `--long`, then `-s` when it has one.
+fn visible_spellings() -> Vec<String> {
+    GLOBAL
         .iter()
-        .flat_map(|row| {
-            row[0]
-                .split(',')
-                .map(|spelling| spelling.trim().trim_matches('`'))
+        .chain(COMMANDS.iter().flat_map(|spec| spec.options))
+        .filter(|option| !option.hidden)
+        .flat_map(|option| {
+            std::iter::once(format!("--{}", option.long))
+                .chain(option.short.map(|short| format!("-{short}")))
         })
-        .collect();
-    let options = GLOBAL
-        .iter()
-        .chain(COMMANDS.iter().flat_map(|spec| spec.options));
-    for option in options.filter(|option| !option.hidden) {
+        .collect()
+}
+
+#[test]
+fn the_docs_options_table_is_the_visible_options() {
+    let docs = include_str!("../../../../docs/commands.md");
+    let spellings = visible_spellings();
+    let mut documented = Vec::new();
+    for row in table_rows(docs, "| Option") {
+        for spelling in row[0].split(',').map(|cell| cell.trim().trim_matches('`')) {
+            assert!(
+                spellings.iter().any(|known| known == spelling),
+                "the options table in docs/commands.md has a row for {spelling}, which spec.rs \
+                 does not have: {}",
+                row.join(" | ")
+            );
+            documented.push(spelling);
+        }
+    }
+    for spelling in &spellings {
         assert!(
-            documented.contains(&format!("--{}", option.long).as_str()),
-            "the options table in docs/commands.md lacks --{}",
-            option.long
+            documented.contains(&spelling.as_str()),
+            "the options table in docs/commands.md lacks {spelling}"
         );
     }
 }
@@ -551,7 +565,7 @@ fn the_error_example_in_the_docs_has_a_real_reason() {
 }
 
 #[test]
-fn the_docs_list_every_command_word() {
+fn the_docs_command_table_and_words_are_the_commands() {
     let docs = include_str!("../../../../docs/commands.md");
     let sentence: String = docs
         .lines()
@@ -564,6 +578,19 @@ fn the_docs_list_every_command_word() {
             sentence.contains(&format!("`{word}`")),
             "the command-words sentence in docs/commands.md lacks `{word}`"
         );
+    }
+    for row in table_rows(docs, "| Command") {
+        for word in row[0]
+            .split(',')
+            .filter_map(|cell| cell.trim().trim_matches('`').split_whitespace().next())
+        {
+            assert!(
+                spec::command(word).is_some(),
+                "the command table in docs/commands.md has a row for `{word}`, which spec.rs \
+                 does not have: {}",
+                row.join(" | ")
+            );
+        }
     }
     for spec in COMMANDS {
         let row = docs.lines().any(|line| {
