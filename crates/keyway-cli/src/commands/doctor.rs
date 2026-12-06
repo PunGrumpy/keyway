@@ -47,7 +47,7 @@ struct CheckView<'a> {
 
 /// Does not go through `CommandBase`, which fails without a home directory: that is one of the
 /// things to report.
-pub(crate) fn run(output: &Output, request: &Request) -> Result<u8, cli::Error> {
+pub(crate) fn run(output: &Output, request: &Request) -> Result<Exit, cli::Error> {
     let facts = gather(output, request.non_interactive);
     if let Config::Read { loaded, .. } = &facts.config
         && !request.json
@@ -63,12 +63,12 @@ pub(crate) fn run(output: &Output, request: &Request) -> Result<u8, cli::Error> 
             .and_then(|()| out.flush())
             .map_err(Error::Write)?;
     }
-    let code = if report.failed() {
+    let exit = if report.failed() {
         Exit::Error
     } else {
         Exit::Success
     };
-    Ok(code.code())
+    Ok(exit)
 }
 
 #[expect(

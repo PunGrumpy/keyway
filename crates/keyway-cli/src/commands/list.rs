@@ -45,7 +45,7 @@ struct View<'a> {
     warnings: Vec<WarningView>,
 }
 
-pub(crate) fn run(base: &CommandBase, request: &Request) -> Result<u8, cli::Error> {
+pub(crate) fn run(base: &CommandBase, request: &Request) -> Result<Exit, cli::Error> {
     let loaded = base.load()?;
     base.warn_all(&loaded.warnings);
     let Request {
@@ -69,7 +69,7 @@ pub(crate) fn run(base: &CommandBase, request: &Request) -> Result<u8, cli::Erro
     if human {
         output.log(&summary(rows.len(), total, query));
     }
-    let code = if rows.is_empty() {
+    let exit = if rows.is_empty() {
         Exit::NoMatch
     } else {
         Exit::Success
@@ -82,10 +82,10 @@ pub(crate) fn run(base: &CommandBase, request: &Request) -> Result<u8, cli::Erro
             warnings: loaded.warnings.iter().map(WarningView::of).collect(),
         };
         write_json(output.result(), &view).map_err(Error::Write)?;
-        return Ok(code.code());
+        return Ok(exit);
     }
     if rows.is_empty() {
-        return Ok(code.code());
+        return Ok(exit);
     }
     if human && output.human() {
         let table =
@@ -95,7 +95,7 @@ pub(crate) fn run(base: &CommandBase, request: &Request) -> Result<u8, cli::Erro
         write_rows(output.result(), &rows)
     }
     .map_err(Error::Write)?;
-    Ok(code.code())
+    Ok(exit)
 }
 
 fn summary(matched: usize, total: usize, query: &str) -> String {
