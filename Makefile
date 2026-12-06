@@ -1,6 +1,16 @@
-.PHONY: quality fmt toml lint deny test bench fix setup install
+.PHONY: quality all web fmt toml lint deny test bench fix setup install
 
 quality: fmt toml lint deny test
+
+all: quality web
+
+# What the CI web job runs after bun install. The diff names the files sync-version.ts writes, so
+# other uncommitted work does not fail it.
+web:
+	bun scripts/sync-version.ts && git diff --exit-code -- Cargo.toml Cargo.lock README.md
+	bun run check
+	bunx tsc --noEmit -p scripts
+	bunx turbo run build typecheck --filter=web
 
 fmt:
 	cargo fmt --check
