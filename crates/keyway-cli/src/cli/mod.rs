@@ -21,7 +21,7 @@ pub(crate) fn run(argv: impl IntoIterator<Item = OsString>) -> u8 {
     let json = args.global.json;
     let output = Output::new(args.global.no_color);
     match dispatch(args, &output) {
-        Ok(code) => code,
+        Ok(exit) => exit.code(),
         Err(error) => {
             match json.then(|| error.document().ok()).flatten() {
                 Some(document) => output.error_line(&document),
@@ -32,7 +32,7 @@ pub(crate) fn run(argv: impl IntoIterator<Item = OsString>) -> u8 {
     }
 }
 
-fn dispatch(args: Args, output: &Output) -> Result<u8, Error> {
+fn dispatch(args: Args, output: &Output) -> Result<Exit, Error> {
     let non_interactive = args.global.non_interactive;
     let json = args.global.json;
     match args.command? {
@@ -79,10 +79,10 @@ fn dispatch(args: Args, output: &Output) -> Result<u8, Error> {
     }
 }
 
-fn print(output: &Output, text: &str) -> Result<u8, Error> {
+fn print(output: &Output, text: &str) -> Result<Exit, Error> {
     let mut out = output.result();
     out.write_all(text.as_bytes())
         .and_then(|()| out.flush())
         .map_err(Error::Stdout)?;
-    Ok(Exit::Success.code())
+    Ok(Exit::Success)
 }

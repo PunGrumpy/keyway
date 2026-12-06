@@ -90,7 +90,7 @@ fn several(count: &usize, query: &str, refusal: &Refusal) -> String {
 
 /// Under `--print --json` the warnings are dropped: the document is one host, and stderr stays
 /// empty. `keyway ls --json` reports them.
-pub(crate) fn run(base: &CommandBase, query: &str, landing: Landing) -> Result<u8, cli::Error> {
+pub(crate) fn run(base: &CommandBase, query: &str, landing: Landing) -> Result<Exit, cli::Error> {
     let loaded = base.load()?;
     base.warn_all(&loaded.warnings);
     let surface = landing.finish().surface();
@@ -143,7 +143,7 @@ pub(crate) fn run(base: &CommandBase, query: &str, landing: Landing) -> Result<u
 
     match keyway_ui::run(&screen, &mut picker, &mut previews, surface) {
         Ok(Outcome::Pick(entry)) => land(base, &history, &entry, landing),
-        Ok(Outcome::Cancel) => Ok(Exit::Cancelled.code()),
+        Ok(Outcome::Cancel) => Ok(Exit::Cancelled),
         Ok(Outcome::NoMatch) => Err(cli::Error::NoMatch {
             query: picker.query().to_owned(),
             did_you_mean: did_you_mean(picker.query()),
@@ -160,7 +160,7 @@ fn land(
     history: &History,
     entry: &Entry,
     landing: Landing,
-) -> Result<u8, cli::Error> {
+) -> Result<Exit, cli::Error> {
     let printed = match landing {
         Landing::Connect => return connect(base, history, &entry.host),
         Landing::Print => {
@@ -174,7 +174,7 @@ fn land(
         }
     };
     printed.map_err(Error::Write)?;
-    Ok(Exit::Success.code())
+    Ok(Exit::Success)
 }
 
 fn remember(base: &CommandBase, history: &History, host: &Host) {
@@ -186,7 +186,7 @@ fn remember(base: &CommandBase, history: &History, host: &Host) {
 /// A fuzzy query or a single match hides which host it chose, so the command is said first.
 /// The host is recorded once ssh is found: exec does not return when it works, and a host
 /// ssh never started for is not a recent one.
-fn connect(base: &CommandBase, history: &History, host: &Host) -> Result<u8, cli::Error> {
+fn connect(base: &CommandBase, history: &History, host: &Host) -> Result<Exit, cli::Error> {
     let command = keyway_core::shell_line(keyway_core::command(host));
     base.output.log(&keyway_core::printable(&command));
     let ssh = Ssh::find().map_err(Error::Exec)?;

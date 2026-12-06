@@ -272,6 +272,10 @@ pub(crate) const ENVIRONMENT: &[Row] = &[
         "dumb: no color or bold, and the picker will not open",
     ),
     (
+        "COLUMNS",
+        "The width of help when stdout is not a terminal (80 if unset)",
+    ),
+    (
         "XDG_STATE_HOME",
         "An absolute path; recent hosts are kept in keyway/history under it (default ~/.local/state)",
     ),

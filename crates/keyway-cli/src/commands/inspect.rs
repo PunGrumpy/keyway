@@ -108,7 +108,7 @@ pub(crate) fn run(
     query: &str,
     json: bool,
     typed: &str,
-) -> Result<u8, cli::Error> {
+) -> Result<Exit, cli::Error> {
     let loaded = base.load()?;
     base.warn_all(&loaded.warnings);
     if !json {
@@ -163,7 +163,7 @@ pub(crate) fn run(
             .and_then(|()| io::Write::flush(&mut out))
             .map_err(Error::Write)?;
     }
-    Ok(Exit::Success.code())
+    Ok(Exit::Success)
 }
 
 fn render(entry: &Entry, preview: &Preview, command: &[&str], colors: ColorConfig) -> String {
