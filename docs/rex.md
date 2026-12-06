@@ -20,13 +20,17 @@ that defines one action, `keyway`.
 
 ## Install
 
-1. Install a keyway that has `--print` and `ls --recent` (0.1.0 or newer): `make install` puts
-   it in `~/.local/bin`. The palette needs both.
-2. Copy or link the file next to your `init.lua`:
+1. Install a keyway that has `--print` and `ls --recent` (0.1.0 or newer). The palette needs
+   both. This puts it in `~/.local/bin`:
 
-       ln -s "$PWD/integrations/rex/keyway.lua" ~/.config/rex/keyway.lua
+       curl -fsSL https://raw.githubusercontent.com/PunGrumpy/keyway/main/install.sh | sh
 
-   A copy works too; it does not follow later changes in the repository.
+2. Put the file next to your `init.lua`:
+
+       curl -fsSL https://raw.githubusercontent.com/PunGrumpy/keyway/main/integrations/rex/keyway.lua -o ~/.config/rex/keyway.lua
+
+   In a clone of the repository, link it instead, so it follows later changes:
+   `ln -s "$PWD/integrations/rex/keyway.lua" ~/.config/rex/keyway.lua`.
 3. Add to `~/.config/rex/init.lua`:
 
    ```lua
@@ -126,7 +130,7 @@ draws the picker on the layer's terminal and prints the picked host, then runs
 
 | Case | What you see |
 |------|--------------|
-| keyway is in none of the places above | An action error that lists where it looked; fix with `make install` or `paths.keyway` |
+| keyway is in none of the places above | An action error that lists where it looked; fix with the install command above or `paths.keyway` |
 | The config cannot be read, or has no hosts | An action error with keyway's message and `Fix:`; no palette opens |
 | You press Esc, or the palette times out | The palette closes; nothing else happens |
 | No Rex app is connected | An action error: open the Rex app and run the action again |
