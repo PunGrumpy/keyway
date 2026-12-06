@@ -49,7 +49,7 @@ Compare the count with the hosts you expect, and check `keyway ls <name>`. Then 
 - The name is a pattern. `Host *.corp` and `Host !web` are not hosts, so they are skipped; list
   a literal name on the `Host` line to get a row.
 - The file is hidden. Like ssh, an `Include` with a wildcard skips files that start with a dot.
-- The name is listed twice. A name listed twice makes one row.
+- The name already has a row. A second `Host web` line adds nothing.
 
 With no hosts at all the check fails:
 
