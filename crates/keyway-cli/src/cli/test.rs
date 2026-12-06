@@ -1113,33 +1113,46 @@ fn hidden_options_parse_but_stay_out_of_help() {
     }
 }
 
+/// An option with a row in `spec.rs` and no arm in `args.rs` is accepted and then ignored, so
+/// each spelling must parse and must change what runs.
 #[test]
-fn every_option_in_the_table_parses() {
+fn every_option_in_the_table_parses_and_does_something() {
     let spellings = |option: &spec::OptionSpec| {
         let mut words = vec![format!("--{}", option.long)];
         words.extend(option.short.map(|short| format!("-{short}")));
         words.extend(option.aliases.iter().map(|alias| (*alias).to_owned()));
         words
     };
-    let mut cases: Vec<Vec<String>> = GLOBAL
-        .iter()
-        .flat_map(spellings)
-        .map(|word| vec![word])
-        .collect();
-    for spec in COMMANDS {
-        for option in spec.options {
-            for word in spellings(option) {
-                cases.push(vec![spec.name.to_owned(), word]);
-            }
-        }
-    }
-    for args in cases {
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let parsed = command(&args);
+    for word in GLOBAL.iter().flat_map(spellings) {
+        let with = parse(argv(&[word.as_str()]));
         assert!(
-            !matches!(parsed, Err(UsageError::Option { .. })),
-            "{args:?} is in spec.rs but does not parse: {parsed:?}"
+            !matches!(with.command, Err(UsageError::Option { .. })),
+            "{word} is in spec.rs but does not parse: {with:?}"
         );
+        assert_ne!(
+            with,
+            parse(argv(&[])),
+            "{word} parses but changes nothing; give it an arm in args.rs"
+        );
+    }
+    for spec in COMMANDS {
+        let mut base = vec![spec.name];
+        if spec.arguments.iter().any(|argument| argument.required) {
+            base.push("consul");
+        }
+        for word in spec.options.iter().flat_map(spellings) {
+            let args: Vec<&str> = base.iter().copied().chain([word.as_str()]).collect();
+            let with = command(&args);
+            assert!(
+                !matches!(with, Err(UsageError::Option { .. })),
+                "{args:?} is in spec.rs but does not parse: {with:?}"
+            );
+            assert_ne!(
+                with,
+                command(&base),
+                "{args:?} parses but changes nothing; give it an arm in args.rs"
+            );
+        }
     }
 }
 
