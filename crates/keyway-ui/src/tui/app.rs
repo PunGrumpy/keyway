@@ -9,7 +9,7 @@ use super::plan::Space;
 use super::screen::Screen;
 use super::terminal::Tty;
 
-const BUSY_POLL: Duration = Duration::from_millis(15);
+const BUSY_POLL: Duration = Duration::from_millis(4);
 const IDLE_POLL: Duration = Duration::from_secs(3600);
 
 /// Draws on `surface` and leaves its alternate screen before returning: `exec` or the printed
