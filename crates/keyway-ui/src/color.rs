@@ -101,8 +101,14 @@ impl ColorConfig {
         self.paint(self.attributes, "2", "22", text)
     }
 
-    pub fn cyan(self, text: &str) -> String {
+    /// Something to type: a command name, a flag, an example. Cyan, as in the picker's help.
+    pub fn command(self, text: &str) -> String {
         self.paint(self.color, "36", "39", text)
+    }
+
+    /// The `Error:` label: bold red, or bold where there is no hue.
+    pub fn error_label(self, text: &str) -> String {
+        self.bold(&self.red(text))
     }
 
     pub fn red(self, text: &str) -> String {
@@ -179,12 +185,28 @@ mod tests {
         assert_eq!(reason.words(), words);
     }
 
+    #[test_case(true, false, "\x1b[36ma\x1b[39m", "\x1b[1m\x1b[31ma\x1b[39m\x1b[22m"; "colour on")]
+    #[test_case(true, true, "a", "\x1b[1ma\x1b[22m"; "attributes only")]
+    #[test_case(false, false, "a", "a"; "off")]
+    fn roles_paint_what_the_stream_allows(
+        is_terminal: bool,
+        no_color_flag: bool,
+        command: &str,
+        error_label: &str,
+    ) {
+        let colors = ColorConfig::new(is_terminal, no_color_flag, &vars(&[]));
+        assert_eq!(
+            (colors.command("a"), colors.error_label("a")),
+            (command.to_owned(), error_label.to_owned())
+        );
+    }
+
     #[test]
     fn styles_wrap_the_text_only_where_the_stream_allows_them() {
         let all = ColorConfig::new(true, false, &vars(&[]));
         assert_eq!(all.bold("a"), "\x1b[1ma\x1b[22m");
         assert_eq!(all.dim("a"), "\x1b[2ma\x1b[22m");
-        assert_eq!(all.cyan("a"), "\x1b[36ma\x1b[39m");
+        assert_eq!(all.command("a"), "\x1b[36ma\x1b[39m");
         assert_eq!(all.gray("a"), "\x1b[90ma\x1b[39m");
         assert_eq!(all.red("a"), "\x1b[31ma\x1b[39m");
         assert_eq!(all.yellow("a"), "\x1b[33ma\x1b[39m");
@@ -192,7 +214,7 @@ mod tests {
 
         let no_hue = ColorConfig::new(true, true, &vars(&[]));
         assert_eq!(no_hue.bold("a"), "\x1b[1ma\x1b[22m");
-        assert_eq!(no_hue.cyan("a"), "a");
+        assert_eq!(no_hue.command("a"), "a");
         assert_eq!(no_hue.gray("a"), "a");
         assert_eq!(no_hue.red("a"), "a");
 
@@ -200,7 +222,7 @@ mod tests {
         for text in [
             pipe.bold("a"),
             pipe.dim("a"),
-            pipe.cyan("a"),
+            pipe.command("a"),
             pipe.gray("a"),
         ] {
             assert_eq!(text, "a");

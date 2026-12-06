@@ -108,14 +108,34 @@ pub fn error_text(
     fix: Option<&str>,
     docs: Option<&str>,
 ) -> String {
-    let mut text = format!("{} {why}\n", colors.red("Error:"));
+    let mut text = format!("{} {why}\n", colors.error_label("Error:"));
     if let Some(fix) = fix {
-        text.push_str(&format!("{} {fix}\n", colors.bold("Fix:")));
+        text.push_str(&format!("{} {}\n", colors.bold("Fix:"), typed(colors, fix)));
     }
     if let Some(docs) = docs {
         text.push_str(&format!("{} {docs}\n", colors.bold("Learn More:")));
     }
     text
+}
+
+/// `text` with each backticked span painted as something to type. The backticks stay, so only
+/// the colour differs from the plain text. An unpaired backtick leaves the whole text plain.
+fn typed(colors: ColorConfig, text: &str) -> String {
+    if !text.matches('`').count().is_multiple_of(2) {
+        return text.to_owned();
+    }
+    let parts: Vec<String> = text
+        .split('`')
+        .enumerate()
+        .map(|(index, part)| {
+            if index % 2 == 1 {
+                colors.command(part)
+            } else {
+                part.to_owned()
+            }
+        })
+        .collect();
+    parts.join("`")
 }
 
 fn reported(size: io::Result<(u16, u16)>) -> Option<(u16, u16)> {
@@ -175,6 +195,8 @@ impl Write for Stdout {
 
 #[cfg(test)]
 mod tests {
+    use test_case::test_case;
+
     use super::*;
 
     fn vars<'a>(set: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
@@ -199,8 +221,18 @@ mod tests {
         let colors = ColorConfig::new(true, false, &vars(&[]));
         assert_eq!(
             error_text(colors, &"why", Some("do this"), Some("u")),
-            "\x1b[31mError:\x1b[39m why\n\x1b[1mFix:\x1b[22m do this\n\x1b[1mLearn More:\x1b[22m u\n"
+            "\x1b[1m\x1b[31mError:\x1b[39m\x1b[22m why\n\x1b[1mFix:\x1b[22m do this\n\x1b[1mLearn More:\x1b[22m u\n"
         );
+    }
+
+    #[test_case("run `keyway ls`.", "run `\x1b[36mkeyway ls\x1b[39m`."; "one command")]
+    #[test_case("`a` or `b`", "`\x1b[36ma\x1b[39m` or `\x1b[36mb\x1b[39m`"; "two commands")]
+    #[test_case("no command", "no command"; "nothing to paint")]
+    #[test_case("a `b", "a `b"; "an unpaired backtick paints nothing")]
+    fn a_fix_paints_what_to_type(fix: &str, painted: &str) {
+        let colors = ColorConfig::new(true, false, &vars(&[]));
+        assert_eq!(typed(colors, fix), painted);
+        assert_eq!(typed(ColorConfig::none(), fix), fix);
     }
 
     #[test]
