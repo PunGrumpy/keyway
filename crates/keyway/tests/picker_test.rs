@@ -185,6 +185,37 @@ fn enter_says_which_host_runs_under_the_command_then_ssh_starts_on_a_cooked_term
 }
 
 #[test]
+fn a_pasted_newline_filters_and_only_a_typed_enter_connects() {
+    let mut session = started();
+    let on = String::from_utf8_lossy(&session.output()).into_owned();
+    assert!(
+        on.contains("\x1b[?2004h"),
+        "the picker asks for marked pastes"
+    );
+    session.send("\x1b[200~lab-a\r\n\x1b[201~");
+    let frame = session.wait_for("the pasted query, resolved", |frame| {
+        one_match(frame) && resolved(frame) && frame.cursor == prompt_at(80, 5)
+    });
+    assert!(frame.alternate, "the picker is still open: {frame}");
+    assert!(line(&frame, 0).contains("lab-a"), "{frame}");
+    let output = String::from_utf8_lossy(&session.output()).into_owned();
+    assert!(!output.contains("ssh --"), "no ssh connected: {frame}");
+    session.send("\r");
+    assert_eq!(session.exit(), Exit::Code(0));
+    let off = String::from_utf8_lossy(&session.output()).into_owned();
+    assert!(
+        off.rfind("\x1b[?2004l") > off.rfind("\x1b[?2004h"),
+        "the shell gets plain pastes back"
+    );
+    let frame = session.frame();
+    assert_eq!(
+        frame.rows[3..6],
+        ["> ssh -- lab-a", "COOKED", "ssh -- lab-a"],
+        "{frame}"
+    );
+}
+
+#[test]
 fn a_query_with_one_match_says_which_host_runs_before_ssh_starts() {
     let mut options = Options::new("ui");
     options.shell = &["$ keyway lab-a"];
@@ -598,7 +629,7 @@ fn a_picker_killed_with_the_help_open_gives_the_screen_back_too() {
 }
 
 /// A question would stall on a terminal that never answers, as this pty does not. The only modes
-/// set are the cursor, synchronized updates and the alternate screen.
+/// set are the cursor, synchronized updates, bracketed paste and the alternate screen.
 #[test]
 fn the_picker_never_asks_the_terminal_anything_or_sets_a_mode_of_its_own() {
     let mut session = started();
@@ -627,7 +658,7 @@ fn the_picker_never_asks_the_terminal_anything_or_sets_a_mode_of_its_own() {
             let numbers = |body: &[u8]| body.iter().all(|b| b.is_ascii_digit() || *b == b';');
             let ok = match end {
                 b'A' | b'B' | b'C' | b'D' | b'G' | b'H' | b'J' | b'K' | b'm' => numbers(body),
-                b'h' | b'l' => [&b"?25"[..], b"?2026", b"?1049"].contains(&body),
+                b'h' | b'l' => [&b"?25"[..], b"?2026", b"?2004", b"?1049"].contains(&body),
                 _ => false,
             };
             assert!(
