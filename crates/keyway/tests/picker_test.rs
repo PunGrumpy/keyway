@@ -727,17 +727,18 @@ fn doctor_on_a_terminal_sees_its_size_and_colour_and_notes_a_host_named_doctor()
         frame.rows[1], "> NOTE: \"doctor\" is also a host. Connect with `keyway pick doctor`.",
         "{frame}"
     );
-    assert_eq!(frame.rows[2], "[doctor] ok=5 warn=0 fail=0", "{frame}");
+    assert!(frame.rows[2].starts_with("  ✓ config     read "), "{frame}");
     assert!(
         frame.has(
-            "[ok] terminal: 300x24, TERM=xterm-256color, colour on (stdout is a terminal); the picker can open here"
+            "  ✓ terminal   300x24, TERM=xterm-256color, colour on (stdout is a terminal); the picker can open here"
         ),
         "{frame}"
     );
     assert!(
-        frame.has("[ok] resolve: ssh -G answered for doctor in "),
+        frame.has("  ✓ resolve    ssh -G answered for doctor in "),
         "{frame}"
     );
+    assert_eq!(frame.rows[8], "  5 ok · 0 warnings · 0 failed", "{frame}");
     let bytes = String::from_utf8_lossy(&session.output()).into_owned();
     assert!(
         bytes.contains("\x1b[38;5;245m>\x1b[39m"),

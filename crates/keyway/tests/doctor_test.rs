@@ -1,8 +1,12 @@
 mod common;
+#[path = "common/pty.rs"]
+#[allow(dead_code)]
+mod pty;
 
 use assert_cmd::assert::Assert;
 use common::{fixtures, keyway, stderr};
 use insta::assert_snapshot;
+use pty::{Exit, Options, Session};
 use serde_json::Value;
 use test_case::test_case;
 
@@ -293,4 +297,45 @@ fn a_host_named_doctor_is_reached_with_pick_or_double_dash_and_doctor_still_chec
         "",
         "the note about a host named doctor is for a terminal"
     );
+}
+
+#[test_case(80; "80 columns")]
+#[test_case(50; "50 columns")]
+fn a_terminal_gets_a_checklist_that_fits_its_width(cols: u16) {
+    let mut options = Options::new("broken");
+    options.cols = cols;
+    options.term = "dumb";
+    options.args = &["doctor"];
+    let mut session = Session::start(options);
+    assert_eq!(session.exit(), Exit::Code(2), "{}", session.frame());
+    let output = String::from_utf8_lossy(&session.output()).into_owned();
+    assert!(
+        !output.contains('\x1b'),
+        "TERM=dumb gets no escapes: {output:?}"
+    );
+    let lines: Vec<&str> = output
+        .lines()
+        .map(|line| line.trim_end_matches('\r'))
+        .collect();
+    for line in &lines {
+        assert!(
+            line.chars().count() <= usize::from(cols),
+            "{cols}: {line:?}"
+        );
+    }
+    for start in [
+        "  ✓ config     read",
+        "  ✓ hosts      1 host, ",
+        "  ✓ ssh        OpenSSH_9.6p1",
+        "  ✗ resolve    ssh -G failed for stg-broken:",
+        "      Fix  run `keyway inspect stg-broken`",
+        "  ! terminal   ",
+    ] {
+        assert!(
+            lines.iter().any(|line| line.starts_with(start)),
+            "{start:?} in:\n{output}"
+        );
+    }
+    assert_eq!(lines.last(), Some(&"  3 ok · 1 warning · 1 failed"));
+    assert!(!output.contains("[doctor]"), "the log format is for pipes");
 }

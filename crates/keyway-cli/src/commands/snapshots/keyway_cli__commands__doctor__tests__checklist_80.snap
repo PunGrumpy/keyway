@@ -1,0 +1,19 @@
+---
+source: crates/keyway-cli/src/commands/doctor.rs
+expression: text
+---
+  ✓ config     read /home/me/.ssh/config and 2 included files
+  ✓ hosts      29 hosts, 24 with an ENV label, 17 with a WHAT comment
+  ! include    /home/me/.ssh/config.d/9-late.conf: skipped, include cycle
+      Fix  remove the Include that points back
+  ✓ ssh        OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+  ✗ resolve    ssh -G failed for stg-broken:
+               /home/me/.ssh/config.d/10-staging.conf line 6: Bad configuration
+               option: bogus
+      Fix  run `keyway inspect stg-broken` for ssh's full answer
+  ! terminal   120x30, TERM=dumb, colour off (TERM=dumb); the picker cannot draw
+               on TERM=dumb
+      Fix  set `TERM` to your terminal's type, such as `xterm-256color`; `keyway
+           <query>` still connects when one host matches
+
+  3 ok · 2 warnings · 1 failed
