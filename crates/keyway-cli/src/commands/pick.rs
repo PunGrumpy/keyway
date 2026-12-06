@@ -1,7 +1,9 @@
 use std::io::{self, Write};
 use std::time::SystemTime;
 
-use keyway_core::{Entry, Finish, History, Host, Outcome, Picker, Previews, Refusal, Resolution};
+use keyway_core::{
+    Entry, Finish, History, Host, Outcome, Picker, Previews, Refusal, Resolution, Ssh,
+};
 use keyway_ui::Screen;
 
 use super::{CommandBase, HostView, did_you_mean, interaction, spawn_fix, with_query, write_json};
@@ -155,24 +157,35 @@ fn land(
     entry: &Entry,
     landing: Landing,
 ) -> Result<u8, cli::Error> {
-    if let Err(error) = history.record(&entry.host, SystemTime::now()) {
-        base.output.warn(&error);
-    }
     let printed = match landing {
-        Landing::Connect => return exec(base, &entry.host),
+        Landing::Connect => return connect(base, history, &entry.host),
         Landing::Print => {
+            remember(base, history, &entry.host);
             let mut out = base.output.result();
             writeln!(out, "{}", entry.host).and_then(|()| out.flush())
         }
-        Landing::PrintJson => write_json(base.output.result(), &HostView::of(entry)),
+        Landing::PrintJson => {
+            remember(base, history, &entry.host);
+            write_json(base.output.result(), &HostView::of(entry))
+        }
     };
     printed.map_err(Error::Write)?;
     Ok(Exit::Success.code())
 }
 
+fn remember(base: &CommandBase, history: &History, host: &Host) {
+    if let Err(error) = history.record(host, SystemTime::now()) {
+        base.output.warn(&error);
+    }
+}
+
 /// A fuzzy query or a single match hides which host it chose, so the command is said first.
-fn exec(base: &CommandBase, host: &Host) -> Result<u8, cli::Error> {
+/// The host is recorded once ssh is found: exec does not return when it works, and a host
+/// ssh never started for is not a recent one.
+fn connect(base: &CommandBase, history: &History, host: &Host) -> Result<u8, cli::Error> {
     let command = keyway_core::shell_line(keyway_core::command(host));
     base.output.log(&keyway_core::printable(&command));
-    Err(Error::Exec(keyway_core::exec(host)).into())
+    let ssh = Ssh::find().map_err(Error::Exec)?;
+    remember(base, history, host);
+    Err(Error::Exec(ssh.exec(host)).into())
 }

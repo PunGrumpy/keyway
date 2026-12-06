@@ -57,6 +57,7 @@ fn events(
                         return Ok(outcome);
                     }
                 }
+                Event::Paste(text) => picker.paste(&text),
                 Event::Resize(cols, rows) => *space = Space::reported(cols, rows),
                 _ => {}
             }

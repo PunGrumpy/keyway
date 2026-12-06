@@ -23,4 +23,4 @@ pub use panel::{Panel, panel};
 pub use picker::{Key, Outcome, Picker, Resolution, Row, Run, View};
 pub use preview::{Previews, Slot};
 pub use shell::{shell_command, shell_line};
-pub use ssh::{Preview, ResolveError, Route, command, exec, resolve, version as ssh_version};
+pub use ssh::{Preview, ResolveError, Route, Ssh, command, resolve, version as ssh_version};

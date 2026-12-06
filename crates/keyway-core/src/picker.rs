@@ -1,7 +1,7 @@
 use std::mem;
 use std::ops::Range;
 
-use crate::config::{Entry, Host};
+use crate::config::{Entry, Host, printable};
 use crate::history::Recents;
 use crate::rank::{Match, Ranker};
 use crate::window::{scroll_to_show, shown};
@@ -16,7 +16,8 @@ pub struct Picker {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Key {
-    /// A printable character, typed or pasted (Shift folded in).
+    /// A typed character (Shift folded in). A control character here is ignored; a paste goes to
+    /// [`Picker::paste`].
     Char(char),
     /// Control plus a letter, lowercase: `Ctrl('c')`. In raw mode Ctrl-J (LF) and Ctrl-H arrive
     /// here, not as Enter or Backspace.
@@ -175,6 +176,7 @@ impl Picker {
             Key::Down | Key::Ctrl('n' | 'j') => self.matches.toward_worse(),
             Key::F(1) => self.help = !self.help,
             Key::Char('?') if self.query.is_empty() => self.help = !self.help,
+            Key::Char(c) if c.is_control() => {}
             Key::Char(c) => self.edit(|query| query.push(c)),
             Key::Backspace | Key::Ctrl('h') => self.edit(|query| {
                 query.pop();
@@ -184,6 +186,15 @@ impl Picker {
             Key::Ctrl(_) | Key::F(_) => {}
         }
         None
+    }
+
+    /// Append pasted text to the query as one edit. A paste is text, never a key: each character
+    /// [`printable`] hides (newline, carriage return and tab included) becomes one space, and
+    /// trailing whitespace is dropped, so a copied line's newline neither connects nor reaches the
+    /// query.
+    pub fn paste(&mut self, text: &str) {
+        let text = printable(text);
+        self.edit(|query| query.push_str(text.trim_end()));
     }
 
     /// Scroll so that the selected host is in `room` lines.
@@ -532,6 +543,55 @@ mod tests {
 
         type_text(&mut picker, "5");
         assert_eq!(drawn(&mut picker, 5), (strings(&["h15"]), Some(0)));
+    }
+
+    #[test]
+    fn a_pasted_newline_is_dropped_and_never_picks() {
+        let mut picker = picker(&["consul1", "consul2", "web"]);
+        picker.paste("consul1\n");
+        assert_eq!(picker.query(), "consul1");
+        assert_eq!(selected(&picker), "consul1");
+        assert_eq!(
+            picked(picker.handle(Key::Enter)).as_deref(),
+            Some("consul1")
+        );
+    }
+
+    #[test_case("a\tb\r\nc" => "a b  c"; "each control character is one space")]
+    #[test_case("" => ""; "empty")]
+    #[test_case("\n\r\n" => ""; "only newlines")]
+    #[test_case(" web \n" => " web"; "leading space kept")]
+    #[test_case("a\u{1b}[31mb" => "a [31mb"; "escape")]
+    #[test_case("web\u{202e}1" => "web 1"; "a bidi override copied with the name")]
+    fn paste_is_text(text: &str) -> String {
+        let mut picker = picker(&["a", "b"]);
+        picker.paste(text);
+        picker.query().to_owned()
+    }
+
+    #[test]
+    fn a_paste_appends_to_the_query_and_moves_the_cursor_once() {
+        let mut picker = picker(&["web1", "web2", "db"]);
+        type_text(&mut picker, "we");
+        picker.handle(Key::Down);
+        picker.paste("b");
+        assert_eq!(picker.query(), "web");
+        assert_eq!(
+            drawn(&mut picker, 5).1,
+            Some(0),
+            "a changed query resets the cursor"
+        );
+        picker.paste("\n");
+        assert_eq!(picker.query(), "web");
+    }
+
+    #[test]
+    fn a_typed_control_character_is_ignored() {
+        let mut picker = picker(&["a"]);
+        for c in ['\u{9b}', '\u{1b}', '\n', '\t', '\u{7f}'] {
+            assert_eq!(picker.handle(Key::Char(c)), None);
+        }
+        assert_eq!(picker.query(), "");
     }
 
     #[test]
