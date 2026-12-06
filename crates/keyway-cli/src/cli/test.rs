@@ -738,6 +738,116 @@ fn the_skill_lists_every_reason_and_exit_code() {
     assert!(error.is_some_and(|row| row[1].contains("a failed `doctor` check")));
 }
 
+/// The sorted code spans after `lead` in the sentence of the skill's `- \`{command}\`:` bullet
+/// that starts with `lead`.
+fn skill_keys(command: &str, lead: &str) -> Vec<String> {
+    let start = format!("- `{command}`:");
+    let mut lines = SKILL.lines().skip_while(|line| !line.starts_with(&start));
+    let first = lines.next().unwrap_or_default();
+    let bullet = std::iter::once(first)
+        .chain(lines.map_while(|line| line.strip_prefix("  ")))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let sentence = bullet
+        .split(". ")
+        .find_map(|sentence| sentence.trim().strip_prefix(lead))
+        .unwrap_or_else(|| panic!("the skill's {command} bullet has no sentence {lead:?}"));
+    let mut keys: Vec<String> = code_spans(sentence).map(str::to_owned).collect();
+    keys.sort_unstable();
+    keys
+}
+
+fn owned(keys: &[&str]) -> Vec<String> {
+    let mut keys: Vec<String> = keys.iter().map(|key| (*key).to_owned()).collect();
+    keys.sort_unstable();
+    keys
+}
+
+#[test]
+fn the_skill_lists_the_keys_of_each_json_document() {
+    let docs = include_str!("../../../../docs/scripting.md");
+
+    let ls: serde_json::Value =
+        serde_json::from_str(&example_output(docs, "keyway ls consul --json")).unwrap();
+    assert_eq!(skill_keys("ls", "- `ls`:"), owned(&sorted_keys(&ls)));
+    let host = serde_json::to_value(crate::commands::HostView {
+        host: "web",
+        env: "",
+        what: "",
+        names: vec!["web"],
+    })
+    .unwrap();
+    assert_eq!(
+        skill_keys("ls", "Each entry of `hosts` has"),
+        owned(&sorted_keys(&host))
+    );
+
+    let between = |open: &str, close: char| -> Vec<String> {
+        let list = docs
+            .split(open)
+            .nth(1)
+            .and_then(|rest| rest.split(close).next())
+            .unwrap_or_default();
+        let keys: Vec<&str> = list
+            .split(',')
+            .map(|key| key.trim().trim_matches('`'))
+            .collect();
+        owned(&keys)
+    };
+    assert_eq!(
+        skill_keys("inspect", "- `inspect`:"),
+        between("`inspect --json` is `{", '}')
+    );
+    assert_eq!(
+        skill_keys("inspect", "`resolved` has ssh's own keys"),
+        between("`resolved` has ssh's own keys (", ')')
+    );
+
+    let doctor: serde_json::Value =
+        serde_json::from_str(&example_output(docs, "keyway doctor --json")).unwrap();
+    assert_eq!(
+        skill_keys("doctor", "- `doctor`:"),
+        owned(&sorted_keys(&doctor))
+    );
+    assert_eq!(
+        skill_keys("doctor", "`summary` counts"),
+        owned(&sorted_keys(&doctor["summary"]))
+    );
+    let mut check: Vec<&str> = doctor["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(sorted_keys)
+        .collect();
+    check.sort_unstable();
+    check.dedup();
+    assert_eq!(
+        skill_keys("doctor", "Each entry of `checks` has"),
+        owned(&check)
+    );
+
+    let warning = serde_json::to_value(crate::commands::WarningView::of(
+        &keyway_core::Warning::Cycle {
+            path: "/home/me/.ssh/config.d/a".into(),
+        },
+    ))
+    .unwrap();
+    let listed = SKILL
+        .split("A warning is `{")
+        .nth(1)
+        .and_then(|rest| rest.split('}').next())
+        .unwrap_or_default();
+    let listed: Vec<&str> = listed
+        .split(',')
+        .map(|key| key.trim().trim_matches('"'))
+        .collect();
+    assert_eq!(
+        owned(&listed),
+        owned(&sorted_keys(&warning)),
+        "the skill's warning keys"
+    );
+}
+
 #[test]
 fn the_troubleshooting_page_is_linked_and_quotes_every_check_by_its_real_name() {
     let page = include_str!("../../../../docs/troubleshooting.md");
