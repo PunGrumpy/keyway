@@ -62,6 +62,42 @@ pub(crate) fn run_columns(runs: &[Run]) -> usize {
     runs.iter().map(|run| columns(run.text)).sum()
 }
 
+/// `text` in lines of at most `width` columns, broken at a space where one fits and inside a word
+/// only when the word alone is wider. The spaces at a break are dropped. A character wider than
+/// `width` gets a line of its own.
+pub fn wrap(text: &str, width: usize) -> Vec<&str> {
+    let mut lines = Vec::new();
+    let mut rest = text;
+    while columns(rest) > width {
+        let mut used = 0;
+        let mut space = None;
+        let mut cut = rest.len();
+        for (at, c) in rest.char_indices() {
+            let cells = columns(&rest[at..at + c.len_utf8()]);
+            if c == ' ' && at > 0 {
+                space = Some(at);
+            }
+            if used + cells > width {
+                cut = at;
+                break;
+            }
+            used += cells;
+        }
+        let at = match (space, cut) {
+            (Some(space), _) => space,
+            (None, 0) => rest.chars().next().map_or(rest.len(), char::len_utf8),
+            (None, cut) => cut,
+        };
+        let (line, next) = rest.split_at(at);
+        lines.push(line.trim_end_matches(' '));
+        rest = next.trim_start_matches(' ');
+    }
+    if !rest.is_empty() || lines.is_empty() {
+        lines.push(rest);
+    }
+    lines
+}
+
 pub(crate) fn fit<'a>(runs: &[Run<'a>], limit: usize) -> Vec<Run<'a>> {
     let parts: Vec<_> = runs.iter().map(|run| (run.text, run.matched)).collect();
     fit_parts(&parts, limit, false)
@@ -173,6 +209,48 @@ mod tests {
             "a combining mark stays with its base"
         );
         assert_eq!(fit(&plain("สวัสดี"), 4), plain("สวัสดี"));
+    }
+
+    #[test]
+    fn wrap_breaks_at_spaces_and_inside_a_word_only_when_it_must() {
+        assert_eq!(wrap("one two three", 13), ["one two three"]);
+        assert_eq!(wrap("one two three", 7), ["one two", "three"]);
+        assert_eq!(wrap("one two three", 6), ["one", "two", "three"]);
+        assert_eq!(
+            wrap("one two", 3),
+            ["one", "two"],
+            "a space at the edge is dropped"
+        );
+        assert_eq!(
+            wrap("a/very/long/path end", 6),
+            ["a/very", "/long/", "path", "end"]
+        );
+        assert_eq!(wrap("", 10), [""], "an empty text is one empty line");
+        assert_eq!(
+            wrap("abc", 0),
+            ["a", "b", "c"],
+            "always one character a line"
+        );
+        assert_eq!(
+            wrap("日本語 です", 4),
+            ["日本", "語", "です"],
+            "a wide character that does not fit moves to the next line"
+        );
+        assert_eq!(wrap("日本", 1), ["日", "本"]);
+        assert_eq!(
+            wrap("สวัสดี ok", 4),
+            ["สวัสดี", "ok"],
+            "a combining mark stays with its base"
+        );
+        for width in 1..=20 {
+            for line in wrap(
+                "TERM is not set, colour off (stdout is not a terminal)",
+                width,
+            ) {
+                assert!(columns(line) <= width, "{width}: {line:?}");
+                assert!(!line.starts_with(' ') && !line.ends_with(' '), "{line:?}");
+            }
+        }
     }
 
     #[test]

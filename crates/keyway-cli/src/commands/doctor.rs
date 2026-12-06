@@ -2,7 +2,7 @@ use std::io::{self, Write};
 use std::time::Instant;
 
 use keyway_core::{Check, Config, Facts, Finish, Probe, Report, Status, Terminal, printable};
-use keyway_ui::{ColorConfig, Output};
+use keyway_ui::{ColorConfig, Output, typed_lines, wrap};
 use serde::Serialize;
 
 use super::{interaction, note_if_also_a_host, write_json};
@@ -59,7 +59,13 @@ pub(crate) fn run(output: &Output, request: &Request) -> Result<Exit, cli::Error
     if request.json {
         write_json(out, &view(&report)).map_err(Error::Write)?;
     } else {
-        out.write_all(text(&report, output.stdout_colors()).as_bytes())
+        let colors = output.stdout_colors();
+        let text = if output.human() {
+            checklist(&report, colors, output.columns())
+        } else {
+            text(&report, colors)
+        };
+        out.write_all(text.as_bytes())
             .and_then(|()| out.flush())
             .map_err(Error::Write)?;
     }
@@ -149,6 +155,75 @@ fn line(check: &Check, colors: ColorConfig) -> String {
         .as_ref()
         .map_or_else(String::new, |fix| format!("; {fix}"));
     format!("{token} {}: {}{fix}\n", check.name.as_str(), check.detail)
+}
+
+/// Where a fix starts: under the check's name, after a `Fix` label.
+const FIX: &str = "      Fix  ";
+
+/// Wrapped text keeps at least this many columns, however narrow the terminal.
+const NARROWEST: usize = 20;
+
+/// The report for a person: one aligned row per check, the detail wrapped under itself, the fix
+/// on its own line, and the counts last. A pipe gets [`text`], which scripts read.
+fn checklist(report: &Report, colors: ColorConfig, width: usize) -> String {
+    let names = report
+        .checks
+        .iter()
+        .map(|check| check.name.as_str().len())
+        .max()
+        .unwrap_or_default();
+    let detail_at = "  ✓ ".chars().count() + names + "   ".len();
+    let room = |at: usize| width.saturating_sub(at).max(NARROWEST);
+    let mut text = String::new();
+    for check in &report.checks {
+        let glyph = match check.status {
+            Status::Ok => colors.muted("✓"),
+            Status::Warn => colors.yellow("!"),
+            Status::Fail => colors.red("✗"),
+        };
+        let name = check.name.as_str();
+        for (index, line) in wrap(&check.detail, room(detail_at)).iter().enumerate() {
+            let row = if index == 0 {
+                format!("  {glyph} {name:names$}   {line}")
+            } else {
+                format!("{:detail_at$}{line}", "")
+            };
+            text.push_str(row.trim_end_matches(' '));
+            text.push('\n');
+        }
+        if let Some(fix) = &check.fix {
+            let lines = wrap(fix, room(FIX.len()));
+            for (index, line) in typed_lines(colors, &lines).iter().enumerate() {
+                if index == 0 {
+                    text.push_str(&format!("      {}  {line}\n", colors.muted("Fix")));
+                } else {
+                    text.push_str(&format!("{:width$}{line}\n", "", width = FIX.len()));
+                }
+            }
+        }
+    }
+    text.push_str(&format!("\n  {}\n", summary(report, colors)));
+    text
+}
+
+/// `4 ok · 1 warning · 1 failed`: muted, except a warning or failure count that is not zero.
+fn summary(report: &Report, colors: ColorConfig) -> String {
+    let ok = report.count(Status::Ok);
+    let warn = report.count(Status::Warn);
+    let fail = report.count(Status::Fail);
+    let warnings = if warn == 1 { "warning" } else { "warnings" };
+    let parts = [
+        colors.muted(&format!("{ok} ok")),
+        match warn {
+            0 => colors.muted(&format!("{warn} {warnings}")),
+            _ => colors.yellow(&format!("{warn} {warnings}")),
+        },
+        match fail {
+            0 => colors.muted(&format!("{fail} failed")),
+            _ => colors.red(&format!("{fail} failed")),
+        },
+    ];
+    parts.join(&colors.muted(" · "))
 }
 
 fn view(report: &Report) -> View<'_> {
@@ -276,6 +351,136 @@ mod tests {
         let text = text(&report, ColorConfig::none());
         assert_eq!(text.lines().count(), 4);
         assert!(!text.contains("config="));
+    }
+
+    fn checked(status: Status, name: keyway_core::Name, detail: &str, fix: Option<&str>) -> Check {
+        Check {
+            name,
+            status,
+            detail: detail.to_owned(),
+            fix: fix.map(str::to_owned),
+        }
+    }
+
+    fn full_report() -> Report {
+        use keyway_core::Name;
+        Report {
+            config: Some("/home/me/.ssh/config".into()),
+            checks: vec![
+                checked(
+                    Status::Ok,
+                    Name::Config,
+                    "read /home/me/.ssh/config and 2 included files",
+                    None,
+                ),
+                checked(
+                    Status::Ok,
+                    Name::Hosts,
+                    "29 hosts, 24 with an ENV label, 17 with a WHAT comment",
+                    None,
+                ),
+                checked(
+                    Status::Warn,
+                    Name::Include,
+                    "/home/me/.ssh/config.d/9-late.conf: skipped, include cycle",
+                    Some("remove the Include that points back"),
+                ),
+                checked(
+                    Status::Ok,
+                    Name::Ssh,
+                    "OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024",
+                    None,
+                ),
+                checked(
+                    Status::Fail,
+                    Name::Resolve,
+                    "ssh -G failed for stg-broken: /home/me/.ssh/config.d/10-staging.conf line 6: Bad configuration option: bogus",
+                    Some("run `keyway inspect stg-broken` for ssh's full answer"),
+                ),
+                checked(
+                    Status::Warn,
+                    Name::Terminal,
+                    "120x30, TERM=dumb, colour off (TERM=dumb); the picker cannot draw on TERM=dumb",
+                    Some(
+                        "set `TERM` to your terminal's type, such as `xterm-256color`; `keyway <query>` still connects when one host matches",
+                    ),
+                ),
+            ],
+        }
+    }
+
+    #[test_case(80; "80 columns")]
+    #[test_case(50; "50 columns")]
+    fn a_terminal_gets_an_aligned_checklist_that_fits_its_width(width: usize) {
+        let text = checklist(&full_report(), ColorConfig::none(), width);
+        for line in text.lines() {
+            assert!(line.chars().count() <= width, "{width}: {line:?}");
+            assert!(!line.ends_with(' '), "{line:?}");
+        }
+        insta::assert_snapshot!(format!("checklist_{width}"), text);
+    }
+
+    #[test]
+    fn the_checklist_mutes_ok_and_colours_warn_and_fail() {
+        let colors = ColorConfig::new(true, false, &|_| None);
+        let text = checklist(&full_report(), colors, 80);
+        for want in [
+            "  \x1b[38;5;245m✓\x1b[39m config   ",
+            "  \x1b[33m!\x1b[39m include  ",
+            "  \x1b[31m✗\x1b[39m resolve  ",
+            "      \x1b[38;5;245mFix\x1b[39m  run `\x1b[36mkeyway inspect stg-broken\x1b[39m` for",
+        ] {
+            assert!(text.contains(want), "{want:?} in:\n{text}");
+        }
+        assert!(text.ends_with(
+            "\n\n  \x1b[38;5;245m3 ok\x1b[39m\x1b[38;5;245m · \x1b[39m\x1b[33m2 warnings\x1b[39m\x1b[38;5;245m · \x1b[39m\x1b[31m1 failed\x1b[39m\n"
+        ));
+        assert_eq!(
+            strip_escapes(&text),
+            checklist(&full_report(), ColorConfig::none(), 80),
+            "colour changes no text"
+        );
+
+        let no_hue = ColorConfig::new(true, true, &|_| None);
+        let text = checklist(&full_report(), no_hue, 80);
+        assert!(text.contains("  \x1b[2m✓\x1b[22m config"), "{text}");
+        assert!(
+            text.contains("  ! include") && text.contains("  ✗ resolve"),
+            "{text}"
+        );
+    }
+
+    #[test_case(Status::Ok, "1 ok · 0 warnings · 0 failed"; "all ok")]
+    #[test_case(Status::Warn, "0 ok · 1 warning · 0 failed"; "one warning")]
+    #[test_case(Status::Fail, "0 ok · 0 warnings · 1 failed"; "one failure")]
+    fn the_summary_counts_every_status(status: Status, want: &str) {
+        let report = Report {
+            config: None,
+            checks: vec![check(status, keyway_core::Name::Ssh, None)],
+        };
+        assert_eq!(summary(&report, ColorConfig::none()), want);
+        let colors = ColorConfig::new(true, false, &|_| None);
+        assert_eq!(strip_escapes(&summary(&report, colors)), want);
+    }
+
+    #[test]
+    fn a_fix_wraps_under_itself_with_its_command_painted_on_both_lines() {
+        let report = Report {
+            config: None,
+            checks: vec![check(
+                Status::Fail,
+                keyway_core::Name::Resolve,
+                Some("run `keyway inspect a-very-long-host-name` for ssh's full answer"),
+            )],
+        };
+        let colors = ColorConfig::new(true, false, &|_| None);
+        let text = checklist(&report, colors, 40);
+        assert!(
+            text.contains(
+                "Fix\x1b[39m  run `\x1b[36mkeyway inspect\x1b[39m\n           \x1b[36ma-very-long-host-name\x1b[39m` for\n"
+            ),
+            "{text:?}"
+        );
     }
 
     #[test]

@@ -133,21 +133,35 @@ pub fn error_text(
 /// `text` with each backticked span painted as something to type. The backticks stay, so only
 /// the colour differs from the plain text. An unpaired backtick leaves the whole text plain.
 fn typed(colors: ColorConfig, text: &str) -> String {
-    if !text.matches('`').count().is_multiple_of(2) {
-        return text.to_owned();
+    typed_lines(colors, &[text]).concat()
+}
+
+/// [`typed`] for one text already wrapped into `lines`: a span that starts on one line and ends
+/// on the next is painted on both.
+pub fn typed_lines(colors: ColorConfig, lines: &[&str]) -> Vec<String> {
+    let ticks: usize = lines.iter().map(|line| line.matches('`').count()).sum();
+    if !ticks.is_multiple_of(2) {
+        return lines.iter().map(|line| (*line).to_owned()).collect();
     }
-    let parts: Vec<String> = text
-        .split('`')
-        .enumerate()
-        .map(|(index, part)| {
-            if index % 2 == 1 {
-                colors.command(part)
-            } else {
-                part.to_owned()
+    let mut inside = false;
+    lines
+        .iter()
+        .map(|line| {
+            let mut painted = String::new();
+            for (index, part) in line.split('`').enumerate() {
+                if index > 0 {
+                    painted.push('`');
+                    inside = !inside;
+                }
+                if inside {
+                    painted.push_str(&colors.command(part));
+                } else {
+                    painted.push_str(part);
+                }
             }
+            painted
         })
-        .collect();
-    parts.join("`")
+        .collect()
 }
 
 fn reported(size: io::Result<(u16, u16)>) -> Option<(u16, u16)> {
@@ -245,6 +259,23 @@ mod tests {
         let colors = ColorConfig::new(true, false, &vars(&[]));
         assert_eq!(typed(colors, fix), painted);
         assert_eq!(typed(ColorConfig::none(), fix), fix);
+    }
+
+    #[test]
+    fn a_command_wrapped_onto_two_lines_is_painted_on_both() {
+        let colors = ColorConfig::new(true, false, &vars(&[]));
+        assert_eq!(
+            typed_lines(colors, &["run `keyway", "inspect web` for more"]),
+            [
+                "run `\x1b[36mkeyway\x1b[39m",
+                "\x1b[36minspect web\x1b[39m` for more"
+            ]
+        );
+        assert_eq!(
+            typed_lines(colors, &["a `b", "c"]),
+            ["a `b", "c"],
+            "an unpaired backtick paints nothing"
+        );
     }
 
     #[test]
