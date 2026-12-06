@@ -52,9 +52,11 @@ make fix       # cargo fmt and taplo format
 
 ```bash
 make quality   # fmt, taplo, clippy -D warnings, cargo-deny and every test; CI runs the same
+make web       # version mirror, Ultracite, scripts typecheck and the website build; CI runs the same
 ```
 
-The pre-push hook does not run clippy, cargo-deny or the tests. Run `make quality` before pushing.
+The pre-push hook does not run clippy, cargo-deny or the tests. Run `make quality` before pushing,
+and `make web` too when you change `apps`, `scripts` or the root JS/TS/JSON config.
 
 Tests read `crates/*/tests/fixtures`, never your `~/.ssh`, and put a fake `ssh` first on `PATH`.
 Help text, usage errors and rendered frames are [insta](https://insta.rs) snapshots. After a
