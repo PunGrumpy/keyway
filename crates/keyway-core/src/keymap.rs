@@ -22,6 +22,14 @@ pub const BINDINGS: &[Binding] = &[
         does: "next host; wraps to the first",
     },
     Binding {
+        keys: "pgup, pgdn",
+        does: "previous or next page; stops at the ends",
+    },
+    Binding {
+        keys: "home, end",
+        does: "first or last host",
+    },
+    Binding {
         keys: "type",
         does: "filter; 'exact ^prefix suffix$ !not",
     },
@@ -85,6 +93,10 @@ mod tests {
             Key::Backspace => "backspace".to_owned(),
             Key::Up => "up".to_owned(),
             Key::Down => "down".to_owned(),
+            Key::PageUp => "pgup".to_owned(),
+            Key::PageDown => "pgdn".to_owned(),
+            Key::Home => "home".to_owned(),
+            Key::End => "end".to_owned(),
         }
     }
 
@@ -116,6 +128,10 @@ mod tests {
             Key::Backspace,
             Key::Up,
             Key::Down,
+            Key::PageUp,
+            Key::PageDown,
+            Key::Home,
+            Key::End,
             Key::Char('x'),
             Key::Char('?'),
         ];

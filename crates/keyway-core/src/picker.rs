@@ -18,6 +18,8 @@ pub struct Picker {
     help: Option<usize>,
     /// The rows the list and the help share, as the last frame had them.
     help_room: u16,
+    /// The list's rows, as the last frame had them: how far `pgup` and `pgdn` move.
+    page: usize,
     /// A command the first query may have meant, until the query changes.
     suggestion: Option<String>,
 }
@@ -35,6 +37,10 @@ pub enum Key {
     Backspace,
     Up,
     Down,
+    PageUp,
+    PageDown,
+    Home,
+    End,
     F(u8),
 }
 
@@ -113,6 +119,7 @@ impl Picker {
             scroll: 0,
             help: None,
             help_room: 0,
+            page: 0,
             suggestion: None,
         }
     }
@@ -195,6 +202,10 @@ impl Picker {
             Key::Ctrl('d') if self.query.is_empty() => return Some(Outcome::Cancel),
             Key::Up | Key::Ctrl('p' | 'k') => self.matches.toward_better(),
             Key::Down | Key::Ctrl('n' | 'j') => self.matches.toward_worse(),
+            Key::PageUp => self.page_by(|cursor, page| cursor.saturating_sub(page)),
+            Key::PageDown => self.page_by(usize::saturating_add),
+            Key::Home => self.matches.select(0),
+            Key::End => self.matches.select(usize::MAX),
             Key::F(1) => self.turn_help(),
             Key::Char('?') if self.query.is_empty() => self.turn_help(),
             Key::Char(c) if c.is_control() => {}
@@ -232,8 +243,9 @@ impl Picker {
         self.help_room = room;
     }
 
-    /// Scroll so that the selected host is in `room` lines.
+    /// Scroll so that the selected host is in `room` lines, which a page key then moves by.
     pub fn follow(&mut self, room: usize) {
+        self.page = room;
         self.scroll = scroll_to_show(self.scroll, self.matches.cursor(), self.matches.len(), room);
     }
 
@@ -283,6 +295,16 @@ impl Picker {
             what: runs(&entry.what, &hits.what),
             selected,
         }
+    }
+
+    /// Move the selection a page from the cursor, stopping at the first and last match instead of
+    /// wrapping, and the window as far, so the selected host keeps its line until the list ends.
+    /// A page is at least one host, so a page key moves before the first frame too.
+    fn page_by(&mut self, to: impl FnOnce(usize, usize) -> usize) {
+        let from = self.matches.cursor();
+        self.matches.select(to(from, self.page.max(1)));
+        let at = self.matches.cursor();
+        self.scroll = (self.scroll + at).saturating_sub(from);
     }
 
     fn edit(&mut self, edit: impl FnOnce(&mut String)) {
@@ -341,6 +363,26 @@ impl Matches {
                 better.push(first);
                 better.extend(worse.drain(..).rev());
             }
+        }
+    }
+
+    /// Move the selection to match `index` in ranked order, or to the last one past the end.
+    fn select(&mut self, index: usize) {
+        let Matches::Some {
+            better,
+            current,
+            worse,
+        } = self
+        else {
+            return;
+        };
+        while better.len() > index {
+            let Some(previous) = better.pop() else { break };
+            worse.push(mem::replace(current, previous));
+        }
+        while better.len() < index {
+            let Some(next) = worse.pop() else { break };
+            better.push(mem::replace(current, next));
         }
     }
 
@@ -561,15 +603,101 @@ mod tests {
         assert_eq!(drawn(&mut picker, 9).0, strings(&["a", "b", "c", "d"]));
     }
 
+    /// Twelve hosts `h00` to `h11`; `1` matches three of them and `zz` none. The list shows
+    /// `page` rows, and the selection starts `start` rows down.
+    fn after_page_keys(query: &str, page: usize, start: usize, keys: &[Key]) -> Option<usize> {
+        let names: Vec<String> = (0..12).map(|n| format!("h{n:02}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut picker = picker(&names);
+        type_text(&mut picker, query);
+        picker.follow(page);
+        for _ in 0..start {
+            picker.handle(Key::Down);
+        }
+        for key in keys {
+            assert_eq!(picker.handle(*key), None, "{key:?}");
+        }
+        let at = selected(&picker).to_owned();
+        picker
+            .listing()
+            .iter()
+            .position(|entry| entry.host.as_str() == at)
+    }
+
+    //          query page start keys => selected
+    #[test_case("", 5, 0, &[Key::PageDown] => Some(5); "pgdn from the top")]
+    #[test_case("", 5, 0, &[Key::PageDown, Key::PageDown] => Some(10); "pgdn twice")]
+    #[test_case("", 5, 9, &[Key::PageDown] => Some(11); "pgdn past the end stops at the last")]
+    #[test_case("", 5, 11, &[Key::PageDown] => Some(11); "pgdn on the last does not wrap")]
+    #[test_case("", 5, 7, &[Key::PageUp] => Some(2); "pgup")]
+    #[test_case("", 5, 3, &[Key::PageUp] => Some(0); "pgup past the top stops at the first")]
+    #[test_case("", 5, 0, &[Key::PageUp] => Some(0); "pgup at the top stays")]
+    #[test_case("", 0, 0, &[Key::PageDown] => Some(1); "a page before the first frame is one host")]
+    #[test_case("", 5, 4, &[Key::End] => Some(11); "end")]
+    #[test_case("", 5, 4, &[Key::Home] => Some(0); "home")]
+    #[test_case("", 5, 0, &[Key::End, Key::Down] => Some(0); "end then down wraps to the first")]
+    #[test_case("", 5, 0, &[Key::End, Key::Home] => Some(0); "home after end")]
+    #[test_case("", 5, 0, &[Key::F(1), Key::End] => Some(11); "the open help leaves them working")]
+    #[test_case("1", 5, 0, &[Key::End] => Some(2); "end goes to the last of three matches")]
+    #[test_case("1", 5, 0, &[Key::End, Key::Home] => Some(0); "home goes to the first match")]
+    #[test_case("1", 5, 0, &[Key::PageDown] => Some(2); "pgdn stops at the last match")]
+    #[test_case("1", 5, 2, &[Key::PageUp] => Some(0); "pgup stops at the first match")]
+    #[test_case("zz", 5, 0, &[Key::PageDown, Key::PageUp, Key::Home, Key::End] => None; "no match")]
+    fn page_keys_move_a_page_and_jump_keys_to_either_end(
+        query: &str,
+        page: usize,
+        start: usize,
+        keys: &[Key],
+    ) -> Option<usize> {
+        after_page_keys(query, page, start, keys)
+    }
+
+    #[test]
+    fn a_page_key_moves_the_window_with_the_selection() {
+        let names: Vec<String> = (0..12).map(|n| format!("h{n:02}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut picker = picker(&names);
+        picker.handle(Key::Down);
+        assert_eq!(drawn(&mut picker, 5).1, Some(1));
+        picker.handle(Key::PageDown);
+        assert_eq!(
+            drawn(&mut picker, 5),
+            (strings(&["h05", "h06", "h07", "h08", "h09"]), Some(1)),
+            "the selection keeps its line"
+        );
+        picker.handle(Key::PageDown);
+        assert_eq!(
+            drawn(&mut picker, 5),
+            (strings(&["h07", "h08", "h09", "h10", "h11"]), Some(4)),
+            "the list ends full"
+        );
+        picker.handle(Key::PageUp);
+        assert_eq!(drawn(&mut picker, 5).1, Some(4));
+        picker.handle(Key::Home);
+        assert_eq!(
+            drawn(&mut picker, 5),
+            (strings(&["h00", "h01", "h02", "h03", "h04"]), Some(0))
+        );
+        assert_eq!(picker.listing().len(), 12, "moving keeps every match");
+    }
+
     #[test]
     fn one_match_and_no_match_stay_put() {
+        let keys = [
+            Key::Up,
+            Key::Down,
+            Key::PageUp,
+            Key::PageDown,
+            Key::Home,
+            Key::End,
+        ];
         let mut picker = picker(&["a"]);
-        for key in [Key::Up, Key::Down] {
+        for key in keys {
             picker.handle(key);
             assert_eq!(selected(&picker), "a");
         }
         type_text(&mut picker, "zzz");
-        for key in [Key::Up, Key::Down] {
+        for key in keys {
             picker.handle(key);
         }
         assert_eq!(drawn(&mut picker, 5), (Vec::new(), None));
@@ -1063,7 +1191,7 @@ mod tests {
         view.help_page.map(|page| (page.page, page.pages))
     }
 
-    // 80x16 gives the list and the help eight rows: two pages of five keys.
+    // 80x16 gives the list and the help eight rows: three pages of five keys, the last of two.
     const PAGED: u16 = 8;
 
     #[test]
@@ -1071,18 +1199,21 @@ mod tests {
         let mut picker = picker(&["a", "b"]);
         picker.fit_help(PAGED);
         picker.handle(Key::F(1));
-        assert_eq!(help_page(&picker), Some((1, 2)));
+        assert_eq!(help_page(&picker), Some((1, 3)));
         assert_eq!(picker.view(1).help_page.unwrap().keys, &BINDINGS[..5]);
         picker.handle(Key::F(1));
-        assert_eq!(help_page(&picker), Some((2, 2)));
-        assert_eq!(picker.view(1).help_page.unwrap().keys, &BINDINGS[5..]);
+        assert_eq!(help_page(&picker), Some((2, 3)));
+        assert_eq!(picker.view(1).help_page.unwrap().keys, &BINDINGS[5..10]);
+        picker.handle(Key::F(1));
+        assert_eq!(help_page(&picker), Some((3, 3)));
+        assert_eq!(picker.view(1).help_page.unwrap().keys, &BINDINGS[10..]);
         picker.handle(Key::F(1));
         assert_eq!(help_page(&picker), None);
         assert!(!picker.help_open());
         picker.handle(Key::F(1));
         assert_eq!(
             help_page(&picker),
-            Some((1, 2)),
+            Some((1, 3)),
             "reopening starts at page 1"
         );
     }
@@ -1092,9 +1223,11 @@ mod tests {
         let mut picker = picker(&["a", "b"]);
         picker.fit_help(PAGED);
         picker.handle(Key::Char('?'));
-        assert_eq!(help_page(&picker), Some((1, 2)));
+        assert_eq!(help_page(&picker), Some((1, 3)));
         picker.handle(Key::Char('?'));
-        assert_eq!(help_page(&picker), Some((2, 2)));
+        assert_eq!(help_page(&picker), Some((2, 3)));
+        picker.handle(Key::Char('?'));
+        assert_eq!(help_page(&picker), Some((3, 3)));
         picker.handle(Key::Char('?'));
         assert_eq!(help_page(&picker), None);
         assert_eq!(picker.view(1).query, "");
@@ -1104,7 +1237,7 @@ mod tests {
         assert_eq!(picker.view(1).query, "a?");
         assert_eq!(
             help_page(&picker),
-            Some((1, 2)),
+            Some((1, 3)),
             "? is typed, the page stays"
         );
     }
@@ -1115,11 +1248,11 @@ mod tests {
         picker.fit_help(PAGED);
         picker.handle(Key::F(1));
         picker.handle(Key::F(1));
-        assert_eq!(help_page(&picker), Some((2, 2)));
+        assert_eq!(help_page(&picker), Some((2, 3)));
         assert_eq!(picker.handle(Key::Esc), None);
         assert!(!picker.help_open());
         picker.handle(Key::F(1));
-        assert_eq!(help_page(&picker), Some((1, 2)));
+        assert_eq!(help_page(&picker), Some((1, 3)));
     }
 
     #[test]

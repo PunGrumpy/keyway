@@ -119,9 +119,10 @@ mod tests {
                 .map(|row| row.split_whitespace().map(str::to_owned).collect())
                 .collect()
         };
-        assert_eq!(words(&lines[2..7]), words(&plain[2..7]), "the hosts stay");
-        assert!(lines[7].is_empty(), "a blank row opens the section");
-        for (row, binding) in lines[8..18].iter().zip(BINDINGS) {
+        assert_eq!(words(&lines[2..5]), words(&plain[2..5]), "the hosts stay");
+        assert!(lines[5].is_empty(), "a blank row opens the section");
+        assert_eq!(BINDINGS.len(), 12);
+        for (row, binding) in lines[6..18].iter().zip(BINDINGS) {
             assert!(
                 row.starts_with(&format!("  {}", binding.keys)) && row.ends_with(binding.does),
                 "{row:?} for {binding:?}"
@@ -231,7 +232,7 @@ mod tests {
         assert!(first[2].starts_with("  lab-a"), "the selected host stays");
         assert!(first[3].is_empty(), "a blank row opens the section");
         assert!(first[4].starts_with("  enter"), "{first:#?}");
-        assert_eq!(first[9], "  1/2 · f1 next");
+        assert_eq!(first[9], "  1/3 · f1 next");
         assert!(
             is_muted(&cell(&terminal, 2, 9), false) && is_muted(&cell(&terminal, 14, 9), false)
         );
@@ -245,25 +246,31 @@ mod tests {
         let second = render(&mut terminal, &screen, &mut picker, &ready());
         assert_snapshot!("help_80x16_page_2", shown(&terminal));
         assert_eq!(second[..4], first[..4], "the list and the blank row stay");
-        assert_eq!(second[9], "  2/2 · f1 closes");
-        let mut both = keys_in(&first);
-        both.extend(keys_in(&second));
+        assert_eq!(second[9], "  2/3 · f1 next");
+
+        assert_eq!(picker.handle(Key::F(1)), None);
+        let third = render(&mut terminal, &screen, &mut picker, &ready());
+        assert_eq!(third[..4], first[..4], "the list and the blank row stay");
+        assert_eq!(third[9], "  3/3 · f1 closes");
+        let mut all = keys_in(&first);
+        all.extend(keys_in(&second));
+        all.extend(keys_in(&third));
         let every: Vec<_> = BINDINGS.iter().map(|b| b.keys).collect();
-        assert_eq!(both, every, "every key once, in order");
+        assert_eq!(all, every, "every key once, in order");
 
         assert_eq!(picker.handle(Key::F(1)), None);
         assert!(!picker.help_open());
     }
 
     //          rows => list rows, keys on page 1, pages
-    #[test_case(24, 5, 10, 1 ; "every key fits")]
-    #[test_case(20, 1, 10, 1 ; "the list gave up lines")]
-    #[test_case(19, 1, 8, 2 ; "one row short")]
-    #[test_case(16, 1, 5, 2 ; "two pages of five")]
+    #[test_case(24, 3, 12, 1 ; "every key fits")]
+    #[test_case(22, 1, 12, 1 ; "the list gave up lines")]
+    #[test_case(21, 1, 10, 2 ; "one row short")]
+    #[test_case(16, 1, 5, 3 ; "three pages of five")]
     #[test_case(14, 1, 3, 4 ; "three a page")]
-    #[test_case(12, 1, 1, 10 ; "one key a page")]
-    #[test_case(8, 1, 2, 5 ; "unbordered, two a page")]
-    #[test_case(6, 1, 1, 10 ; "unbordered, no blank row")]
+    #[test_case(12, 1, 1, 12 ; "one key a page")]
+    #[test_case(8, 1, 2, 6 ; "unbordered, two a page")]
+    #[test_case(6, 1, 1, 12 ; "unbordered, no blank row")]
     fn the_list_keeps_one_row_and_the_help_pages_the_rest(
         height: u16,
         list: usize,

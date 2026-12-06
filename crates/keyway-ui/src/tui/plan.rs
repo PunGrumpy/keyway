@@ -147,7 +147,7 @@ mod tests {
 
     // 60xN has N-5 rows inside the border from ten rows up, and every row below that.
     //          rows   height gap list help hint
-    #[test_case(60, 24, (19, true, 5, 11, true); "the list gives up rows for the help")]
+    #[test_case(60, 24, (19, true, 3, 13, true); "the list gives up rows for the help")]
     #[test_case(60, 20, (15, true, 1, 11, true); "down to one row")]
     #[test_case(60, 19, (14, true, 1, 10, true); "then the help pages")]
     #[test_case(60, 12, (7, true, 1, 3, true); "60x12")]
@@ -155,7 +155,7 @@ mod tests {
     #[test_case(60, 6, (6, true, 1, 2, true); "a key and the last row")]
     #[test_case(60, 5, (5, false, 3, 0, true); "no room for a key: as if closed")]
     #[test_case(60, 4, (4, false, 2, 0, true); "no room for the help: as if closed")]
-    #[test_case(80, 24, (19, true, 5, 11, true); "bordered")]
+    #[test_case(80, 24, (19, true, 3, 13, true); "bordered")]
     #[test_case(80, 16, (11, true, 1, 7, true); "80x16")]
     #[test_case(80, 12, (7, true, 1, 3, true); "bordered, one key a page")]
     fn the_help_takes_rows_from_the_list_and_then_pages(

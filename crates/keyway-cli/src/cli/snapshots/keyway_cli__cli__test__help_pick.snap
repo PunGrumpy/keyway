@@ -18,6 +18,8 @@ expression: "page(topic, 80)"
   esc, ctrl+c, ctrl+g, ctrl+q  quit (exit 130); esc closes the help first
   up, ctrl+p, ctrl+k           previous host; wraps to the last
   down, ctrl+n, ctrl+j         next host; wraps to the first
+  pgup, pgdn                   previous or next page; stops at the ends
+  home, end                    first or last host
   type                         filter; 'exact ^prefix suffix$ !not
   backspace, ctrl+h            delete the last character
   ctrl+u                       clear the filter

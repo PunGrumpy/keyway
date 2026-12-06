@@ -60,8 +60,11 @@ fn events(
                 Event::Paste(text) => picker.paste(&text),
                 Event::Resize(cols, rows) => {
                     *space = Space::reported(cols, rows);
-                    // A key later in this batch pages the help by the new size, not the one drawn.
-                    picker.fit_help(screen.plan(*space, picker).room);
+                    // A key later in this batch pages the help and the list by the new size, not
+                    // the one drawn.
+                    let plan = screen.plan(*space, picker);
+                    picker.fit_help(plan.room);
+                    picker.follow(usize::from(plan.list));
                 }
                 _ => {}
             }
