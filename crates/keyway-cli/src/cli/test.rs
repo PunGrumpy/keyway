@@ -9,7 +9,7 @@ use test_case::test_case;
 use super::args::{Command, UsageError, parse};
 use super::error::{Error, Exit, Reason};
 use super::help::{self, MAX_WIDTH, MIN_WIDTH};
-use super::spec::{self, COMMANDS, EXIT_STATUS, GLOBAL};
+use super::spec::{self, COMMANDS, EXIT_STATUS, GLOBAL, Row};
 use crate::commands::list::{ListFormat, Order};
 use crate::commands::pick::Landing;
 use crate::commands::{doctor, inspect, list, pick};
@@ -462,6 +462,82 @@ fn the_docs_name_every_environment_variable() {
         assert!(
             docs.contains(&format!("`{name}")),
             "docs/scripting.md does not mention `{name}`"
+        );
+    }
+}
+
+/// The `SCREAMING_CASE` string literals passed to an environment lookup in `crates/*/src`.
+/// Every lookup is a `var` or `var_os` call, or `set`, `ColorConfig`'s wrapper around `var`.
+fn environment_reads() -> std::collections::BTreeMap<String, String> {
+    let crates = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let mut files = Vec::new();
+    let mut dirs: Vec<std::path::PathBuf> = std::fs::read_dir(&crates)
+        .unwrap()
+        .map(|entry| entry.unwrap().path().join("src"))
+        .collect();
+    while let Some(dir) = dirs.pop() {
+        for entry in std::fs::read_dir(&dir).into_iter().flatten() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                dirs.push(path);
+            } else if path.extension().is_some_and(|ext| ext == "rs") {
+                files.push(path);
+            }
+        }
+    }
+    let mut reads = std::collections::BTreeMap::new();
+    for path in files {
+        let text = std::fs::read_to_string(&path).unwrap();
+        for lookup in ["var(", "var_os(", "set("] {
+            for (at, _) in text.match_indices(lookup) {
+                let ident = text[..at].chars().next_back();
+                if ident.is_some_and(|c| c.is_alphanumeric() || c == '_') {
+                    continue;
+                }
+                let Some(rest) = text[at + lookup.len()..].trim_start().strip_prefix('"') else {
+                    continue;
+                };
+                let Some(name) = rest.split('"').next() else {
+                    continue;
+                };
+                let env_like = !name.is_empty()
+                    && name
+                        .chars()
+                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_');
+                if env_like {
+                    let file = path.strip_prefix(&crates).unwrap_or(&path);
+                    reads
+                        .entry(name.to_owned())
+                        .or_insert_with(|| file.display().to_string());
+                }
+            }
+        }
+    }
+    reads
+}
+
+/// Read by keyway but not about keyway, so `--help` leaves them out.
+const ENVIRONMENT_NOT_IN_HELP: &[Row] = &[("PATH", "where ssh is found, as for any program")];
+
+#[test]
+fn every_environment_variable_keyway_reads_is_in_the_help() {
+    let reads = environment_reads();
+    for name in ["TERM", "NO_COLOR", "XDG_STATE_HOME"] {
+        assert!(
+            reads.contains_key(name),
+            "the scan missed {name}: {reads:?}"
+        );
+    }
+    let known: Vec<&str> = spec::ENVIRONMENT
+        .iter()
+        .chain(ENVIRONMENT_NOT_IN_HELP)
+        .map(|(name, _)| *name)
+        .collect();
+    for (name, file) in &reads {
+        assert!(
+            known.contains(&name.as_str()),
+            "{file} reads {name}, which spec::ENVIRONMENT does not list; add a row so --help \
+             and docs/scripting.md name it"
         );
     }
 }
