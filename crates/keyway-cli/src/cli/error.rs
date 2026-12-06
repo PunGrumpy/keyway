@@ -252,9 +252,9 @@ fn accepted_options(option: &str, command: Option<&'static str>) -> String {
     visible.sort_unstable();
     let who = command.map_or_else(|| "keyway".to_owned(), |name| format!("keyway {name}"));
     let mut fix = format!("{who} accepts {}.", visible.join(", "));
-    let spellings: Vec<(String, String)> = options
+    let spellings: Vec<(String, String)> = visible
         .iter()
-        .map(|option| (format!("--{}", option.long), format!("--{}", option.long)))
+        .map(|option| (option.clone(), option.clone()))
         .collect();
     let candidates: Vec<(&str, &str)> = spellings
         .iter()

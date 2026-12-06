@@ -2,13 +2,13 @@
 source: crates/keyway-cli/src/cli/test.rs
 expression: text
 ---
-$ keyway --lst
-Error: unknown option "--lst"
-Fix: keyway accepts --help, --json, --no-color, --non-interactive, --print, --version. Did you mean --list?
+$ keyway --prnt
+Error: unknown option "--prnt"
+Fix: keyway accepts --help, --json, --no-color, --non-interactive, --print, --version. Did you mean --print?
 
 $ keyway list --lsit
 Error: unknown option "--lsit"
-Fix: keyway list accepts --help, --json, --no-color, --non-interactive, --recent, --version. Did you mean --list?
+Fix: keyway list accepts --help, --json, --no-color, --non-interactive, --recent, --version.
 
 $ keyway --bogus
 Error: unknown option "--bogus"

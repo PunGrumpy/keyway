@@ -63,7 +63,7 @@ fn version_and_help_exit_zero() {
 fn an_unknown_option_exits_two_and_names_what_is_accepted() {
     let out = keyway("home").arg("--bogus").assert().code(2).stdout("");
     assert_snapshot!("unknown_option", stderr(&out));
-    let out = keyway("home").arg("--lst").assert().code(2).stdout("");
+    let out = keyway("home").arg("--prnt").assert().code(2).stdout("");
     assert_snapshot!("unknown_option_with_a_suggestion", stderr(&out));
     let out = keyway("home")
         .args(["list", "--lsit"])

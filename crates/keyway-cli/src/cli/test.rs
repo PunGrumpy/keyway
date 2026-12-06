@@ -1006,6 +1006,27 @@ fn a_suggested_command_pastes_as_the_words_it_shows(error: Error, fix: &str) {
     assert_eq!(error.fix().as_deref(), Some(fix));
 }
 
+#[test_case("--jsn", Some("list"), Some("--json"); "a visible option")]
+#[test_case("--prnt", None, Some("--print"); "a visible option of pick")]
+#[test_case("--lsit", Some("list"), None; "a hidden option is never suggested")]
+#[test_case("--lst", None, None; "nor at the top level")]
+fn a_typo_suggests_only_an_option_the_fix_lists(
+    option: &str,
+    command: Option<&'static str>,
+    want: Option<&str>,
+) {
+    let error = Error::Usage(UsageError::Option {
+        option: option.to_owned(),
+        command,
+    });
+    let fix = error.fix().unwrap_or_default();
+    let suggested = fix
+        .split(" Did you mean ")
+        .nth(1)
+        .map(|rest| rest.trim_end_matches('?'));
+    assert_eq!(suggested, want);
+}
+
 fn load_error(home: &str) -> Error {
     Error::Load(keyway_core::load(std::path::Path::new(home)).unwrap_err())
 }
@@ -1063,7 +1084,7 @@ fn every_error_is_an_error_line_then_an_optional_fix_and_learn_more() {
     };
     let load = keyway_core::load(std::path::Path::new("/nonexistent-home")).unwrap_err();
     let errors = [
-        ("keyway --lst", option("--lst", None)),
+        ("keyway --prnt", option("--prnt", None)),
         ("keyway list --lsit", option("--lsit", Some("list"))),
         ("keyway --bogus", option("--bogus", None)),
         (
