@@ -8,6 +8,7 @@ use std::io::{self, BufWriter, IsTerminal, StdoutLock, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, Once, PoisonError};
 
+use crossterm::event::EnableBracketedPaste;
 use crossterm::execute;
 use crossterm::terminal::{
     BeginSynchronizedUpdate, EndSynchronizedUpdate, EnterAlternateScreen, disable_raw_mode,
@@ -21,8 +22,9 @@ use ratatui::{Frame, Terminal, TerminalOptions, Viewport};
 use super::plan::{Plan, Space};
 use super::signals;
 
-/// End a frame cut short, reset the attributes, show the cursor and leave the alternate screen.
-const RESTORE: &[u8] = b"\x1b[?2026l\x1b[0m\x1b[?25h\x1b[?1049l";
+/// End a frame cut short, reset the attributes, show the cursor, stop bracketing pastes and leave
+/// the alternate screen.
+const RESTORE: &[u8] = b"\x1b[?2026l\x1b[0m\x1b[?25h\x1b[?2004l\x1b[?1049l";
 
 static OPEN: AtomicBool = AtomicBool::new(false);
 static HOOKS: Once = Once::new();
@@ -139,7 +141,7 @@ impl Tty {
 
     fn build(plan: Plan, surface: Surface) -> io::Result<Tty> {
         let mut writer = Writer::to(surface);
-        execute!(writer, EnterAlternateScreen)?;
+        enter_modes(&mut writer)?;
         let area = area(plan);
         // Fixed, not Fullscreen: the size comes from the resize events the picker already reads,
         // and the 80x24 that stands in for a terminal reporting 0x0.
@@ -178,6 +180,12 @@ impl Drop for Tty {
     fn drop(&mut self) {
         let _ = self.leave();
     }
+}
+
+/// Bracketed paste sets a mode and asks the terminal nothing. It marks a paste so that its
+/// newline reaches the picker as text, not as Enter.
+fn enter_modes(out: &mut impl Write) -> io::Result<()> {
+    execute!(out, EnterAlternateScreen, EnableBracketedPaste)
 }
 
 fn area(plan: Plan) -> Rect {
@@ -225,6 +233,20 @@ mod tests {
         restore_to(&open, &mut out).unwrap();
         restore_to(&open, &mut out).unwrap();
         assert_eq!(out, RESTORE);
+    }
+
+    #[test]
+    fn the_restore_clears_every_mode_the_picker_sets() {
+        let mut entered = Vec::new();
+        enter_modes(&mut entered).unwrap();
+        assert_eq!(entered, b"\x1b[?1049h\x1b[?2004h");
+        let restore = String::from_utf8_lossy(RESTORE);
+        for mode in ["1049", "2004"] {
+            assert!(
+                restore.contains(&format!("\x1b[?{mode}l")),
+                "{mode} is cleared"
+            );
+        }
     }
 
     #[test]
