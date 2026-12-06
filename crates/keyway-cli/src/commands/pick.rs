@@ -101,6 +101,10 @@ pub(crate) fn run(base: &CommandBase, query: &str, landing: Landing) -> Result<u
     let screen = Screen::new(&loaded.entries, base.output.picker_colors(surface));
     let recents = history.recents(SystemTime::now());
     let mut picker = Picker::new(loaded.entries, query, &recents);
+    let suggestion = did_you_mean(query);
+    if let Some(command) = &suggestion {
+        picker.suggest(format!("keyway {command}"));
+    }
     let refusal = keyway_core::refusal(&interaction);
     match (picker.resolve(), refusal) {
         (Resolution::One(entry), _) => return land(base, &history, entry, landing),
@@ -115,7 +119,7 @@ pub(crate) fn run(base: &CommandBase, query: &str, landing: Landing) -> Result<u
         (Resolution::NoMatch, Some(_)) => {
             return Err(cli::Error::NoMatch {
                 query: query.to_owned(),
-                did_you_mean: did_you_mean(query),
+                did_you_mean: suggestion,
                 warnings: Vec::new(),
             });
         }

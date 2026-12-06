@@ -232,6 +232,20 @@ fn a_query_with_one_match_says_which_host_runs_before_ssh_starts() {
 }
 
 #[test]
+fn a_mistyped_command_opens_the_picker_with_the_command_it_meant() {
+    let mut options = Options::new("ui");
+    options.shell = &["$ keyway lsx"];
+    options.args = &["lsx"];
+    let mut session = Session::start(options);
+    session.wait_for("the suggestion", |frame| {
+        line(frame, 2) == "  No host matches \"lsx\" \u{b7} did you mean keyway list?"
+            && footer(frame).ends_with("Keys F1    Quit esc")
+    });
+    session.send("\x1b");
+    assert_eq!(session.exit(), Exit::Code(130));
+}
+
+#[test]
 fn enter_with_nothing_matched_says_so_and_exits_1() {
     let mut session = started();
     session.send("zzzz");

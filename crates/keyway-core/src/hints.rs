@@ -130,6 +130,7 @@ mod tests {
             rows: Vec::new(),
             help,
             recents: false,
+            suggestion: None,
         }
     }
 
@@ -290,6 +291,7 @@ mod tests {
             rows: Vec::new(),
             help: false,
             recents: false,
+            suggestion: None,
         };
         counter(&view)
     }

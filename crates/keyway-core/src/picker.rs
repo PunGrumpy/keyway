@@ -12,6 +12,8 @@ pub struct Picker {
     matches: Matches,
     scroll: usize,
     help: bool,
+    /// A command the first query may have meant, until the query changes.
+    suggestion: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,6 +63,9 @@ pub struct View<'a> {
     /// Some host, matched or not, has a last use, so LAST has something to show. Fixed for the
     /// session: the column never appears or disappears as the query changes.
     pub recents: bool,
+    /// The command to offer while nothing matches the query the picker opened with: `keyway
+    /// list` for `keyway lsx`. `None` once the query changes, and whenever something matches.
+    pub suggestion: Option<&'a str>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -99,7 +104,14 @@ impl Picker {
             matches,
             scroll: 0,
             help: false,
+            suggestion: None,
         }
+    }
+
+    /// Offer `command`, whole as a person would type it, while the query the picker opened with
+    /// matches nothing. The first edit to the query drops it.
+    pub fn suggest(&mut self, command: String) {
+        self.suggestion = Some(command);
     }
 
     /// What the query settles before any terminal is touched. A query equal to a host's name is
@@ -228,6 +240,10 @@ impl Picker {
             rows,
             help: self.help,
             recents: self.ranker.remembers(),
+            suggestion: self
+                .suggestion
+                .as_deref()
+                .filter(|_| self.matches.len() == 0),
         }
     }
 
@@ -235,6 +251,7 @@ impl Picker {
         let before = self.query.clone();
         edit(&mut self.query);
         if self.query != before {
+            self.suggestion = None;
             self.matches = Matches::best_first(self.ranker.rank(&self.query));
             self.scroll = 0;
         }
@@ -988,6 +1005,43 @@ mod tests {
             (strings(&["d", "e"]), Some(1)),
             "follow brings the cursor into view"
         );
+    }
+
+    #[test]
+    fn a_suggestion_shows_while_the_first_query_matches_nothing() {
+        let mut picker = Picker::new(entries(&["web", "db"]), "lsx", &Recents::none());
+        picker.suggest("keyway list".to_owned());
+        assert_eq!(picker.view(5).suggestion, Some("keyway list"));
+
+        picker.handle(Key::Down);
+        picker.handle(Key::F(1));
+        picker.handle(Key::F(1));
+        assert_eq!(
+            picker.view(5).suggestion,
+            Some("keyway list"),
+            "keys that leave the query alone keep it"
+        );
+
+        type_text(&mut picker, "z");
+        assert_eq!(picker.view(5).suggestion, None, "one more key drops it");
+        picker.handle(Key::Backspace);
+        assert_eq!(picker.query(), "lsx");
+        assert_eq!(
+            picker.view(5).suggestion,
+            None,
+            "it was for what was typed on the command line, not what is typed now"
+        );
+    }
+
+    #[test]
+    fn a_suggestion_never_shows_beside_a_match() {
+        let mut picker = Picker::new(entries(&["lsx-1", "db"]), "lsx", &Recents::none());
+        picker.suggest("keyway list".to_owned());
+        assert_eq!(picker.view(5).matched, 1);
+        assert_eq!(picker.view(5).suggestion, None);
+
+        let picker = Picker::new(entries(&["web"]), "lsx", &Recents::none());
+        assert_eq!(picker.view(5).suggestion, None, "none was given");
     }
 
     #[test]

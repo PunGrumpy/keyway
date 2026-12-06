@@ -61,7 +61,13 @@ impl HostTable {
     pub(super) fn list(&self, frame: &mut Frame, area: Rect, view: &View<'_>, theme: Theme) {
         if view.matched == 0 {
             if view.total > 0 {
-                let text = format!("No host matches \"{}\"", view.query);
+                let query = view.query;
+                let text = match view.suggestion {
+                    Some(command) => {
+                        format!("No host matches \"{query}\" \u{b7} did you mean {command}?")
+                    }
+                    None => format!("No host matches \"{query}\""),
+                };
                 let at = place(area, area.y, 1, Cols::inside(area.width));
                 frame.render_widget(
                     span_line(theme, cut(&text, usize::from(at.width)), Role::Muted),

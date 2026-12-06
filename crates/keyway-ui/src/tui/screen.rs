@@ -1208,6 +1208,29 @@ mod tests {
     }
 
     #[test]
+    fn a_mistyped_command_is_suggested_beside_no_host_matches_until_the_query_changes() {
+        let (screen, mut picker) = setup("ui", "lsx");
+        picker.suggest("keyway list".to_owned());
+        let mut wide = terminal(80, 20);
+        let lines = render(&mut wide, &screen, &mut picker, &ready());
+        assert_eq!(
+            lines[2],
+            "  No host matches \"lsx\" \u{b7} did you mean keyway list?"
+        );
+        assert!(
+            lines
+                .last()
+                .is_some_and(|row| row.ends_with("Keys F1    Quit esc")),
+            "esc is the way out: {:?}",
+            lines.last()
+        );
+
+        picker.handle(Key::Char('z'));
+        let lines = render(&mut wide, &screen, &mut picker, &ready());
+        assert_eq!(lines[2], "  No host matches \"lsxz\"");
+    }
+
+    #[test]
     fn the_list_scrolls_whole_hosts_and_keeps_the_selection_in_view() {
         let (screen, mut picker) = setup("ui", "");
         let mut terminal = terminal(70, 8);
