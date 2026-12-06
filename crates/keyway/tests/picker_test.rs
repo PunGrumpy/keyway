@@ -946,6 +946,44 @@ fn print_draws_on_the_terminal_while_stdout_gets_only_the_host() {
     std::fs::remove_file(&file).unwrap();
 }
 
+/// Picks `lab-a` with the state directory unwritable and stdout in `file`. Returns how many
+/// times the pty saw the warning that the pick cannot be saved.
+fn pick_unsaved(args: &'static [&'static str], file: &std::path::Path) -> usize {
+    let mut options = Options::new("ui");
+    options.args = args;
+    options.unwritable = true;
+    options.stdout_file = Some(file.to_owned());
+    let mut session = Session::start(options);
+    session.wait_for("the first frame", drawn);
+    session.send("lab-a");
+    session.wait_for("one match", one_match);
+    session.send("\r");
+    assert_eq!(session.exit(), Exit::Code(0));
+    assert_eq!(session.history(), None);
+    String::from_utf8_lossy(&session.output())
+        .matches("cannot save recent hosts to ")
+        .count()
+}
+
+#[test]
+fn print_json_keeps_a_history_that_cannot_be_saved_off_stderr() {
+    let file = stdout_file("json-unsaved");
+    assert_eq!(pick_unsaved(&["--print", "--json"], &file), 0);
+    let printed = std::fs::read_to_string(&file).unwrap();
+    let document: serde_json::Value = serde_json::from_str(&printed).unwrap();
+    assert_eq!(document["host"], "lab-a", "{printed}");
+    std::fs::remove_file(&file).unwrap();
+
+    let file = stdout_file("plain-unsaved");
+    assert_eq!(
+        pick_unsaved(&["--print"], &file),
+        1,
+        "plain --print still warns"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "lab-a\n");
+    std::fs::remove_file(&file).unwrap();
+}
+
 #[test]
 fn print_cancelled_exits_130_with_stdout_empty() {
     let file = stdout_file("cancel");

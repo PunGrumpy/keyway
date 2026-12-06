@@ -88,8 +88,8 @@ fn several(count: &usize, query: &str, refusal: &Refusal) -> String {
     format!("{who}, and {}", refusal.why())
 }
 
-/// Under `--print --json` the warnings are dropped: the document is one host, and stderr stays
-/// empty. `keyway ls --json` reports them.
+/// Under `--print --json` the warnings, a history that cannot be saved among them, are dropped:
+/// the document is one host, and stderr stays empty. `keyway ls --json` reports the config ones.
 pub(crate) fn run(base: &CommandBase, query: &str, landing: Landing) -> Result<Exit, cli::Error> {
     let loaded = base.load()?;
     base.warn_all(&loaded.warnings);
@@ -179,7 +179,7 @@ fn land(
 
 fn remember(base: &CommandBase, history: &History, host: &Host) {
     if let Err(error) = history.record(host, SystemTime::now()) {
-        base.output.warn(&error);
+        base.warn(&error);
     }
 }
 
