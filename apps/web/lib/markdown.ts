@@ -32,6 +32,19 @@ export const rewriteHref = (href: string) => {
   return `${blobUrl(resolved)}${anchor}`;
 };
 
+const allowedScheme = /^(?:https?|mailto):/iu;
+const anyScheme = /^[a-z][a-z\d+.-]*:/iu;
+
+const hasAllowedScheme = (href: string) =>
+  !anyScheme.test(href) || allowedScheme.test(href);
+
+const escapeAttribute = (value: string) =>
+  value
+    .replaceAll("&", "&amp;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+
 export interface Heading {
   depth: number;
   text: string;
@@ -55,13 +68,19 @@ export const renderMarkdown = (source: string) => {
         return `<h${depth} id="${id}"><a href="#${id}">${this.parser.parseInline(tokens)}</a></h${depth}>\n`;
       },
       link({ href, title, tokens }: Tokens.Link) {
+        const text = this.parser.parseInline(tokens);
         const target = rewriteHref(href);
-        const external = /^https?:/u.test(target);
-        const titleText = title ?? "";
+
+        if (!hasAllowedScheme(target)) {
+          return text;
+        }
+
+        const external = /^https?:/iu.test(target);
+        const titleText = escapeAttribute(title ?? "");
         const titleAttr = titleText === "" ? "" : ` title="${titleText}"`;
         const rel = external ? ` rel="noreferrer"` : "";
 
-        return `<a href="${target}"${titleAttr}${rel}>${this.parser.parseInline(tokens)}</a>`;
+        return `<a href="${escapeAttribute(target)}"${titleAttr}${rel}>${text}</a>`;
       },
     },
   });
