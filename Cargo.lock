@@ -435,6 +435,7 @@ dependencies = [
  "assert_cmd",
  "insta",
  "keyway-cli",
+ "keyway-core",
  "mlua",
  "nix",
  "portable-pty",
