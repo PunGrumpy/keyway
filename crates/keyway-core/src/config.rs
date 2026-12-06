@@ -24,7 +24,8 @@ pub struct Entry {
     /// ENV column: the label of the included file the host is in (see `label::env_label`), or
     /// `""` for hosts written directly in `~/.ssh/config`.
     pub env: String,
-    /// HOST column: the first literal on the `Host` line that no earlier line listed.
+    /// HOST column: the first literal on the `Host` line that no earlier line listed, or else
+    /// the line's first literal when no row has that name yet.
     pub host: Host,
     /// WHAT column: the `#` comment on the line directly above the `Host` line, else `""`.
     pub what: String,
@@ -42,7 +43,7 @@ pub struct Entry {
 #[derive(Debug)]
 pub struct Loaded {
     /// Rows in ssh's read order: lines in file order, each `Include` expanded in place, glob
-    /// matches in byte order (`10.conf` before `9.conf`). A literal listed twice is one row.
+    /// matches in byte order (`10.conf` before `9.conf`). No two rows have the same name.
     pub entries: Vec<Entry>,
     /// What cost rows without stopping the run.
     pub warnings: Vec<Warning>,
@@ -111,6 +112,7 @@ struct Walk<'a> {
     home: &'a Path,
     var: &'a dyn Fn(&str) -> Option<OsString>,
     seen: HashSet<String>,
+    rows: HashSet<String>,
     chain: Vec<PathBuf>,
     out: Loaded,
 }
@@ -121,6 +123,7 @@ impl<'a> Walk<'a> {
             home,
             var,
             seen: HashSet::new(),
+            rows: HashSet::new(),
             chain: Vec::new(),
             out: Loaded {
                 entries: Vec::new(),
@@ -316,13 +319,22 @@ impl<'a> Walk<'a> {
         None
     }
 
-    /// The index of the row this `Host` line adds, or `None` when every literal on it was seen.
+    /// The index of the row this `Host` line adds. The row is named after the line's first
+    /// literal no earlier line used, or else its first literal if no row has that name yet, so a
+    /// name an earlier line kept only as an alias still gets its own row. `None` when neither
+    /// holds.
     fn host(&mut self, tokens: &[String], what: &str, env: &str) -> Option<usize> {
         let literals: Vec<Host> = tokens.iter().filter_map(|t| Host::literal(t)).collect();
         let host = literals
             .iter()
             .find(|literal| !self.seen.contains(literal.as_str()))
+            .or_else(|| {
+                literals
+                    .first()
+                    .filter(|first| !self.rows.contains(first.as_str()))
+            })
             .cloned()?;
+        self.rows.insert(host.0.clone());
         let mut aliases: Vec<String> = Vec::new();
         for literal in &literals {
             self.seen.insert(literal.0.clone());
@@ -460,6 +472,8 @@ fn read(path: &Path) -> io::Result<String> {
 
 #[cfg(test)]
 mod tests {
+    use test_case::test_case;
+
     use super::*;
 
     fn host_line(args: &[&str]) -> Line<'static> {
@@ -666,6 +680,28 @@ mod tests {
         );
     }
 
+    #[test_case(&["Host app1 bastion", "Host bastion"] => vec!["app1: bastion", "bastion"]; "a name an earlier line used only as an alias gets its own row")]
+    #[test_case(&["Host a b", "Host a b"] => vec!["a: b"]; "a repeated line adds nothing")]
+    #[test_case(&["Host a b", "Host b a"] => vec!["a: b", "b: a"]; "the same names in another order name a second row")]
+    #[test_case(&["Host bastion", "Host bastion app1"] => vec!["bastion", "app1: bastion"]; "a later line keeps an earlier row's name as an alias")]
+    #[test_case(&["Host a", "Host a"] => vec!["a"]; "a repeated single name")]
+    fn which_host_line_adds_a_row(lines: &[&str]) -> Vec<String> {
+        let var = |_: &str| None;
+        let mut walk = Walk::new(Path::new("/h"), &var);
+        walk.lines(Path::new("/h/.ssh/config"), &lines.join("\n"), "", 0);
+        walk.out
+            .entries
+            .iter()
+            .map(|e| {
+                if e.aliases.is_empty() {
+                    e.host.to_string()
+                } else {
+                    format!("{}: {}", e.host, e.aliases.join(" "))
+                }
+            })
+            .collect()
+    }
+
     #[test]
     fn names_lead_with_the_shown_host_and_keep_the_aliases_in_line_order() {
         let var = |_: &str| None;
@@ -725,6 +761,21 @@ mod tests {
                 row("a", Some("10.0.0.1"), Some("ubuntu")),
                 row("b", Some("b.example"), Some("deploy")),
                 row("c", None, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_block_whose_name_was_an_alias_keeps_its_own_directives() {
+        let text = "Host app1 bastion\n\
+                    \x20 HostName 10.0.0.1\n\
+                    Host bastion\n\
+                    \x20 User ops\n";
+        assert_eq!(
+            written(text),
+            [
+                row("app1", Some("10.0.0.1"), None),
+                row("bastion", None, Some("ops")),
             ]
         );
     }
