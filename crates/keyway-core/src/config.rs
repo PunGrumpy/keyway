@@ -423,11 +423,29 @@ fn arguments(text: &str) -> Vec<String> {
 }
 
 /// Turns every control character into a space, so text from the config or from ssh cannot drive
-/// a terminal when it is shown. For display only: what reaches `ssh` is the text as written.
+/// a terminal when it is shown. Bidi embeddings, overrides, isolates and marks, line and
+/// paragraph separators, the zero-width space and the BOM become spaces too, so a line cannot
+/// reorder or hide itself and pass for another host. The joiners stay: emoji and Indic scripts
+/// need them. For display only: what reaches `ssh` is the text as written.
 pub fn printable(text: &str) -> String {
     text.chars()
-        .map(|c| if c.is_control() { ' ' } else { c })
+        .map(|c| if hides(c) { ' ' } else { c })
         .collect()
+}
+
+fn hides(c: char) -> bool {
+    c.is_control()
+        || matches!(
+            c,
+            '\u{200b}'
+                | '\u{200e}'
+                | '\u{200f}'
+                | '\u{2028}'
+                | '\u{2029}'
+                | '\u{202a}'..='\u{202e}'
+                | '\u{2066}'..='\u{2069}'
+                | '\u{feff}'
+        )
 }
 
 pub(crate) fn shown(path: &Path) -> String {
@@ -476,6 +494,28 @@ mod tests {
             printable("ก็ 日本"),
             "ก็ 日本",
             "only control characters change"
+        );
+    }
+
+    #[test]
+    fn printable_text_cannot_reorder_or_hide_itself() {
+        let hidden = ('\u{202a}'..='\u{202e}')
+            .chain('\u{2066}'..='\u{2069}')
+            .chain([
+                '\u{200b}', '\u{200e}', '\u{200f}', '\u{2028}', '\u{2029}', '\u{feff}',
+            ]);
+        for c in hidden {
+            assert_eq!(
+                printable(&format!("a{c}b")),
+                "a b",
+                "U+{:04X}",
+                u32::from(c)
+            );
+        }
+        assert_eq!(
+            printable("👩\u{200d}💻 क्\u{200c}ष"),
+            "👩\u{200d}💻 क्\u{200c}ष",
+            "joiners shape emoji and Indic text"
         );
     }
 
