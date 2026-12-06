@@ -45,6 +45,10 @@ const COMMANDS: [&[&str]; 3] = [
 /// Hosts in the generated history, so `ls --recent` has uses to rank by.
 const RECENT: usize = 200;
 
+#[expect(
+    clippy::print_stdout,
+    reason = "the bench's result is a TSV table on stdout"
+)]
 fn main() -> Result<()> {
     let sizes = sizes()?;
     let keyway = Path::new(env!("CARGO_BIN_EXE_keyway"));
@@ -170,6 +174,10 @@ fn run(keyway: &Path, home: &Home, args: &[&str]) -> Result<Duration> {
 
 /// Print one row. For a `key` metric the samples are single keystrokes, so `max_ms` is the
 /// slowest key and `runs` counts keys.
+#[expect(
+    clippy::print_stdout,
+    reason = "the bench's result is a TSV table on stdout"
+)]
 fn report(metric: &str, n: usize, samples: &[Duration]) {
     let mut sorted = samples.to_vec();
     sorted.sort_unstable();

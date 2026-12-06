@@ -20,6 +20,10 @@ pub(crate) struct CommandBase<'a> {
 }
 
 impl<'a> CommandBase<'a> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the one place a command learns the home"
+    )]
     pub(crate) fn new(
         output: &'a Output,
         non_interactive: bool,
@@ -87,6 +91,10 @@ pub(crate) fn note_if_also_a_host(output: &Output, word: &str, entries: &[Entry]
 }
 
 /// What the picker would find if it opened on `surface`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "asks whether stdin is a terminal; nothing is read from it"
+)]
 pub(crate) fn interaction(non_interactive: bool, surface: Surface) -> Interaction {
     Interaction {
         non_interactive,

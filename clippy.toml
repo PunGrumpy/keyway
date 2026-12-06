@@ -12,7 +12,13 @@ disallowed-methods = [
   { path = "crossterm::cursor::position", reason = "asks the terminal where the cursor is and waits up to 2 s for the answer" },
   { path = "crossterm::terminal::supports_keyboard_enhancement", reason = "asks the terminal and waits for the answer" },
   { path = "ratatui::Terminal::get_cursor_position", reason = "asks the terminal where the cursor is and waits for an answer some terminals never send" },
+  { path = "std::io::stdout", reason = "results and messages go through keyway-ui's Output; the picker draws through keyway-ui's Tty" },
+  { path = "std::io::stderr", reason = "hints, warnings and errors go through keyway-ui's Output" },
+  { path = "crossterm::terminal::enable_raw_mode", reason = "keyway-ui's Tty owns raw mode and its one restore" },
+  { path = "std::env::home_dir", reason = "take the home from CommandBase, so a test can point it at a fixture" },
+  { path = "std::io::stdin", reason = "keyway never reads stdin; the picker is the only prompt and it reads the terminal" },
 ]
 
 allow-expect-in-tests = true
+allow-print-in-tests = true
 allow-unwrap-in-tests = true

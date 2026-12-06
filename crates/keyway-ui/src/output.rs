@@ -18,6 +18,10 @@ pub struct Output {
 const DEFAULT_COLUMNS: usize = 80;
 
 impl Output {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Output decides colour and chrome from whether stdout and stderr are terminals"
+    )]
     pub fn new(no_color: bool) -> Output {
         let var = |name: &str| std::env::var_os(name);
         let human = io::stdout().is_terminal();
@@ -62,6 +66,10 @@ impl Output {
 
     /// Where results go. A reader that hangs up (`keyway --help | head -1`) is not an error:
     /// writes after the pipe closes are dropped and report success.
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Output owns stdout: results are written here"
+    )]
     pub fn result(&self) -> Stdout {
         Stdout {
             lock: io::stdout().lock(),
@@ -97,6 +105,10 @@ impl Output {
 }
 
 /// Stderr is best effort: a reader that hung up is not a reason to fail the command.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "Output owns stderr: hints, warnings and errors are written here"
+)]
 fn say(text: &str) {
     let _ = io::stderr().lock().write_all(text.as_bytes());
 }

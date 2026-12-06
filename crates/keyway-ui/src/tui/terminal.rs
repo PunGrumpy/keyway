@@ -46,6 +46,10 @@ enum Writer {
 struct DevTty;
 
 impl Writer {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Tty owns stdout while the picker draws on it"
+    )]
     fn to(surface: Surface) -> Writer {
         match surface {
             Surface::Stdout => Writer::Stdout(io::stdout()),
@@ -96,6 +100,10 @@ fn open_dev_tty() -> io::Result<File> {
 
 /// Whether the picker could draw on `surface`. Opens `/dev/tty` the way [`Tty::enter`] will, so
 /// the rule's input and the device the picker opens are the same.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "asks whether the picker could draw on stdout"
+)]
 pub fn surface_is_terminal(surface: Surface) -> bool {
     match surface {
         Surface::Stdout => io::stdout().is_terminal(),
@@ -112,6 +120,10 @@ impl Space {
 }
 
 impl Tty {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "Tty owns raw mode; restore_to turns it off"
+    )]
     pub(super) fn enter(plan: Plan, surface: Surface) -> io::Result<Tty> {
         HOOKS.call_once(|| {
             let previous = std::panic::take_hook();
@@ -171,6 +183,10 @@ impl Tty {
         drawn
     }
 
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "the restore goes to the stdout the picker drew on"
+    )]
     pub(super) fn leave(&mut self) -> io::Result<()> {
         restore_on(&mut io::stdout().lock())
     }
@@ -192,12 +208,20 @@ fn area(plan: Plan) -> Rect {
     Rect::new(0, 0, plan.space.cols, plan.space.rows)
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the restore goes to the stdout the picker drew on"
+)]
 fn restore() {
     let _ = restore_on(&mut io::stdout().lock());
 }
 
 /// Keeps stdout locked after restoring, so the picker cannot draw over the restored terminal in
 /// the moment before the process ends. On `/dev/tty` the restore took the device instead.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "holds the stdout the picker drew on until the process ends"
+)]
 pub(super) fn restore_and_hold() -> StdoutLock<'static> {
     let mut out = io::stdout().lock();
     let _ = restore_on(&mut out);

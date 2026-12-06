@@ -71,6 +71,10 @@ pub(crate) fn run(output: &Output, request: &Request) -> Result<u8, cli::Error> 
     Ok(code.code())
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "doctor reports a missing home as a check instead of failing in CommandBase"
+)]
 fn gather(output: &Output, non_interactive: bool) -> Facts {
     let config = match std::env::home_dir() {
         None => Config::NoHome,
