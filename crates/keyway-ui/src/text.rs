@@ -1,4 +1,4 @@
-use keyway_core::{Entry, Run};
+use keyway_core::{Entry, Row, Run};
 use ratatui::text::Line;
 
 const CUT: &str = "…";
@@ -14,11 +14,33 @@ pub(crate) struct ColumnWidths {
 
 impl ColumnWidths {
     pub(crate) fn of<'a>(entries: impl IntoIterator<Item = &'a Entry>) -> ColumnWidths {
+        ColumnWidths::measure(entries.into_iter().map(|entry| {
+            [
+                columns(&entry.env),
+                columns(entry.host.as_str()),
+                columns(&entry.what),
+            ]
+        }))
+    }
+
+    /// The same widths, for rows whose cells are runs.
+    pub(crate) fn of_rows<'a, 'b: 'a>(rows: impl IntoIterator<Item = &'a Row<'b>>) -> ColumnWidths {
+        ColumnWidths::measure(rows.into_iter().map(|row| {
+            [
+                run_columns(&row.env),
+                run_columns(&row.host),
+                run_columns(&row.what),
+            ]
+        }))
+    }
+
+    /// From each row's ENV, HOST and WHAT widths.
+    fn measure(rows: impl Iterator<Item = [usize; 3]>) -> ColumnWidths {
         let (mut env, mut host, mut what) = (0, 0, 0);
-        for entry in entries {
-            env = env.max(columns(&entry.env));
-            host = host.max(columns(entry.host.as_str()));
-            what = what.max(columns(&entry.what));
+        for [row_env, row_host, row_what] in rows {
+            env = env.max(row_env);
+            host = host.max(row_host);
+            what = what.max(row_what);
         }
         ColumnWidths {
             env: (env > 0).then(|| env.max(columns(TITLES[0]))),
@@ -34,6 +56,10 @@ pub(crate) fn width(text: &str) -> u16 {
 
 pub(crate) fn columns(text: &str) -> usize {
     Line::from(text).width()
+}
+
+pub(crate) fn run_columns(runs: &[Run]) -> usize {
+    runs.iter().map(|run| columns(run.text)).sum()
 }
 
 pub(crate) fn fit<'a>(runs: &[Run<'a>], limit: usize) -> Vec<Run<'a>> {

@@ -1,70 +1,77 @@
-use keyway_core::{Entry, Run};
+use keyway_core::{Row, Run};
 
 use crate::color::ColorConfig;
-use crate::text::{ColumnWidths, TITLES, columns, fit};
+use crate::text::{ColumnWidths, TITLES, fit, run_columns};
 
 const INDENT: &str = "  ";
 const GAP: &str = "  ";
 
 /// The hosts as an aligned table for a terminal: a 2-space indent, 2 spaces between columns and
-/// a dim header. ENV disappears when no host has one. WHAT is cut with `…` to `width`, and no
-/// line ends in a space.
-pub fn hosts(entries: &[&Entry], width: usize, colors: ColorConfig) -> String {
-    let ColumnWidths { env, host, .. } = ColumnWidths::of(entries.iter().copied());
+/// a muted header. ENV disappears when no host has one. WHAT is cut with `…` to `width`, and no
+/// line ends in a space. ENV and WHAT are muted and matched letters are bold, as in the picker.
+pub fn hosts(rows: &[Row], width: usize, colors: ColorConfig) -> String {
+    let ColumnWidths { env, host, .. } = ColumnWidths::of_rows(rows);
     let taken = INDENT.len() + env.map_or(0, |env| env + GAP.len()) + host + GAP.len();
     let room = width.saturating_sub(taken);
 
-    let row = |env_text: &str, host_text: &str, what: &str, dim_host: bool| {
+    let line = |env_runs: &[Run], host_runs: &[Run], what: &[Run], muted_host: bool| {
         let mut line = String::from(INDENT);
         if let Some(env_width) = env {
-            line.push_str(&colors.dim(&pad(env_text, env_width)));
+            line.push_str(&cell(env_runs, true, colors));
+            line.push_str(&fill(env_runs, env_width));
             line.push_str(GAP);
         }
-        let host_cell = if what.is_empty() {
-            host_text.to_owned()
-        } else {
-            pad(host_text, host)
-        };
-        line.push_str(&if dim_host {
-            colors.dim(&host_cell)
-        } else {
-            host_cell
-        });
+        line.push_str(&cell(host_runs, muted_host, colors));
         if !what.is_empty() {
+            line.push_str(&fill(host_runs, host));
             line.push_str(GAP);
-            line.push_str(&colors.dim(what));
+            line.push_str(&cell(what, true, colors));
         }
         line
     };
 
-    let mut out = row(TITLES[0], TITLES[1], TITLES[2], true);
+    let title = |text| {
+        [Run {
+            text,
+            matched: false,
+        }]
+    };
+    let mut out = line(
+        &title(TITLES[0]),
+        &title(TITLES[1]),
+        &title(TITLES[2]),
+        true,
+    );
     out.push('\n');
-    for entry in entries {
-        let what: String = fit(
-            &[Run {
-                text: &entry.what,
-                matched: false,
-            }],
-            room,
-        )
-        .iter()
-        .map(|run| run.text)
-        .collect();
-        out.push_str(&row(&entry.env, entry.host.as_str(), &what, false));
+    for row in rows {
+        out.push_str(&line(&row.env, &row.host, &fit(&row.what, room), false));
         out.push('\n');
     }
     out
 }
 
-fn pad(text: &str, width: usize) -> String {
-    let fill = width.saturating_sub(columns(text));
-    format!("{text}{}", " ".repeat(fill))
+/// `runs` the way the picker draws a cell: a matched run is bold and never dim, and the rest is
+/// muted when `muted`.
+fn cell(runs: &[Run], muted: bool, colors: ColorConfig) -> String {
+    runs.iter()
+        .map(|run| match (run.matched, muted) {
+            (false, false) => run.text.to_owned(),
+            (false, true) => colors.muted(run.text),
+            (true, true) if colors.color() => colors.muted(&colors.bold(run.text)),
+            (true, _) => colors.bold(run.text),
+        })
+        .collect()
+}
+
+/// The spaces that pad `runs` to `width` columns.
+fn fill(runs: &[Run], width: usize) -> String {
+    " ".repeat(width.saturating_sub(run_columns(runs)))
 }
 
 #[cfg(test)]
 mod tests {
     use insta::assert_snapshot;
-    use keyway_core::{Picker, Recents};
+    use keyway_core::{Entry, Picker, Recents};
 
     use super::*;
 
@@ -79,7 +86,7 @@ mod tests {
 
     fn table(home: &str, query: &str, width: usize) -> String {
         let picker = Picker::new(entries(home), query, &Recents::none());
-        hosts(&picker.listing(), width, NONE)
+        hosts(&picker.rows(), width, NONE)
     }
 
     #[test]
@@ -112,20 +119,59 @@ mod tests {
     }
 
     #[test]
-    fn colour_styles_the_header_env_and_what_and_leaves_the_host_plain() {
+    fn colour_mutes_the_header_env_and_what_and_leaves_the_host_plain() {
         let colors = ColorConfig::new(true, false, &|_| None);
-        let picker = Picker::new(entries("ui"), "lab-a", &Recents::none());
-        let out = hosts(&picker.listing(), 80, colors);
+        let picker = Picker::new(entries("ui"), "", &Recents::none());
+        let out = hosts(&picker.rows(), 80, colors);
         let mut lines = out.lines();
-        let header = lines.next().unwrap();
+        let muted = |text: &str| format!("\x1b[38;5;245m{text}\x1b[39m");
         assert_eq!(
-            header,
-            "  \x1b[2mENV\x1b[22m  \x1b[2mHOST \x1b[22m  \x1b[2mWHAT\x1b[22m"
+            lines.next().unwrap(),
+            format!(
+                "  {}          {}            {}",
+                muted("ENV"),
+                muted("HOST"),
+                muted("WHAT")
+            )
         );
-        let row = lines.next().unwrap();
         assert_eq!(
-            row,
-            "  \x1b[2mLAB\x1b[22m  lab-a  \x1b[2mLAB — personal VMs\x1b[22m"
+            lines.next().unwrap(),
+            format!(
+                "  {}          lab-a           {}",
+                muted("LAB"),
+                muted("LAB — personal VMs")
+            )
+        );
+    }
+
+    #[test]
+    fn colour_bolds_the_letters_the_query_matched() {
+        let colors = ColorConfig::new(true, false, &|_| None);
+        let picker = Picker::new(entries("ui"), "con", &Recents::none());
+        let out = hosts(&picker.rows(), 80, colors);
+        let consul1 = out.lines().find(|line| line.contains("sul1")).unwrap();
+        let muted = |text: &str| format!("\x1b[38;5;245m{text}\x1b[39m");
+        assert_eq!(
+            consul1,
+            format!(
+                "  {}  newstg-\x1b[1mcon\x1b[22msul1  {}{}",
+                muted("NEW STAGING"),
+                muted("\x1b[1mcon\x1b[22m"),
+                muted("sul server 1 — mgmt")
+            ),
+            "the host's match is bold, and WHAT's is bold in the muted grey"
+        );
+    }
+
+    #[test]
+    fn without_hue_muted_is_dim_and_a_match_is_bold_not_dim() {
+        let colors = ColorConfig::new(true, true, &|_| None);
+        let picker = Picker::new(entries("ui"), "server", &Recents::none());
+        let out = hosts(&picker.rows(), 80, colors);
+        let row = out.lines().nth(1).unwrap();
+        assert!(
+            row.contains("\x1b[2mconsul \x1b[22m\x1b[1mserver\x1b[22m\x1b[2m 1 — mgmt\x1b[22m"),
+            "{row:?}"
         );
     }
 }

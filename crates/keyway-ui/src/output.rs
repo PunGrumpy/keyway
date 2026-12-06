@@ -72,7 +72,7 @@ impl Output {
     /// A `>` line on stderr, for people only: nothing is printed when stdout is not a terminal.
     pub fn log(&self, text: &str) {
         if self.human {
-            say(&format!("{} {text}\n", self.stderr.gray(">")));
+            say(&format!("{} {text}\n", self.stderr.muted(">")));
         }
     }
 

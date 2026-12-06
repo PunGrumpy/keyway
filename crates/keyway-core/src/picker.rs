@@ -222,16 +222,7 @@ impl Picker {
             .ranked()
             .skip(self.scroll)
             .take(count)
-            .map(|(found, selected)| {
-                let entry = self.ranker.entry(found);
-                Row {
-                    env: runs(&entry.env, &found.hits.env),
-                    host: runs(entry.host.as_str(), &found.hits.host),
-                    last: self.ranker.ago(found),
-                    what: runs(&entry.what, &found.hits.what),
-                    selected,
-                }
-            })
+            .map(|(found, selected)| self.row(found, selected))
             .collect();
         View {
             query: &self.query,
@@ -244,6 +235,26 @@ impl Picker {
                 .suggestion
                 .as_deref()
                 .filter(|_| self.matches.len() == 0),
+        }
+    }
+
+    /// Every match as a row, in [`Picker::listing`]'s order, with the runs [`Picker::view`] marks
+    /// as matched. What `ls` prints on a terminal.
+    pub fn rows(&self) -> Vec<Row<'_>> {
+        self.matches
+            .ranked()
+            .map(|(found, selected)| self.row(found, selected))
+            .collect()
+    }
+
+    fn row(&self, found: &Match, selected: bool) -> Row<'_> {
+        let entry = self.ranker.entry(found);
+        Row {
+            env: runs(&entry.env, &found.hits.env),
+            host: runs(entry.host.as_str(), &found.hits.host),
+            last: self.ranker.ago(found),
+            what: runs(&entry.what, &found.hits.what),
+            selected,
         }
     }
 
@@ -702,6 +713,27 @@ mod tests {
 
         type_text(&mut picker, "zz");
         assert!(picker.listing().is_empty());
+    }
+
+    #[test]
+    fn rows_are_the_listing_with_the_views_runs() {
+        let mut picker = picker(&["a", "b", "c", "d", "e"]);
+        picker.handle(Key::Down);
+        picker.handle(Key::Down);
+        picker.follow(1);
+        let rows = picker.rows();
+        let hosts: Vec<&str> = rows.iter().map(|row| row.host[0].text).collect();
+        assert_eq!(
+            hosts,
+            ["a", "b", "c", "d", "e"],
+            "every match, whatever the scroll"
+        );
+
+        type_text(&mut picker, "b");
+        let rows = picker.rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].host, [run("b", true)]);
+        assert_eq!(rows[0].host, picker.view(1).rows[0].host);
     }
 
     fn recents(names: &[(&str, u64)]) -> Recents {

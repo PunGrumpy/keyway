@@ -6,8 +6,9 @@
     keyway ls --recent         # the hosts you connected to last first, as the picker lists them
     keyway --list | fzf        # the older spelling, still works
 
-On a terminal `ls` prints an aligned table with a dim header,
-and a line on stderr such as `> 4 of 12 hosts match "consul"`. ENV is left out when no host has
+On a terminal `ls` prints an aligned table in the picker's colours: the header, ENV and WHAT in
+grey and the letters the query matched in bold. A line on stderr says how many matched, such as
+`> 4 of 12 hosts match "consul"`. ENV is left out when no host has
 one, and WHAT is cut with `…` to the width of the terminal.
 
 When stdout is not a terminal `ls` prints the matching hosts as `ENV`, `HOST` and `WHAT`, separated

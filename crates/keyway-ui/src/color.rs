@@ -119,8 +119,13 @@ impl ColorConfig {
         self.paint(self.color, "33", "39", text)
     }
 
-    pub fn gray(self, text: &str) -> String {
-        self.paint(self.color, "90", "39", text)
+    /// Quieter text: the picker's Muted role, xterm grey 245, or dim where there is no hue.
+    pub fn muted(self, text: &str) -> String {
+        if self.color {
+            self.paint(true, "38;5;245", "39", text)
+        } else {
+            self.dim(text)
+        }
     }
 
     fn paint(self, enabled: bool, on: &str, off: &str, text: &str) -> String {
@@ -185,19 +190,28 @@ mod tests {
         assert_eq!(reason.words(), words);
     }
 
-    #[test_case(true, false, "\x1b[36ma\x1b[39m", "\x1b[1m\x1b[31ma\x1b[39m\x1b[22m"; "colour on")]
-    #[test_case(true, true, "a", "\x1b[1ma\x1b[22m"; "attributes only")]
-    #[test_case(false, false, "a", "a"; "off")]
+    #[test_case(
+        true, false,
+        "\x1b[36ma\x1b[39m", "\x1b[1m\x1b[31ma\x1b[39m\x1b[22m", "\x1b[38;5;245ma\x1b[39m" ;
+        "colour on"
+    )]
+    #[test_case(true, true, "a", "\x1b[1ma\x1b[22m", "\x1b[2ma\x1b[22m"; "attributes only")]
+    #[test_case(false, false, "a", "a", "a"; "off")]
     fn roles_paint_what_the_stream_allows(
         is_terminal: bool,
         no_color_flag: bool,
         command: &str,
         error_label: &str,
+        muted: &str,
     ) {
         let colors = ColorConfig::new(is_terminal, no_color_flag, &vars(&[]));
         assert_eq!(
-            (colors.command("a"), colors.error_label("a")),
-            (command.to_owned(), error_label.to_owned())
+            (
+                colors.command("a"),
+                colors.error_label("a"),
+                colors.muted("a")
+            ),
+            (command.to_owned(), error_label.to_owned(), muted.to_owned())
         );
     }
 
@@ -207,7 +221,6 @@ mod tests {
         assert_eq!(all.bold("a"), "\x1b[1ma\x1b[22m");
         assert_eq!(all.dim("a"), "\x1b[2ma\x1b[22m");
         assert_eq!(all.command("a"), "\x1b[36ma\x1b[39m");
-        assert_eq!(all.gray("a"), "\x1b[90ma\x1b[39m");
         assert_eq!(all.red("a"), "\x1b[31ma\x1b[39m");
         assert_eq!(all.yellow("a"), "\x1b[33ma\x1b[39m");
         assert_eq!(all.dim(""), "", "nothing to style, nothing to wrap");
@@ -215,16 +228,10 @@ mod tests {
         let no_hue = ColorConfig::new(true, true, &vars(&[]));
         assert_eq!(no_hue.bold("a"), "\x1b[1ma\x1b[22m");
         assert_eq!(no_hue.command("a"), "a");
-        assert_eq!(no_hue.gray("a"), "a");
         assert_eq!(no_hue.red("a"), "a");
 
         let pipe = ColorConfig::new(false, false, &vars(&[]));
-        for text in [
-            pipe.bold("a"),
-            pipe.dim("a"),
-            pipe.command("a"),
-            pipe.gray("a"),
-        ] {
+        for text in [pipe.bold("a"), pipe.dim("a"), pipe.command("a")] {
             assert_eq!(text, "a");
         }
     }

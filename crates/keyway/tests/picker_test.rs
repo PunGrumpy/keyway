@@ -740,8 +740,8 @@ fn doctor_on_a_terminal_sees_its_size_and_colour_and_notes_a_host_named_doctor()
     );
     let bytes = String::from_utf8_lossy(&session.output()).into_owned();
     assert!(
-        bytes.contains("\x1b[90m>\x1b[39m"),
-        "the note's arrow is gray"
+        bytes.contains("\x1b[38;5;245m>\x1b[39m"),
+        "the note's arrow is the picker's grey"
     );
     assert!(!bytes.contains("\x1b[33m"), "no warning, so no yellow");
 }

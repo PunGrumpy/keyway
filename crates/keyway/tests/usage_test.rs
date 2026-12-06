@@ -337,7 +337,7 @@ fn no_color_removes_the_hue_even_when_colour_is_forced() {
         .code(0);
     let text = String::from_utf8_lossy(&out.get_output().stdout).into_owned();
     assert!(
-        !text.contains("\x1b[36m") && !text.contains("\x1b[90m"),
+        !text.contains("\x1b[36m") && !text.contains("\x1b[38;5;"),
         "no hue"
     );
 }
