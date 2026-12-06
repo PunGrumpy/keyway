@@ -3,7 +3,6 @@ import type { Metadata, Viewport } from "next";
 import Link from "next/link";
 
 import { Mark } from "@/components/mark";
-import { Motion } from "@/components/motion";
 import { blobUrl, license, readme, repoUrl, version } from "@/lib/repo";
 
 import "./globals.css";
@@ -51,7 +50,6 @@ export default function RootLayout({
   return (
     <html className={GeistMono.variable} lang="en">
       <body className="min-h-dvh bg-bg font-mono text-[14px] text-fg antialiased">
-        <Motion />
         <header className="fixed inset-x-0 top-0 z-50">
           <div className="absolute inset-0 -z-10 bg-bg/85 backdrop-blur-[12px]" />
           <div className="mx-auto flex h-14 max-w-[64rem] items-center justify-between px-[var(--frame)]">
