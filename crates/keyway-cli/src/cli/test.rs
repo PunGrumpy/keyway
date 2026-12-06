@@ -8,7 +8,7 @@ use test_case::test_case;
 
 use super::args::{Command, UsageError, parse};
 use super::error::{Error, Exit, Reason};
-use super::help::{self, MAX_WIDTH};
+use super::help::{self, MAX_WIDTH, MIN_WIDTH};
 use super::spec::{self, COMMANDS, EXIT_STATUS, GLOBAL};
 use crate::commands::list::{ListFormat, Order};
 use crate::commands::pick::Landing;
@@ -957,6 +957,27 @@ fn no_help_line_ends_in_a_space_at_any_width() {
 }
 
 #[test]
+fn colour_paints_what_to_type_in_help_and_keeps_its_words() {
+    let colors = ColorConfig::new(true, false, &|_| None);
+    let cyan = |text: &str| format!("\x1b[36m{text}\x1b[39m");
+    let topics = std::iter::once(None).chain(COMMANDS.iter().copied().map(Some));
+    for topic in topics {
+        for width in [MIN_WIDTH, 80, MAX_WIDTH] {
+            let painted = help::render(topic, width, colors);
+            assert_eq!(strip_escapes(&painted), help::render(topic, width, PLAIN));
+        }
+    }
+    let root = help::render(None, 80, colors);
+    assert!(
+        root.contains(&format!("    {} | {}  List", cyan("ls"), cyan("list"))),
+        "{root}"
+    );
+    assert!(root.contains(&format!("  {},  {}  ", cyan("-h"), cyan("--help"))));
+    assert!(root.contains(&format!("       {}  ", cyan("--no-color"))));
+    assert!(root.contains(&format!("    {}\n", cyan("keyway new consul"))));
+}
+
+#[test]
 fn help_fits_a_100_column_terminal() {
     let topics = std::iter::once(None).chain(COMMANDS.iter().copied().map(Some));
     for topic in topics {
@@ -1322,13 +1343,13 @@ fn every_error_is_an_error_line_then_an_optional_fix_and_learn_more() {
 }
 
 #[test]
-fn colour_is_only_in_the_labels() {
+fn colour_paints_the_labels_and_what_to_type() {
     let colors = ColorConfig::new(true, false, &|_| None);
     let error = no_hosts();
     let text = keyway_ui::error_text(colors, &error, error.fix().as_deref(), error.docs());
     assert_eq!(strip_escapes(&text), shown(&error));
-    assert!(text.starts_with("\x1b[31mError:\x1b[39m no hosts found"));
-    assert!(text.contains("\x1b[1mFix:\x1b[22m add `Host` lines"));
+    assert!(text.starts_with("\x1b[1m\x1b[31mError:\x1b[39m\x1b[22m no hosts found"));
+    assert!(text.contains("\x1b[1mFix:\x1b[22m add `\x1b[36mHost\x1b[39m` lines"));
     assert!(text.contains("\x1b[1mLearn More:\x1b[22m https://"));
 }
 

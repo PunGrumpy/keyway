@@ -118,12 +118,19 @@ impl Page {
     }
 
     fn commands(&self) -> Vec<String> {
-        let labels: Vec<String> = COMMANDS.iter().map(|spec| label(spec)).collect();
-        let widest = labels.iter().map(String::len).max().unwrap_or(0);
+        let names: Vec<Vec<&str>> = COMMANDS.iter().map(|spec| names(spec)).collect();
+        let widest = names
+            .iter()
+            .map(|names| label(names).len())
+            .max()
+            .unwrap_or(0);
         let text_indent = COMMAND_INDENT.len() + widest + 2;
         let room = self.width.saturating_sub(text_indent).max(MIN_SUMMARY);
         let mut rows = Vec::new();
-        for (spec, label) in COMMANDS.iter().zip(&labels) {
+        for (spec, names) in COMMANDS.iter().zip(&names) {
+            let fill = " ".repeat(widest - label(names).len());
+            let painted: Vec<String> = names.iter().map(|name| self.colors.command(name)).collect();
+            let painted = painted.join(" | ");
             let summary = if spec.default {
                 format!("{} (default)", spec.summary)
             } else {
@@ -132,7 +139,7 @@ impl Page {
             for (index, text) in wrap(&summary, room).into_iter().enumerate() {
                 let text = text.replace("(default)", &self.colors.bold("(default)"));
                 rows.push(if index == 0 {
-                    format!("{COMMAND_INDENT}{label:<widest$}  {text}")
+                    format!("{COMMAND_INDENT}{painted}{fill}  {text}")
                 } else {
                     format!("{}{text}", " ".repeat(text_indent))
                 });
@@ -142,31 +149,27 @@ impl Page {
     }
 
     fn options(&self, title: &str, options: &[OptionSpec]) -> Vec<String> {
-        let mut shown: Vec<(&OptionSpec, &str)> = options
+        let mut shown: Vec<&OptionSpec> = options.iter().filter(|option| !option.hidden).collect();
+        shown.sort_by_key(|option| option.long);
+        let long_column = shown
             .iter()
-            .filter(|option| !option.hidden)
-            .map(|option| (option, option.description))
-            .collect();
-        shown.sort_by_key(|(option, _)| option.long);
-        let cells: Vec<(String, String)> = shown
-            .iter()
-            .map(|(option, _)| {
-                let short = option
-                    .short
-                    .map_or_else(String::new, |short| format!("{INDENT}-{short},"));
-                (short, format!("{INDENT}--{}{INDENT}", option.long))
-            })
-            .collect();
-        let long_column = cells.iter().map(|(_, long)| long.len()).max().unwrap_or(0);
+            .map(|option| format!("{INDENT}--{}{INDENT}", option.long).len())
+            .max()
+            .unwrap_or(0);
         let room = self
             .width
             .saturating_sub(SHORT_COLUMN + long_column)
             .max(MIN_TEXT);
         let mut rows = Vec::new();
-        for ((short, long), (_, description)) in cells.iter().zip(&shown) {
-            for (index, text) in wrap(description, room).into_iter().enumerate() {
+        for option in shown {
+            for (index, text) in wrap(option.description, room).into_iter().enumerate() {
                 let row = if index == 0 {
-                    format!("{short:<SHORT_COLUMN$}{long:<long_column$}{text}")
+                    let short = option.short.map_or_else(
+                        || " ".repeat(SHORT_COLUMN),
+                        |short| self.cell(&format!("-{short}"), ",", SHORT_COLUMN),
+                    );
+                    let long = self.cell(&format!("--{}", option.long), INDENT, long_column);
+                    format!("{short}{long}{text}")
                 } else {
                     format!("{}{text}", " ".repeat(SHORT_COLUMN + long_column))
                 };
@@ -174,6 +177,13 @@ impl Page {
             }
         }
         self.table(title, rows)
+    }
+
+    /// `flag` as something to type, indented, then `after`, padded to `width` columns.
+    fn cell(&self, flag: &str, after: &str, width: usize) -> String {
+        let taken = INDENT.len() + flag.len() + after.len();
+        let fill = " ".repeat(width.saturating_sub(taken));
+        format!("{INDENT}{}{after}{fill}", self.colors.command(flag))
     }
 
     fn rows(&self, title: &str, rows: &[Row]) -> Vec<String> {
@@ -206,23 +216,24 @@ impl Page {
             lines.push(format!("{INDENT}{}", example.name));
             lines.push(format!(
                 "{COMMAND_INDENT}{}",
-                self.colors.cyan(example.command)
+                self.colors.command(example.command)
             ));
         }
         lines
     }
 }
 
-fn label(spec: &CommandSpec) -> String {
+/// The short aliases, then the name: what the Commands table lists for `spec`.
+fn names(spec: &CommandSpec) -> Vec<&'static str> {
     let aliases = spec
         .aliases
         .iter()
         .filter(|alias| alias.len() <= MAX_LISTED_ALIAS);
-    aliases
-        .chain([&spec.name])
-        .copied()
-        .collect::<Vec<_>>()
-        .join(" | ")
+    aliases.chain([&spec.name]).copied().collect()
+}
+
+fn label(names: &[&str]) -> String {
+    names.join(" | ")
 }
 
 fn wrap(text: &str, width: usize) -> Vec<String> {

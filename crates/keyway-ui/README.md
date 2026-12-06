@@ -13,8 +13,9 @@ and which rows match live in `keyway-core`; what to say lives in `keyway-cli`.
 ```
 keyway-ui
     ├── color.rs - ColorConfig: colour and attributes for one stream, from --no-color, NO_COLOR,
-    │   CLICOLOR_FORCE and TERM, plus bold, dim, cyan, red, yellow and gray; Reason is the rule
-    │   that decided, which `doctor` prints
+    │   CLICOLOR_FORCE and TERM, plus bold, dim, red and yellow and the roles the CLI shares with
+    │   the picker (command, muted, error_label); Reason is the rule that decided, which `doctor`
+    │   prints
     ├── output.rs - Output: results on a stdout that forgives a closed pipe; Error, Fix and Learn More
     │   lines and `!` warnings on stderr; the terminal's size; built once per run and passed down
     ├── listing.rs - the host table `keyway ls` prints on a terminal

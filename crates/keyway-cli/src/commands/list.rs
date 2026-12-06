@@ -88,7 +88,8 @@ pub(crate) fn run(base: &CommandBase, request: &Request) -> Result<u8, cli::Erro
         return Ok(code.code());
     }
     if human && output.human() {
-        let table = keyway_ui::listing::hosts(&rows, output.columns(), output.stdout_colors());
+        let table =
+            keyway_ui::listing::hosts(&picker.rows(), output.columns(), output.stdout_colors());
         output.result().write_all(table.as_bytes())
     } else {
         write_rows(output.result(), &rows)
