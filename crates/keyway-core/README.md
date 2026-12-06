@@ -38,7 +38,8 @@ keyway-core
     ├── preview.rs - Previews: one worker thread that runs ssh -G, and a Slot per host
     └── ssh.rs - resolve(): ssh -G with a timeout, as a Preview or a ResolveError; Preview::route()
         and ResolveError::headline() are the one row the picker shows; version(): the first line
-        of ssh -V, with the same timeout; command() and exec(): ssh -- <host>
+        of ssh -V, with the same timeout; command(): ssh -- <host>; Ssh::find() looks ssh up on
+        PATH before Ssh::exec() runs it
 ```
 
 ## Notes
