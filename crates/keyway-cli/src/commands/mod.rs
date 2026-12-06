@@ -136,7 +136,9 @@ impl<'a> HostView<'a> {
     }
 }
 
-pub(crate) fn write_json(mut out: impl Write, value: &impl Serialize) -> io::Result<()> {
+/// Stdout is line-buffered and pretty JSON is mostly newlines, so it is buffered here.
+pub(crate) fn write_json(out: impl Write, value: &impl Serialize) -> io::Result<()> {
+    let mut out = io::BufWriter::new(out);
     serde_json::to_writer_pretty(&mut out, value)?;
     out.write_all(b"\n")?;
     out.flush()
@@ -231,6 +233,42 @@ mod tests {
             String::from_utf8(out).unwrap(),
             "{\n  \"host\": \"a\",\n  \"env\": \"\",\n  \"what\": \"x\",\n  \"names\": [\n    \"a\",\n    \"b\"\n  ]\n}\n"
         );
+    }
+
+    /// Stdout is line-buffered, so an unbuffered writer would see one write per JSON line.
+    #[derive(Default)]
+    struct CountingWriter {
+        bytes: Vec<u8>,
+        writes: usize,
+    }
+
+    impl Write for CountingWriter {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.writes += 1;
+            self.bytes.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn json_reaches_the_writer_in_a_handful_of_writes() {
+        let view: Vec<HostView> = (0..1_000)
+            .map(|_| HostView {
+                host: "a",
+                env: "prod",
+                what: "x",
+                names: vec!["a", "b"],
+            })
+            .collect();
+        let mut out = CountingWriter::default();
+        write_json(&mut out, &view).unwrap();
+        let want = serde_json::to_string_pretty(&view).unwrap() + "\n";
+        assert_eq!(String::from_utf8(out.bytes).unwrap(), want);
+        assert!(out.writes < 50, "{} writes", out.writes);
     }
 
     #[test]
