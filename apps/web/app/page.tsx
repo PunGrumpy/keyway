@@ -2,6 +2,7 @@ import Link from "next/link";
 
 import { Inline } from "@/components/inline";
 import { InstallLine } from "@/components/install-line";
+import { Motion } from "@/components/motion";
 import { PickerDemo } from "@/components/picker-demo";
 import { hosts } from "@/lib/demo";
 import {
@@ -41,6 +42,7 @@ export default function Home() {
 
   return (
     <main className="mx-auto max-w-[64rem] px-[var(--frame)]">
+      <Motion />
       <section className="pt-16 pb-12 text-center sm:pt-24">
         <h1 className="text-hero">keyway</h1>
         <p className="mx-auto mt-7 max-w-[38rem] text-lead text-balance">
