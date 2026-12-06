@@ -47,6 +47,10 @@ one blank row above and below it. With an empty filter, in a terminal of 80 by 2
 | Ctrl-D                      | quit when the filter is empty                 |
 | ?, F1                       | toggle help; ? only on an empty filter        |
 
+A paste is added to the filter as text: a newline in it does not connect, each control character
+in it becomes a space, and space at its end is dropped. This needs a terminal that marks pastes (bracketed paste), which
+keyway turns on while the picker is open; in one that does not, a pasted newline is still Enter.
+
 The help is a section of the panel, not a popup: opening it gives the keys the rows above the
 rule, taken from the list, and closing it gives them back. The panel itself does not move. It
 does not take over the keyboard: typing, moving and Enter still work while it is open, and Esc
