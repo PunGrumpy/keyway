@@ -35,7 +35,8 @@ keyway-ui
         ├── route.rs - where the selected host goes, `resolving…` or why ssh -G failed: one `└` line
         │   under the selected host, cut with `…`
         ├── help.rs - the key help as rows just above the hint row, from the blank rows first:
-        │   rows from BINDINGS, cut with a `+N more · keyway pick --help` pointer
+        │   the page of BINDINGS the picker's view gives it, and `1/2 · f1 next` as its last row
+        │   when there are several
         ├── style.rs - DIM, BOLD, REVERSED, and runs of matched text as styled spans
         ├── terminal.rs - Tty: raw mode, the alternate screen and synchronized frames on the
         │   Surface (stdout, or /dev/tty under --print), the only writer to the terminal while the

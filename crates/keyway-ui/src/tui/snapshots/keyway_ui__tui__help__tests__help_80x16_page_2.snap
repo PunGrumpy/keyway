@@ -1,0 +1,19 @@
+---
+source: crates/keyway-ui/src/tui/help.rs
+expression: shown(&terminal)
+---
+ 0|
+ 1|  ╭──────────────────────────────────────────────────────────────────────────╮
+ 2|  │  Search host, ENV or what                                       5 hosts  │
+ 3|  │                                                                          │
+ 4|  │  lab-a           LAB — personal VMs                                 LAB  │
+ 5|  │                                                                          │
+ 6|  │  backspace, ctrl+h            delete the last character                  │
+ 7|  │  ctrl+u                       clear the filter                           │
+ 8|  │  ctrl+w                       delete the last word                       │
+ 9|  │  ctrl+d                       quit when the filter is empty              │
+10|  │  ?, f1                        toggle help; ? only on an empty filter     │
+11|  │  2/2 · f1 closes                                                         │
+12|  ├──────────────────────────────────────────────────────────────────────────┤
+13|  │  ubuntu@10.11.212.191:22 via newstg-bastion      Close esc    Connect ↵  │
+14|  ╰──────────────────────────────────────────────────────────────────────────╯

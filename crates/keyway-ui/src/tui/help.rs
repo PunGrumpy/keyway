@@ -1,4 +1,4 @@
-use keyway_core::{BINDINGS, Binding};
+use keyway_core::{BINDINGS, Binding, HelpPage};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::Line;
@@ -12,10 +12,7 @@ use crate::text::{columns, cut};
 const INDENT: &str = "  ";
 const GAP: &str = "  ";
 
-pub(super) fn rows() -> u16 {
-    u16::try_from(1 + BINDINGS.len()).unwrap_or(u16::MAX)
-}
-
+/// As wide as the widest keys of every page, so the descriptions stay put as the pages turn.
 fn key_column() -> usize {
     BINDINGS
         .iter()
@@ -39,32 +36,32 @@ fn row(theme: Theme, binding: &Binding, keys: usize, room: usize) -> Line<'stati
     ])
 }
 
-pub(super) fn help(frame: &mut Frame, area: Rect, theme: Theme) {
-    let room = usize::from(area.height);
-    if room == 0 {
-        return;
-    }
-    let room_across = usize::from(area.width.saturating_sub(MARGIN));
-    let shown = if room > BINDINGS.len() {
-        BINDINGS.len()
-    } else {
-        room.saturating_sub(2)
-    };
-    let hidden = BINDINGS.len() - shown;
+/// The page `keyway_core` gives: a blank row, its keys and, when there are several pages, a last
+/// row at the bottom of the section that says which page this is and what `f1` does next.
+pub(super) fn help(frame: &mut Frame, area: Rect, theme: Theme, page: HelpPage) {
+    let across = usize::from(area.width.saturating_sub(MARGIN));
     let keys = key_column();
-
-    let mut lines = Vec::new();
-    if room > 1 || hidden == 0 {
-        lines.push(Line::default());
-    }
-    for binding in &BINDINGS[..shown] {
-        lines.push(row(theme, binding, keys, room_across));
-    }
-    if hidden > 0 {
-        let text = format!("{INDENT}+{hidden} more · keyway pick --help");
-        lines.push(Line::from(theme.span(cut(&text, room_across), Role::Muted)));
-    }
+    let blank = page.blank.then(Line::default);
+    let lines: Vec<_> = blank
+        .into_iter()
+        .chain(
+            page.keys
+                .iter()
+                .map(|binding| row(theme, binding, keys, across)),
+        )
+        .collect();
     frame.render_widget(Paragraph::new(lines), area);
+    if page.pages > 1 {
+        let next = if page.page < page.pages {
+            "next"
+        } else {
+            "closes"
+        };
+        let text = format!("{INDENT}{}/{} · f1 {next}", page.page, page.pages);
+        let line = Line::from(theme.span(cut(&text, across), Role::Muted));
+        let last = Rect::new(area.x, area.bottom().saturating_sub(1), area.width, 1);
+        frame.render_widget(Paragraph::new(line), last.intersection(area));
+    }
 }
 
 #[cfg(test)]
@@ -80,6 +77,19 @@ mod tests {
     fn open(picker: &mut keyway_core::Picker) {
         assert_eq!(picker.handle(Key::F(1)), None);
         assert!(picker.help_open());
+    }
+
+    /// The key rows among `lines`, by the keys they start with.
+    fn keys_in(lines: &[String]) -> Vec<&'static str> {
+        lines
+            .iter()
+            .filter_map(|row| {
+                BINDINGS
+                    .iter()
+                    .find(|b| row.starts_with(&format!("  {}  ", b.keys)))
+                    .map(|b| b.keys)
+            })
+            .collect()
     }
 
     #[test]
@@ -211,78 +221,94 @@ mod tests {
     }
 
     #[test]
-    fn a_short_terminal_cuts_the_keys_and_says_where_the_rest_are() {
+    fn a_short_terminal_pages_the_keys_and_f1_turns_to_the_next_page() {
         let (screen, mut picker) = setup("ui", "");
         open(&mut picker);
         let mut terminal = terminal(80, 16);
-        let lines = render(&mut terminal, &screen, &mut picker, &ready());
+        let first = render(&mut terminal, &screen, &mut picker, &ready());
         assert_snapshot!("help_80x16", shown(&terminal));
-        assert_eq!(lines.len(), 12, "the whole inside of the panel");
-        assert_eq!(lines[9], "  +7 more · keyway pick --help");
+        assert_eq!(first.len(), 12, "the whole inside of the panel");
+        assert!(first[2].starts_with("  lab-a"), "the selected host stays");
+        assert!(first[3].is_empty(), "a blank row opens the section");
+        assert!(first[4].starts_with("  enter"), "{first:#?}");
+        assert_eq!(first[9], "  1/2 · f1 next");
         assert!(
-            is_muted(&cell(&terminal, 2, 9), false) && is_muted(&cell(&terminal, 29, 9), false)
+            is_muted(&cell(&terminal, 2, 9), false) && is_muted(&cell(&terminal, 14, 9), false)
         );
         assert!(
-            lines[11].ends_with("Close esc    Connect ↵"),
+            first[11].ends_with("Close esc    Connect ↵"),
             "{:?}",
-            lines[11]
+            first[11]
         );
+
+        assert_eq!(picker.handle(Key::F(1)), None);
+        let second = render(&mut terminal, &screen, &mut picker, &ready());
+        assert_snapshot!("help_80x16_page_2", shown(&terminal));
+        assert_eq!(second[..4], first[..4], "the list and the blank row stay");
+        assert_eq!(second[9], "  2/2 · f1 closes");
+        let mut both = keys_in(&first);
+        both.extend(keys_in(&second));
+        let every: Vec<_> = BINDINGS.iter().map(|b| b.keys).collect();
+        assert_eq!(both, every, "every key once, in order");
+
+        assert_eq!(picker.handle(Key::F(1)), None);
+        assert!(!picker.help_open());
     }
 
-    #[test_case(24, 0 ; "every key fits")]
-    #[test_case(20, 3 ; "the list gave up lines")]
-    #[test_case(17, 6 ; "six keys short")]
-    #[test_case(16, 7 ; "half of them")]
-    #[test_case(14, 9 ; "one key")]
-    #[test_case(12, 10 ; "only the pointer")]
-    #[test_case(8, 10 ; "unbordered, the same")]
-    fn the_list_keeps_three_rows_and_the_help_gets_the_rest(height: u16, hidden: usize) {
+    //          rows => list rows, keys on page 1, pages
+    #[test_case(24, 5, 10, 1 ; "every key fits")]
+    #[test_case(20, 1, 10, 1 ; "the list gave up lines")]
+    #[test_case(19, 1, 8, 2 ; "one row short")]
+    #[test_case(16, 1, 5, 2 ; "two pages of five")]
+    #[test_case(14, 1, 3, 4 ; "three a page")]
+    #[test_case(12, 1, 1, 10 ; "one key a page")]
+    #[test_case(8, 1, 2, 5 ; "unbordered, two a page")]
+    #[test_case(6, 1, 1, 10 ; "unbordered, no blank row")]
+    fn the_list_keeps_one_row_and_the_help_pages_the_rest(
+        height: u16,
+        list: usize,
+        keys: usize,
+        pages: usize,
+    ) {
         let (screen, mut picker) = setup("ui", "");
         open(&mut picker);
         let lines = render(&mut terminal(60, height), &screen, &mut picker, &ready());
         let hint = lines.len() - 1;
         let rule = hint - usize::from(height >= 10);
-        let section = &lines[2..rule];
-        let pointer = format!("  +{hidden} more · keyway pick --help");
-        if hidden > 0 {
-            assert_eq!(
-                section.iter().rfind(|row| !row.is_empty()),
-                Some(&pointer),
-                "{section:#?}"
-            );
+        let section = &lines[3..rule];
+        assert_eq!(
+            keys_in(section),
+            BINDINGS[..keys].iter().map(|b| b.keys).collect::<Vec<_>>()
+        );
+        let last = section.last().unwrap();
+        if pages > 1 {
+            assert_eq!(*last, format!("  1/{pages} · f1 next"), "{section:#?}");
         } else {
-            assert!(
-                !section.iter().any(|row| row.contains(" more · ")),
-                "{section:#?}"
-            );
+            assert!(!last.contains(" · f1 "), "{section:#?}");
         }
-        let keys = section
-            .iter()
-            .filter(|row| {
-                BINDINGS
-                    .iter()
-                    .any(|b| row.starts_with(&format!("  {}", b.keys)))
-            })
-            .count();
-        assert_eq!(keys, BINDINGS.len() - hidden, "{section:#?}");
-        assert!(
-            lines[2].starts_with("  lab-a") && lines[3].starts_with("  lab-b"),
-            "the list kept its rows: {lines:#?}"
+        assert!(lines[2].starts_with("  lab-a"), "{lines:#?}");
+        assert_eq!(
+            lines[2..]
+                .iter()
+                .take_while(|row| !row.is_empty() && keys_in(std::slice::from_ref(row)).is_empty())
+                .count(),
+            list,
+            "the list's rows: {lines:#?}"
         );
     }
 
     #[test]
     fn with_no_room_the_help_draws_nothing_and_the_list_keeps_its_rows() {
         let (screen, mut picker) = setup("ui", "");
-        let plain = render(&mut terminal(60, 6), &screen, &mut picker, &ready());
+        let plain = render(&mut terminal(60, 5), &screen, &mut picker, &ready());
         open(&mut picker);
-        let lines = render(&mut terminal(60, 6), &screen, &mut picker, &ready());
+        let lines = render(&mut terminal(60, 5), &screen, &mut picker, &ready());
         assert_eq!(lines.len(), plain.len());
-        assert_eq!(lines[..5], plain[..5]);
+        assert_eq!(lines[..4], plain[..4]);
         assert!(
-            lines[5].ends_with('↵'),
+            lines[4].ends_with('↵'),
             "the route takes the labels' room: {:?}",
-            lines[5]
+            lines[4]
         );
     }
 
@@ -320,5 +346,15 @@ mod tests {
         let mut t = terminal(120, 30);
         render(&mut t, &screen, &mut picker, &ready());
         assert_snapshot!("help_120x30", shown(&t));
+    }
+
+    #[test_case(80, 12 ; "bordered: one key a page")]
+    #[test_case(60, 14 ; "bordered and narrow: three keys a page, cut to the panel")]
+    fn a_short_terminal_shows_the_first_page_of_keys(cols: u16, rows: u16) {
+        let (screen, mut picker) = setup("ui", "");
+        open(&mut picker);
+        let mut terminal = terminal(cols, rows);
+        render(&mut terminal, &screen, &mut picker, &ready());
+        assert_snapshot!(format!("help_{cols}x{rows}"), shown(&terminal));
     }
 }
