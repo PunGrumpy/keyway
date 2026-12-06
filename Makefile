@@ -1,4 +1,4 @@
-.PHONY: quality fmt toml lint deny test fix setup install
+.PHONY: quality fmt toml lint deny test bench fix setup install
 
 quality: fmt toml lint deny test
 
@@ -12,6 +12,8 @@ deny:
 	cargo deny --all-features check licenses advisories bans sources
 test:
 	cargo test --workspace --locked
+bench:
+	cargo bench -p keyway --bench scale
 
 fix:
 	cargo fmt
