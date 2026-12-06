@@ -82,9 +82,9 @@ fn drawn(frame: &Frame) -> bool {
     frame.alternate && footer(frame).contains("Connect ↵") && frame.cursor == prompt_at(80, 0)
 }
 
-/// One host matches, so the footer says `F1` for the key help.
+/// One host matches, so the footer says `f1` for the key help.
 fn one_match(frame: &Frame) -> bool {
-    footer(frame).ends_with("Keys F1    Connect ↵")
+    footer(frame).ends_with("Keys f1    Connect ↵")
 }
 
 fn resolved(frame: &Frame) -> bool {
@@ -239,7 +239,7 @@ fn a_mistyped_command_opens_the_picker_with_the_command_it_meant() {
     let mut session = Session::start(options);
     session.wait_for("the suggestion", |frame| {
         line(frame, 2) == "  No host matches \"lsx\" \u{b7} did you mean keyway list?"
-            && footer(frame).ends_with("Keys F1    Quit esc")
+            && footer(frame).ends_with("Keys f1    Quit esc")
     });
     session.send("\x1b");
     assert_eq!(session.exit(), Exit::Code(130));
@@ -251,7 +251,7 @@ fn enter_with_nothing_matched_says_so_and_exits_1() {
     session.send("zzzz");
     session.wait_for("no match", |frame| {
         line(frame, 2) == "  No host matches \"zzzz\""
-            && footer(frame).ends_with("Keys F1    Quit esc")
+            && footer(frame).ends_with("Keys f1    Quit esc")
             && frame.cursor == prompt_at(80, 4)
     });
     session.send("\r");
@@ -359,7 +359,7 @@ fn the_key_help_takes_rows_from_the_list_without_moving_the_panel() {
     session.send("\x1bOP");
     let frame = session.wait_for("the key help", |frame| footer(frame).contains("Close esc"));
     assert!(
-        frame.has("quit (exit 130); Esc closes the help first")
+        frame.has("quit (exit 130); esc closes the help first")
             && frame.has("toggle help; ? only on an empty filter")
             && !frame.rows.iter().any(|row| row.contains('…')),
         "no key row is cut: {frame}"
@@ -445,7 +445,7 @@ fn the_key_help_takes_rows_and_esc_closes_it_before_the_picker(open: &str) {
         "the route is on the footer: {frame}"
     );
     assert!(line(&frame, 7).is_empty(), "{frame}");
-    assert!(line(&frame, 8).starts_with("  Enter"), "{frame}");
+    assert!(line(&frame, 8).starts_with("  enter"), "{frame}");
     assert!(
         frame.has("toggle help; ? only on an empty filter"),
         "{frame}"
@@ -491,7 +491,7 @@ fn a_short_terminal_points_at_pick_help_for_the_keys_it_cannot_show() {
         footer(frame).contains("Close esc") && frame.cursor == (2, 5)
     });
     assert_eq!(line(&frame, 9), "  +7 more · keyway pick --help", "{frame}");
-    assert!(line(&frame, 6).starts_with("  Enter"), "{frame}");
+    assert!(line(&frame, 6).starts_with("  enter"), "{frame}");
     session.send("\x1b");
     session.wait_for("the key help to close", closed);
     session.send("\x1b");

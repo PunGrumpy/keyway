@@ -28,7 +28,7 @@ stage with an even 16px margin, which is the rules' other option for a hero.
   panel. A terminal redraws cells; nothing in a TUI fades. The query itself carries `data-typing`.
 - `jump:` on the rows at the loop seam. The picker reopens over the shell, so the whole screen
   changes at once; the measured jump is React keeping the row elements across that redraw.
-- `steps in its box: kbd "F1"`. The footer's help key is `?` while the filter is empty and `F1`
+- `steps in its box: kbd "f1"`. The footer's help key is `?` while the filter is empty and `f1`
   once it is not, because `?` is a filter character then. The caps shift by one column when it
   changes, as they do in the terminal.
 - `near-empty frames` around the connected beat. The payoff is a shell prompt on a host; the lines

@@ -141,7 +141,7 @@ mod tests {
         let lines = render(&mut terminal, &screen, &mut picker, &ready());
         let row = lines
             .iter()
-            .position(|row| row.starts_with("  Enter"))
+            .position(|row| row.starts_with("  enter"))
             .unwrap() as u16;
         assert!(
             (2..7).all(|x| is_plain(&cell(&terminal, x, row))),
@@ -165,8 +165,8 @@ mod tests {
                 .iter()
                 .any(|row| row.trim_start().starts_with(key) && row.contains('…'))
         };
-        assert!(cut("Esc, Ctrl-C"), "the longest row is cut: {lines:#?}");
-        assert!(!cut("Ctrl-U"), "a row that fits is whole: {lines:#?}");
+        assert!(cut("esc, ctrl+c"), "the longest row is cut: {lines:#?}");
+        assert!(!cut("ctrl+u"), "a row that fits is whole: {lines:#?}");
         assert!(
             lines.iter().all(|row| row.chars().count() <= 54),
             "{lines:#?}"
@@ -186,7 +186,7 @@ mod tests {
         assert!(lines[0].starts_with("  consul"));
         assert!(lines[2].starts_with("  newstg-consul1"));
         assert!(
-            lines.iter().any(|row| row.starts_with("  Enter")),
+            lines.iter().any(|row| row.starts_with("  enter")),
             "{lines:#?}"
         );
         assert!(
@@ -251,7 +251,10 @@ mod tests {
                 "{section:#?}"
             );
         } else {
-            assert!(!section.iter().any(|row| row.contains("+")), "{section:#?}");
+            assert!(
+                !section.iter().any(|row| row.contains(" more · ")),
+                "{section:#?}"
+            );
         }
         let keys = section
             .iter()

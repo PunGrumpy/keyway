@@ -83,7 +83,7 @@ fn caps(view: &View<'_>) -> [Option<Cap>; 3] {
     [
         (!view.help).then_some(Cap {
             label: "Keys",
-            key: if view.query.is_empty() { "?" } else { "F1" },
+            key: if view.query.is_empty() { "?" } else { "f1" },
         }),
         Some(Cap {
             label: if view.help { "Close" } else { "Quit" },
@@ -148,9 +148,9 @@ mod tests {
     }
 
     #[test_case(5, "", false, 78, "Keys ?, Quit esc, Connect \u{21b5}"; "the whole ladder")]
-    #[test_case(2, "consul", false, 78, "Keys F1, Quit esc, Connect \u{21b5}"; "? is a character once there is a query")]
-    #[test_case(1, "lab-a", false, 78, "Keys F1, Quit esc, Connect \u{21b5}"; "one match is the same ladder")]
-    #[test_case(0, "zzzz", false, 78, "Keys F1, Quit esc"; "no connect when nothing matches")]
+    #[test_case(2, "consul", false, 78, "Keys f1, Quit esc, Connect \u{21b5}"; "? is a character once there is a query")]
+    #[test_case(1, "lab-a", false, 78, "Keys f1, Quit esc, Connect \u{21b5}"; "one match is the same ladder")]
+    #[test_case(0, "zzzz", false, 78, "Keys f1, Quit esc"; "no connect when nothing matches")]
     #[test_case(5, "", true, 78, "Close esc, Connect \u{21b5}"; "esc closes the help first, and the help key is not offered")]
     #[test_case(0, "zzzz", true, 78, "Close esc"; "esc closes the help with nothing matched")]
     #[test_case(5, "", false, 77, "Keys ?, Quit esc, Connect \u{21b5}"; "every key beside the route's room")]
@@ -159,7 +159,7 @@ mod tests {
     #[test_case(5, "", false, 52, "Keys ?, Connect \u{21b5}"; "the labels keep their smaller reserve")]
     #[test_case(5, "", false, 44, "Keys ?, Connect \u{21b5}"; "the labels to the column")]
     #[test_case(5, "", false, 43, "?, \u{21b5}"; "the keys alone")]
-    #[test_case(0, "zzzz", false, 0, "F1"; "the help key alone")]
+    #[test_case(0, "zzzz", false, 0, "f1"; "the help key alone")]
     #[test_case(5, "", true, 9, "esc, \u{21b5}"; "the help open: the bare keys of the only rung")]
     fn the_ladder_drops_quit_first(
         matched: usize,
@@ -210,12 +210,12 @@ mod tests {
             assert_eq!(
                 hint.caps
                     .iter()
-                    .any(|cap| cap.key == "F1" || cap.key == "?"),
+                    .any(|cap| cap.key == "f1" || cap.key == "?"),
                 !view.help,
                 "the help key stays to the last rung while the help is closed: {hint:?}"
             );
             assert_eq!(
-                hint.caps.iter().any(|cap| cap.key == "F1"),
+                hint.caps.iter().any(|cap| cap.key == "f1"),
                 !view.help && !view.query.is_empty()
             );
             assert_eq!(
@@ -252,27 +252,24 @@ mod tests {
 
     #[test]
     fn every_key_a_rung_names_is_a_row_of_the_key_table() {
-        let rows: BTreeSet<String> = BINDINGS
+        let rows: BTreeSet<&str> = BINDINGS
             .iter()
             .flat_map(|binding| binding.keys.split(", "))
-            .map(str::to_lowercase)
             .collect();
         let mut named = BTreeSet::new();
         every_state(|_, _, hint| {
             for cap in &hint.caps {
-                let names = match cap.key {
-                    "\u{21b5}" => vec!["enter".to_owned()],
-                    other => vec![other.to_lowercase()],
+                let name = match cap.key {
+                    "\u{21b5}" => "enter",
+                    other => other,
                 };
-                for name in names {
-                    assert!(rows.contains(&name), "{name:?} is not in BINDINGS");
-                    named.insert(name);
-                }
+                assert!(rows.contains(name), "{name:?} is not in BINDINGS");
+                named.insert(name);
             }
         });
         assert_eq!(
             named,
-            ["?", "enter", "esc", "f1"].map(str::to_owned).into(),
+            ["?", "enter", "esc", "f1"].into(),
             "every key the ladder can name was reached"
         );
     }

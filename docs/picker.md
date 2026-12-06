@@ -1,6 +1,6 @@
 # Picker
 
-Press `?` on an empty filter, or `F1`, for the key list.
+Press `?` on an empty filter, or `f1`, for the key list.
 
 The picker opens on the alternate screen, as `less` and `vim` do, and gives the shell its screen
 back, scrollback included, when it closes. It is a panel nearly the whole window, centred, with
@@ -36,16 +36,16 @@ one blank row above and below it. With an empty filter, in a terminal of 80 by 2
 
 | Key                         | Effect                                        |
 |-----------------------------|-----------------------------------------------|
-| Enter                       | ssh to the selected host                      |
-| Esc, Ctrl-C, Ctrl-G, Ctrl-Q | quit (exit 130); Esc closes the help first    |
-| Up, Ctrl-P, Ctrl-K          | previous host; wraps to the last              |
-| Down, Ctrl-N, Ctrl-J        | next host; wraps to the first                 |
+| enter                       | ssh to the selected host                      |
+| esc, ctrl+c, ctrl+g, ctrl+q | quit (exit 130); esc closes the help first    |
+| up, ctrl+p, ctrl+k          | previous host; wraps to the last              |
+| down, ctrl+n, ctrl+j        | next host; wraps to the first                 |
 | type                        | filter; 'exact ^prefix suffix$ !not           |
-| Backspace, Ctrl-H           | delete the last character                     |
-| Ctrl-U                      | clear the filter                              |
-| Ctrl-W                      | delete the last word                          |
-| Ctrl-D                      | quit when the filter is empty                 |
-| ?, F1                       | toggle help; ? only on an empty filter        |
+| backspace, ctrl+h           | delete the last character                     |
+| ctrl+u                      | clear the filter                              |
+| ctrl+w                      | delete the last word                          |
+| ctrl+d                      | quit when the filter is empty                 |
+| ?, f1                       | toggle help; ? only on an empty filter        |
 
 A paste is added to the filter as text: a newline in it does not connect, each control character
 in it becomes a space, and space at its end is dropped. This needs a terminal that marks pastes (bracketed paste), which
@@ -118,9 +118,9 @@ was: `now`, `5m`, `2h`, `3d`, `6w` or `1y`.
 
 | You want                                     | Keys                                  |
 |----------------------------------------------|---------------------------------------|
-| the host you used last                       | Enter                                 |
-| the second or third host you used            | Down, Enter. Down, Down, Enter        |
-| the consul host you used last, among many    | `kw consul`, then Enter               |
+| the host you used last                       | enter                                 |
+| the second or third host you used            | down, enter. down, down, enter        |
+| the consul host you used last, among many    | `kw consul`, then enter               |
 
 History changes the order and nothing else. Which hosts match, how many, and whether a query
 connects at once are the same with or without it.
@@ -173,7 +173,7 @@ are the keys, each a label and then its key in a keycap, from left to right: `Ke
 and `Connect ↵`. Which keys are drawn is chosen from the row's width alone, so they never move with
 the selection: the full set while the route's side keeps 45 columns, the labelled `Keys ?`/`Connect
 ↵` pair while it keeps 24, the bare keys (`? ↵`) otherwise. `?` is offered while the filter is empty
-and `F1` once it is not. With the help open the label reads `Close esc`. The arrow keys are not in
+and `f1` once it is not. With the help open the label reads `Close esc`. The arrow keys are not in
 the footer; the help lists them. With a query, in a terminal of 80 by 24:
 
 ```text
@@ -198,7 +198,7 @@ the footer; the help lists them. With a query, in a terminal of 80 by 24:
 │                                                                          │
 │                                                                          │
 ├──────────────────────────────────────────────────────────────────────────┤
-│  ubuntu@10.11.212.191:22 via newstg-bastion        Keys F1    Connect ↵  │
+│  ubuntu@10.11.212.191:22 via newstg-bastion        Keys f1    Connect ↵  │
 ╰──────────────────────────────────────────────────────────────────────────╯
 ```
 
