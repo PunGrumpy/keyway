@@ -641,12 +641,7 @@ mod tests {
     #[test_case(&["a\\b", "ab"], "a\\b" => "one a\\b"; "a name with a backslash")]
     #[test_case(&["x ^web", "web-2"], "^web" => "one x"; "an alias that starts with the prefix operator")]
     fn resolve_settles_a_query_without_the_picker(hosts: &[&str], query: &str) -> String {
-        match Picker::new(entries(hosts), query, &Recents::none()).resolve() {
-            Resolution::One(entry) => format!("one {}", entry.host),
-            Resolution::Loose(entry) => format!("loose {}", entry.host),
-            Resolution::NoMatch => "none".to_owned(),
-            Resolution::Many(count) => format!("many {count}"),
-        }
+        resolve_over(hosts, query)
     }
 
     /// `Host bastion`, `Host bastion app1`, `Host x-one shared`, `Host x-two shared`: a later
@@ -658,8 +653,22 @@ mod tests {
     #[test_case("x-" => "many 2"; "two loose matches")]
     #[test_case("zz" => "none"; "no match")]
     fn resolve_goes_to_the_row_a_repeated_name_names(query: &str) -> String {
-        let hosts = ["bastion", "app1 bastion", "x-one shared", "x-two shared"];
-        match Picker::new(entries(&hosts), query, &Recents::none()).resolve() {
+        resolve_over(
+            &["bastion", "app1 bastion", "x-one shared", "x-two shared"],
+            query,
+        )
+    }
+
+    /// `Host app1 bastion`, then `Host bastion`: the second line names its own row, after the
+    /// row that carries `bastion` as an alias.
+    #[test_case("bastion" => "one bastion"; "the row named by the query beats an earlier alias")]
+    #[test_case("app1" => "one app1"; "the first row keeps its own name")]
+    fn resolve_goes_to_the_row_an_earlier_alias_names(query: &str) -> String {
+        resolve_over(&["app1 bastion", "bastion"], query)
+    }
+
+    fn resolve_over(hosts: &[&str], query: &str) -> String {
+        match Picker::new(entries(hosts), query, &Recents::none()).resolve() {
             Resolution::One(entry) => format!("one {}", entry.host),
             Resolution::Loose(entry) => format!("loose {}", entry.host),
             Resolution::NoMatch => "none".to_owned(),

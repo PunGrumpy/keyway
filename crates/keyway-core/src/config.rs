@@ -460,6 +460,8 @@ fn read(path: &Path) -> io::Result<String> {
 
 #[cfg(test)]
 mod tests {
+    use test_case::test_case;
+
     use super::*;
 
     fn host_line(args: &[&str]) -> Line<'static> {
@@ -666,6 +668,28 @@ mod tests {
         );
     }
 
+    #[test_case(&["Host app1 bastion", "Host bastion"] => vec!["app1: bastion", "bastion"]; "a name an earlier line used only as an alias gets its own row")]
+    #[test_case(&["Host a b", "Host a b"] => vec!["a: b"]; "a repeated line adds nothing")]
+    #[test_case(&["Host a b", "Host b a"] => vec!["a: b", "b: a"]; "the same names in another order name a second row")]
+    #[test_case(&["Host bastion", "Host bastion app1"] => vec!["bastion", "app1: bastion"]; "a later line keeps an earlier row's name as an alias")]
+    #[test_case(&["Host a", "Host a"] => vec!["a"]; "a repeated single name")]
+    fn which_host_line_adds_a_row(lines: &[&str]) -> Vec<String> {
+        let var = |_: &str| None;
+        let mut walk = Walk::new(Path::new("/h"), &var);
+        walk.lines(Path::new("/h/.ssh/config"), &lines.join("\n"), "", 0);
+        walk.out
+            .entries
+            .iter()
+            .map(|e| {
+                if e.aliases.is_empty() {
+                    e.host.to_string()
+                } else {
+                    format!("{}: {}", e.host, e.aliases.join(" "))
+                }
+            })
+            .collect()
+    }
+
     #[test]
     fn names_lead_with_the_shown_host_and_keep_the_aliases_in_line_order() {
         let var = |_: &str| None;
@@ -725,6 +749,21 @@ mod tests {
                 row("a", Some("10.0.0.1"), Some("ubuntu")),
                 row("b", Some("b.example"), Some("deploy")),
                 row("c", None, None),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_block_whose_name_was_an_alias_keeps_its_own_directives() {
+        let text = "Host app1 bastion\n\
+                    \x20 HostName 10.0.0.1\n\
+                    Host bastion\n\
+                    \x20 User ops\n";
+        assert_eq!(
+            written(text),
+            [
+                row("app1", Some("10.0.0.1"), None),
+                row("bastion", None, Some("ops")),
             ]
         );
     }

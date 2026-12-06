@@ -87,6 +87,15 @@ fn an_exact_name_connects_even_when_it_prefixes_another_host() {
 }
 
 #[test]
+fn a_name_an_earlier_host_line_used_as_an_alias_connects_to_its_own_host() {
+    keyway("aliased")
+        .args(["--non-interactive", "bastion"])
+        .assert()
+        .code(0)
+        .stdout("ssh -- bastion\n");
+}
+
+#[test]
 fn non_interactive_refuses_a_loose_match_and_names_it() {
     let out = keyway("names")
         .args(["--non-interactive", "postgres"])
