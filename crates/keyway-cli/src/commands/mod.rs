@@ -51,10 +51,14 @@ impl<'a> CommandBase<'a> {
 
     /// Under `--json` the warnings travel in the document, so stderr stays empty.
     pub(crate) fn warn_all(&self, warnings: &[Warning]) {
-        if self.json {
-            return;
-        }
         for warning in warnings {
+            self.warn(warning);
+        }
+    }
+
+    /// `! warning` on stderr, or nothing under `--json`, where stderr is for a failure only.
+    pub(crate) fn warn(&self, warning: &dyn std::fmt::Display) {
+        if !self.json {
             self.output.warn(warning);
         }
     }

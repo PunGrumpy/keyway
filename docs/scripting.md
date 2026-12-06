@@ -59,7 +59,7 @@ the ENV and WHAT of the host the person picked. The picker, when it opens, draws
 stdout holds only the object. Errors and exit codes are `pick`'s: no match and a loose match under
 `--non-interactive` exit 1 with `no_match`, several matches exit 2 with `several_matches` and its
 `candidates`, and Esc exits 130 with nothing on stdout. Config warnings are left out; `ls --json`
-reports them.
+reports them. A pick that cannot be saved to the recent hosts is left out too.
 
     $ keyway --print --json --non-interactive -- consul1.stg
     {
