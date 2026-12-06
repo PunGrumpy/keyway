@@ -15,21 +15,29 @@
 keyway is a fuzzy picker for the hosts in your ssh config, with a live `ssh -G` preview of where
 each host really goes. It runs on macOS and Linux.
 
-## Getting Started
+## Quickstart
 
-Download the archive for your platform from the
-[latest release](https://github.com/PunGrumpy/keyway/releases/latest), check it against the
-`.sha256` file beside it, and put `keyway` and its short name `kw` on your `PATH`. Or build it with
-cargo (Rust 1.99 or newer):
+1. Install `keyway` and its short name `kw` into `~/.local/bin`:
+
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/PunGrumpy/keyway/main/install.sh | sh
+   ```
+
+   The script downloads the latest release for your platform, checks it against the `.sha256`
+   beside it, and prints each step. To see what it would do first, add `-s -- --dry-run` after
+   `sh`. `--version 0.1.0` installs another release, and `KEYWAY_BIN` another directory.
+
+2. Run `keyway` and pick a host. Enter connects.
+3. If a host is missing or something looks wrong, run `keyway doctor`. It checks the config, ssh
+   and this terminal.
+
+Or install with cargo (Rust 1.99 or newer) instead of step 1:
 
 ```bash
 cargo install --locked --git https://github.com/PunGrumpy/keyway --tag v0.0.0 keyway
 ```
 
-`keyway --version` prints the version you have. To upgrade, download the new archive, or run the
-install command again with the new tag and `--force`.
-
-Then pick a host:
+More ways to start it:
 
 ```bash
 keyway                       # every host in ~/.ssh/config and its Includes
@@ -68,6 +76,22 @@ keyway doctor                # check the config, ssh and this terminal
 The picker is a panel nearly the whole window, with one line per host. It
 remembers the hosts you connect to. They come first, with a muted LAST column that says
 how long ago, so the host you used last is one Enter away.
+
+## Upgrading
+
+Run the install command again. It replaces `keyway` and `kw` with the latest release and leaves
+everything else alone. `keyway --version` prints the version you have. With cargo, run the
+`cargo install` line with the new tag and `--force`.
+
+## Removing
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/PunGrumpy/keyway/main/install.sh | sh -s -- --uninstall
+```
+
+This removes `keyway` and `kw` from `~/.local/bin`, or from `KEYWAY_BIN` if you installed there.
+The hosts you connected to stay in `~/.local/state/keyway`; delete that directory too to forget
+them. With cargo, run `cargo uninstall keyway`.
 
 ## For coding agents
 
