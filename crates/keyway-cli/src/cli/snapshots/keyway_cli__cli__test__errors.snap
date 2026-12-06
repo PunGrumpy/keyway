@@ -74,7 +74,8 @@ Error: 8 hosts match "web"; inspect needs exactly one
 Fix: name one of web1, web2, web3, web4, web5 and 3 more, or list them with `keyway ls web`.
 
 $ keyway inspect stg-broken
-Error: /home/me/.ssh/config: terminating, 1 bad configuration options
+Error: /home/me/.ssh/config: line 12: Bad configuration option: foo
+/home/me/.ssh/config: terminating, 1 bad configuration options
 
 $ keyway inspect stg-slow
 Error: ssh -G gave no answer within 2 s

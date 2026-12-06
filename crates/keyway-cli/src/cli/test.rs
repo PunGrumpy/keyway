@@ -1107,7 +1107,9 @@ fn every_error_is_an_error_line_then_an_optional_fix_and_learn_more() {
             "keyway inspect stg-broken",
             Error::Inspect(inspect::Error::Resolve(keyway_core::ResolveError::Ssh {
                 code: Some(255),
-                stderr: "/home/me/.ssh/config: terminating, 1 bad configuration options".to_owned(),
+                stderr: "/home/me/.ssh/config: line 12: Bad configuration option: foo\n\
+                         /home/me/.ssh/config: terminating, 1 bad configuration options"
+                    .to_owned(),
             })),
         ),
         (
