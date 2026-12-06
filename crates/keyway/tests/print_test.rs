@@ -26,6 +26,25 @@ fn print_writes_the_host_and_never_runs_ssh(args: &[&str], want: &str) {
 }
 
 #[test]
+fn a_name_a_later_host_line_repeats_is_still_that_host() {
+    keyway("repeated")
+        .args(["--non-interactive", "--print", "bastion"])
+        .assert()
+        .code(0)
+        .stdout("bastion\n")
+        .stderr("");
+}
+
+#[test]
+fn an_alias_two_hosts_share_is_not_chosen_for_you() {
+    keyway("repeated")
+        .args(["--non-interactive", "--print", "shared"])
+        .assert()
+        .code(2)
+        .stdout("");
+}
+
+#[test]
 fn print_json_is_one_host_of_ls_json() {
     let out = keyway("inspect")
         .args([
