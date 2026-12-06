@@ -1,14 +1,14 @@
 # Troubleshooting
 
 Start with `keyway doctor`. It reads the config, runs `ssh -V` and one `ssh -G`, looks at the
-terminal it was started in, and prints one line per check: `[ok]`, `[warn]` or `[fail]`, the check's
-name, what it found and, when there is a next step, the step after a `;`. It changes nothing, and
-exits 2 when a check fails. [Scripting](scripting.md) has the exact format and the JSON twin,
-`doctor --json`.
+terminal it was started in, and reports each check: ok, warning or failed, what it found and, when
+there is a next step, the fix. It changes nothing, and exits 2 when a check fails. On a terminal
+the report is a checklist; piped, it is one line per check, `[ok]`, `[warn]` or `[fail]` first. The
+page on [Scripting](scripting.md) has the exact format and the JSON twin, `doctor --json`.
 
-Below, by symptom, are the lines that show it and the fix. Run `keyway doctor` where the problem
-is: in the same shell, pipe or editor terminal, because the `terminal` check describes the stdin
-and stdout it was started with.
+Below, by symptom, are the piped lines that show it (`keyway doctor | cat`) and the fix. Run
+`keyway doctor` where the problem is: in the same shell, pipe or editor terminal, because the
+`terminal` check describes the stdin and stdout it was started with.
 
 ## The picker does not open
 

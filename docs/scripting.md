@@ -154,7 +154,11 @@ reads it only with `--recent`.
 runs `ssh -V` and one `ssh -G` for the first host, and prints a report on stdout. stderr stays
 empty, also when a check fails; a terminal gets one `>` note only when a host is named `doctor`.
 
-    $ keyway doctor
+On a terminal the report is a checklist to read: a `✓`, `!` or `✗` and the check's name, the
+detail wrapped to the window, each next step on its own `Fix` line, and the counts last. Piped or
+redirected, it is the format below, which is the one to script against.
+
+    $ keyway doctor | cat
     [doctor] ok=5 warn=1 fail=0
     [doctor] config=/home/me/.ssh/config
     [ok] config: read /home/me/.ssh/config and 2 included files
@@ -167,8 +171,8 @@ empty, also when a check fails; a terminal gets one `>` note only when a host is
 There is one line per check, `[ok]`, `[warn]` or `[fail]` and the check's name, so
 `keyway doctor | grep '^\[fail\]'` finds what broke. A check that is not `ok` ends with a next
 step after `; `, with the command in backticks. `[doctor] config=` is left out when there is no
-home directory. Only the bracketed token is coloured, yellow or red, and only when stdout is a
-terminal with colour on.
+home directory. Only the bracketed token is coloured, yellow or red, and only when
+`CLICOLOR_FORCE` asks for colour.
 
 A `warn` is something the picker survives: an `Include` that was skipped, or a terminal where the
 picker would not open (`keyway <query>` still connects when one host matches). A `fail` is
