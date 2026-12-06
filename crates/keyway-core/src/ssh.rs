@@ -281,8 +281,15 @@ fn run(mut command: Command, timeout: Duration) -> Result<Finished, RunError> {
         .process_group(0)
         .spawn()
         .map_err(RunError::Spawn)?;
-    let stdout = drain(child.stdout.take());
-    let stderr = drain(child.stderr.take());
+    let pipes =
+        drain(child.stdout.take()).and_then(|stdout| Ok((stdout, drain(child.stderr.take())?)));
+    let (stdout, stderr) = match pipes {
+        Ok(pipes) => pipes,
+        Err(error) => {
+            reap(&mut child);
+            return Err(RunError::Spawn(error));
+        }
+    };
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -315,19 +322,22 @@ fn poll_pause(ran: Duration) -> Duration {
     (ran / 8).clamp(POLL_MIN, POLL_MAX)
 }
 
-/// A reader thread's chunks, sent as they arrive so the wait for them can be bounded.
-fn drain(pipe: Option<impl Read + Send + 'static>) -> mpsc::Receiver<Vec<u8>> {
+/// A reader thread's chunks, sent as they arrive so the wait for them can be bounded. Fails only
+/// if the OS refuses a thread.
+fn drain(pipe: Option<impl Read + Send + 'static>) -> io::Result<mpsc::Receiver<Vec<u8>>> {
     let (sender, receiver) = mpsc::channel();
-    thread::spawn(move || {
-        let Some(mut pipe) = pipe else { return };
-        let mut buf = [0u8; 4096];
-        while let Ok(n) = pipe.read(&mut buf) {
-            if n == 0 || sender.send(buf[..n].to_vec()).is_err() {
-                break;
+    thread::Builder::new()
+        .name("ssh-pipe".to_owned())
+        .spawn(move || {
+            let Some(mut pipe) = pipe else { return };
+            let mut buf = [0u8; 4096];
+            while let Ok(n) = pipe.read(&mut buf) {
+                if n == 0 || sender.send(buf[..n].to_vec()).is_err() {
+                    break;
+                }
             }
-        }
-    });
-    receiver
+        })?;
+    Ok(receiver)
 }
 
 /// Everything the pipe carried before the deadline. Past it, the group is killed and whatever a
