@@ -3,6 +3,8 @@
 
 mod common;
 
+use std::fs;
+
 use common::{keyway, stderr};
 use insta::assert_snapshot;
 use test_case::test_case;
@@ -98,6 +100,29 @@ fn a_loose_match_prints_when_only_the_terminal_is_missing() {
         .assert()
         .success()
         .stdout("db-prod\n");
+}
+
+// Ranking reads a leading `^` and a trailing `$` as operators, but a whole name is that host.
+#[test_case("^web"; "a leading caret")]
+#[test_case("db$"; "a trailing dollar")]
+fn a_name_the_search_reads_as_operators_is_still_that_host(name: &str) {
+    let home = std::env::temp_dir().join(format!(
+        "keyway-operator-names-{}-{}",
+        std::process::id(),
+        name.trim_matches(['^', '$'])
+    ));
+    fs::create_dir_all(home.join(".ssh")).unwrap_or_else(|error| panic!("{error}"));
+    fs::write(
+        home.join(".ssh/config"),
+        "Host ^web\nHost web-2\nHost db$\nHost db-2\n",
+    )
+    .unwrap_or_else(|error| panic!("{error}"));
+    let run = keyway("names")
+        .env("HOME", &home)
+        .args(["--print", "--non-interactive", "--", name])
+        .assert();
+    let _ = fs::remove_dir_all(&home);
+    run.success().stdout(format!("{name}\n")).stderr("");
 }
 
 // Exit codes and reasons are pick's own, so a script reads them the same way.
