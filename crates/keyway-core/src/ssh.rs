@@ -91,6 +91,18 @@ impl ResolveError {
             .map(|c| if c.is_control() { ' ' } else { c })
             .collect()
     }
+
+    /// Whether ssh said which config line it rejects, as in `<path>: line 12: Bad
+    /// configuration option: foo`.
+    pub fn names_a_line(&self) -> bool {
+        let ResolveError::Ssh { stderr, .. } = self else {
+            return false;
+        };
+        let words: Vec<&str> = stderr.split_whitespace().collect();
+        words
+            .windows(2)
+            .any(|pair| pair[0] == "line" && pair[1].trim_end_matches(':').parse::<u32>().is_ok())
+    }
 }
 
 fn first_line(text: &str) -> Option<&str> {
@@ -470,6 +482,25 @@ mod tests {
             ssh("bad \x1b[31moption\x07\tx").headline(),
             "ssh -G failed: bad  [31moption  x"
         );
+    }
+
+    #[test_case("/home/me/.ssh/config: line 12: Bad configuration option: foo\n/home/me/.ssh/config: terminating, 1 bad configuration options", true; "openssh")]
+    #[test_case("/etc/ssh/ssh_config line 3: Unsupported option \"rsaauthentication\"", true; "no colon before line")]
+    #[test_case("/home/me/.ssh/config: terminating, 1 bad configuration options", false; "no line")]
+    #[test_case("command line: bad", false; "line without a number")]
+    #[test_case("", false; "nothing said")]
+    fn ssh_names_a_line_only_when_line_comes_with_a_number(stderr: &str, named: bool) {
+        let error = ResolveError::Ssh {
+            code: Some(255),
+            stderr: stderr.to_owned(),
+        };
+        assert_eq!(error.names_a_line(), named);
+    }
+
+    #[test]
+    fn other_failures_name_no_line() {
+        assert!(!ResolveError::Timeout.names_a_line());
+        assert!(!ResolveError::Spawn(io::Error::other("line 3")).names_a_line());
     }
 
     #[test]

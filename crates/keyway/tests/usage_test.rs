@@ -63,7 +63,7 @@ fn version_and_help_exit_zero() {
 fn an_unknown_option_exits_two_and_names_what_is_accepted() {
     let out = keyway("home").arg("--bogus").assert().code(2).stdout("");
     assert_snapshot!("unknown_option", stderr(&out));
-    let out = keyway("home").arg("--lst").assert().code(2).stdout("");
+    let out = keyway("home").arg("--prnt").assert().code(2).stdout("");
     assert_snapshot!("unknown_option_with_a_suggestion", stderr(&out));
     let out = keyway("home")
         .args(["list", "--lsit"])
@@ -140,7 +140,7 @@ fn a_read_only_command_leaves_stderr_empty(args: &[&str]) {
 
 #[test_case("inspect", &["inspect", "zzz", "--json"], 1, "no_match", "action_required", true; "no match")]
 #[test_case("inspect", &["inspect", "consul", "--json"], 2, "several_matches", "action_required", true; "several matches")]
-#[test_case("inspect", &["inspect", "stg-broken", "--json"], 2, "ssh_failed", "error", false; "ssh -G failed")]
+#[test_case("inspect", &["inspect", "stg-broken", "--json"], 2, "ssh_failed", "error", true; "ssh -G failed")]
 #[test_case("slow", &["inspect", "stg-slow", "--json"], 2, "timeout", "error", true; "ssh -G timed out")]
 #[test_case("empty", &["ls", "--json"], 2, "no_hosts", "error", true; "no hosts")]
 #[test_case("home", &["pick", "--json"], 2, "usage", "action_required", true; "pick has no json")]
@@ -178,6 +178,10 @@ fn a_config_error_under_json_is_one_line_on_stderr() -> Result<(), serde_json::E
     let document: serde_json::Value = serde_json::from_str(&text)?;
     assert_eq!(document["reason"], "config_error");
     assert_eq!(document["status"], "error");
+    assert_eq!(
+        document["fix"],
+        "create `~/.ssh/config` with a `Host` line."
+    );
     Ok(())
 }
 

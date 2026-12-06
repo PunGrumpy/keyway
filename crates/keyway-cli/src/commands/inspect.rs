@@ -6,7 +6,8 @@ use keyway_ui::ColorConfig;
 use serde::Serialize;
 
 use super::{
-    CommandBase, HostView, WarningView, did_you_mean, note_if_also_a_host, with_query, write_json,
+    CommandBase, HostView, WarningView, did_you_mean, note_if_also_a_host, spawn_fix, with_query,
+    write_json,
 };
 use crate::cli;
 use crate::cli::Exit;
@@ -47,16 +48,15 @@ impl Error {
                     "name one of {shown}{more}, or list them with `{listed}`."
                 ))
             }
-            Error::Resolve(keyway_core::ResolveError::Spawn(error))
-                if error.kind() == io::ErrorKind::NotFound =>
-            {
-                Some("install OpenSSH, or put `ssh` on your PATH.".to_owned())
-            }
+            Error::Resolve(keyway_core::ResolveError::Spawn(error)) => spawn_fix(error),
             Error::Resolve(error) if error.is_transient() => Some(
                 "retry once; if it stays slow, time `ssh -G -- <host>` yourself: a `Match exec` or \
                  `ProxyCommand` in the config is probably waiting on something."
                     .to_owned(),
             ),
+            Error::Resolve(error) if error.names_a_line() => {
+                Some("correct the line ssh names, then run `keyway doctor`.".to_owned())
+            }
             Error::Resolve(_) | Error::Write(_) => None,
         }
     }

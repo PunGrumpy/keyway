@@ -3,3 +3,5 @@ source: crates/keyway/tests/pick_test.rs
 expression: stderr(&out)
 ---
 Error: cannot read /nonexistent-home/.ssh/config: No such file or directory (os error 2)
+Fix: create `~/.ssh/config` with a `Host` line.
+Learn More: https://github.com/PunGrumpy/keyway/blob/main/docs/configuration.md#config-conventions

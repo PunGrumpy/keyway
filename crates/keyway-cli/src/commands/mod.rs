@@ -117,6 +117,18 @@ pub(crate) fn with_query(command: &str, query: &str) -> String {
     keyway_core::shell_command(command, query.split_whitespace())
 }
 
+/// What to do when `ssh` cannot be started, by why it could not.
+pub(crate) fn spawn_fix(error: &io::Error) -> Option<String> {
+    let fix = match error.kind() {
+        io::ErrorKind::NotFound => "install OpenSSH, or put `ssh` on your PATH.",
+        io::ErrorKind::PermissionDenied => {
+            "check that the `ssh` on your PATH is executable; `command -v ssh` names the file."
+        }
+        _ => return None,
+    };
+    Some(fix.to_owned())
+}
+
 #[derive(Serialize)]
 pub(crate) struct HostView<'a> {
     pub(crate) host: &'a str,

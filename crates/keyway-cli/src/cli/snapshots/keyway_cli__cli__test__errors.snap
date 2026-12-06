@@ -2,13 +2,13 @@
 source: crates/keyway-cli/src/cli/test.rs
 expression: text
 ---
-$ keyway --lst
-Error: unknown option "--lst"
-Fix: keyway accepts --help, --json, --no-color, --non-interactive, --print, --version. Did you mean --list?
+$ keyway --prnt
+Error: unknown option "--prnt"
+Fix: keyway accepts --help, --json, --no-color, --non-interactive, --print, --version. Did you mean --print?
 
 $ keyway list --lsit
 Error: unknown option "--lsit"
-Fix: keyway list accepts --help, --json, --no-color, --non-interactive, --recent, --version. Did you mean --list?
+Fix: keyway list accepts --help, --json, --no-color, --non-interactive, --recent, --version.
 
 $ keyway --bogus
 Error: unknown option "--bogus"
@@ -74,7 +74,9 @@ Error: 8 hosts match "web"; inspect needs exactly one
 Fix: name one of web1, web2, web3, web4, web5 and 3 more, or list them with `keyway ls web`.
 
 $ keyway inspect stg-broken
-Error: /home/me/.ssh/config: terminating, 1 bad configuration options
+Error: /home/me/.ssh/config: line 12: Bad configuration option: foo
+/home/me/.ssh/config: terminating, 1 bad configuration options
+Fix: correct the line ssh names, then run `keyway doctor`.
 
 $ keyway inspect stg-slow
 Error: ssh -G gave no answer within 2 s
@@ -87,9 +89,12 @@ Learn More: https://github.com/PunGrumpy/keyway/blob/main/docs/configuration.md#
 
 $ keyway  # no ~/.ssh/config
 Error: cannot read /nonexistent-home/.ssh/config: No such file or directory (os error 2)
+Fix: create `~/.ssh/config` with a `Host` line.
+Learn More: https://github.com/PunGrumpy/keyway/blob/main/docs/configuration.md#config-conventions
 
 $ keyway  # no HOME
 Error: cannot find the home directory
+Fix: set `HOME` to your home directory.
 
 $ keyway stg-consul1  # no ssh
 Error: cannot run ssh: No such file or directory (os error 2)
@@ -97,6 +102,7 @@ Fix: install OpenSSH, or put `ssh` on your PATH.
 
 $ keyway stg-consul1  # ssh refused
 Error: cannot run ssh: Permission denied (os error 13)
+Fix: check that the `ssh` on your PATH is executable; `command -v ssh` names the file.
 
 $ keyway ls  # stdout is full
 Error: cannot write the host list: No space left on device (os error 28)
