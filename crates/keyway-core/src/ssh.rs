@@ -18,7 +18,9 @@ use crate::config::{Host, printable};
 
 pub(crate) const SSH: &str = "ssh";
 
-const POLL: Duration = Duration::from_millis(5);
+/// The shortest and longest wait between two checks that ssh exited.
+const POLL_MIN: Duration = Duration::from_millis(1);
+const POLL_MAX: Duration = Duration::from_millis(8);
 
 /// How long a pipe may stay open after the group is killed, for a holder outside the group.
 const GRACE: Duration = Duration::from_millis(100);
@@ -270,7 +272,8 @@ enum RunError {
 }
 
 fn run(mut command: Command, timeout: Duration) -> Result<Finished, RunError> {
-    let deadline = Instant::now() + timeout;
+    let started = Instant::now();
+    let deadline = started + timeout;
     let mut child = command
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
@@ -287,7 +290,7 @@ fn run(mut command: Command, timeout: Duration) -> Result<Finished, RunError> {
                 reap(&mut child);
                 return Err(RunError::Timeout);
             }
-            Ok(None) => thread::sleep(POLL),
+            Ok(None) => thread::sleep(poll_pause(started.elapsed())),
             Err(error) => {
                 reap(&mut child);
                 return Err(RunError::Spawn(error));
@@ -303,6 +306,13 @@ fn run(mut command: Command, timeout: Duration) -> Result<Finished, RunError> {
         stdout: String::from_utf8_lossy(&stdout).into_owned(),
         stderr: String::from_utf8_lossy(&stderr).into_owned(),
     })
+}
+
+/// How long to wait before checking again whether ssh exited, after it has run for `ran`: an
+/// eighth of that, within [`POLL_MIN`] and [`POLL_MAX`]. A typical `ssh -G` exits in about 10 ms
+/// and is seen within a millisecond; a hung one costs a few hundred wake-ups before the deadline.
+fn poll_pause(ran: Duration) -> Duration {
+    (ran / 8).clamp(POLL_MIN, POLL_MAX)
 }
 
 /// A reader thread's chunks, sent as they arrive so the wait for them can be bounded.
@@ -530,6 +540,18 @@ mod tests {
     #[test_case(" \n", "\n", ""; "nothing printed")]
     fn the_version_is_the_first_line_ssh_printed(stderr: &str, stdout: &str, want: &str) {
         assert_eq!(version_line(stderr, stdout).unwrap_or_default(), want);
+    }
+
+    #[test_case(0, 1_000; "at once, the shortest wait")]
+    #[test_case(8_000, 1_000; "an eighth of 8 ms")]
+    #[test_case(10_000, 1_250; "an eighth of a typical ssh -G")]
+    #[test_case(64_000, 8_000; "an eighth of 64 ms")]
+    #[test_case(2_000_000, 8_000; "near the deadline, the longest wait")]
+    fn the_wait_for_ssh_to_exit_grows_with_its_run_time(ran_us: u64, want_us: u64) {
+        assert_eq!(
+            poll_pause(Duration::from_micros(ran_us)),
+            Duration::from_micros(want_us)
+        );
     }
 
     #[test]
