@@ -9,4 +9,6 @@ the pending changesets: it bumps `crates/keyway/package.json`, mirrors the versi
 `Cargo.toml`, `Cargo.lock` and `README.md` with `scripts/sync-version.ts`, and writes the
 changelog. Merging it publishes the release. See [CONTRIBUTING.md](../CONTRIBUTING.md#releasing).
 
-Docs, CI and refactors that change nothing a user sees need no changeset.
+Docs and CI need no changeset. CI asks for one when a pull request changes `crates/*/src`,
+`integrations`, `skills` or `install.sh`; when such a change does nothing for users, add an empty
+one with `bunx changeset --empty`.
