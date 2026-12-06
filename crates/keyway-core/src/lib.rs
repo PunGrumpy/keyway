@@ -1,5 +1,6 @@
 mod config;
 mod doctor;
+mod help;
 mod hints;
 mod history;
 mod interaction;
@@ -15,6 +16,7 @@ mod window;
 
 pub use config::{Entry, Host, LoadError, Loaded, Warning, config_path, load, printable};
 pub use doctor::{Check, Config, Facts, Name, Probe, Report, Status, Terminal, report};
+pub use help::{HelpPage, KeyHelp, key_help};
 pub use hints::{Cap, HINT_GAP, Hint, counter, hint, spread};
 pub use history::{History, Recents, RecordError};
 pub use interaction::{Finish, Interaction, Refusal, Surface, refusal};

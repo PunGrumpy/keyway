@@ -26,8 +26,11 @@ keyway-core
     │   else HostName and User), as a substring or by word starts, with the matched ranges per
     │   column; equal scores are told apart by last use, and an empty query lists used hosts first
     ├── picker.rs - Picker: query, matches, cursor and scroll; resolve() settles a query before any
-    │   terminal, handle(Key) returns an Outcome, follow(height) scrolls to the cursor and view()
-    │   is the rows of one frame, with the scroll offset and whether the help is open
+    │   terminal, handle(Key) returns an Outcome, follow(height) scrolls to the cursor,
+    │   fit_help(room) gives it the rows the help shares with the list, and view() is the rows of
+    │   one frame, with the scroll offset and the help's page while it is open
+    ├── help.rs - key_help(): the rows the open key help takes from the list (down to one) and,
+    │   when the keys still do not fit, the pages `f1` turns through
     ├── hints.rs - hint(): the one hint row, the widest rung of keys that fits, accept and cancel
     │   always kept, and the window range when it fits beside them
     ├── interaction.rs - Finish (connect or print) and the Surface each draws on (stdout or

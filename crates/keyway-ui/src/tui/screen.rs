@@ -2,7 +2,7 @@ use keyway_core::{Entry, Picker, Slot};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 
-use super::help::{self, help};
+use super::help::help;
 use super::panel::{border, rule};
 use super::plan::{Plan, Space, plan};
 use super::style::{Role, Theme};
@@ -25,8 +25,7 @@ impl Screen {
     }
 
     pub(super) fn plan(&self, space: Space, picker: &Picker) -> Plan {
-        let help = if picker.help_open() { help::rows() } else { 0 };
-        plan(space, help)
+        plan(space, picker.help_open())
     }
 
     /// `frame.area()` is the terminal; the panel `plan` describes sits in it, and the rest is left
@@ -57,6 +56,7 @@ impl Screen {
         .areas(inner);
         rule(frame, rule_area, self.theme);
 
+        picker.fit_help(plan.room);
         let room = usize::from(plan.list);
         picker.follow(room);
         let view = picker.view(room);
@@ -68,7 +68,9 @@ impl Screen {
             .map(|host| (host.to_string(), Role::Typed));
         prompt_row(frame, prompt, &view, self.theme, tail);
         self.table.list(frame, list_area, &view, self.theme);
-        help(frame, help_area, self.theme);
+        if let Some(page) = view.help_page {
+            help(frame, help_area, self.theme, page);
+        }
         let slot = slot.filter(|_| plan.hint);
         hint_row(frame, hint_area, &view, self.theme, slot);
     }

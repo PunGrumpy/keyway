@@ -1,0 +1,15 @@
+---
+source: crates/keyway-ui/src/tui/help.rs
+expression: shown(&terminal)
+---
+ 0|
+ 1|  ╭──────────────────────────────────────────────────────────────────────────╮
+ 2|  │  Search host, ENV or what                                       5 hosts  │
+ 3|  │                                                                          │
+ 4|  │  lab-a           LAB — personal VMs                                 LAB  │
+ 5|  │                                                                          │
+ 6|  │  enter                        ssh to the selected host                   │
+ 7|  │  1/10 · f1 next                                                          │
+ 8|  ├──────────────────────────────────────────────────────────────────────────┤
+ 9|  │  ubuntu@10.11.212.191:22 via newstg-bastion      Close esc    Connect ↵  │
+10|  ╰──────────────────────────────────────────────────────────────────────────╯

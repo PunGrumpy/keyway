@@ -2,7 +2,9 @@ use std::mem;
 use std::ops::Range;
 
 use crate::config::{Entry, Host, printable};
+use crate::help::{HelpPage, key_help};
 use crate::history::Recents;
+use crate::keymap::BINDINGS;
 use crate::rank::{Match, Ranker};
 use crate::window::{scroll_to_show, shown};
 
@@ -11,7 +13,11 @@ pub struct Picker {
     query: String,
     matches: Matches,
     scroll: usize,
-    help: bool,
+    /// While the help is open, the first key of the page `f1` turned to: a resize shows the page
+    /// that holds it.
+    help: Option<usize>,
+    /// The rows the list and the help share, as the last frame had them.
+    help_room: u16,
     /// A command the first query may have meant, until the query changes.
     suggestion: Option<String>,
 }
@@ -60,6 +66,8 @@ pub struct View<'a> {
     /// `--layout=reverse`). Exactly one is `selected` unless nothing matched.
     pub rows: Vec<Row<'a>>,
     pub help: bool,
+    /// The page of the open help to draw, `None` while it is closed or has no room.
+    pub help_page: Option<HelpPage>,
     /// Some host, matched or not, has a last use, so LAST has something to show. Fixed for the
     /// session: the column never appears or disappears as the query changes.
     pub recents: bool,
@@ -103,7 +111,8 @@ impl Picker {
             query: query.to_owned(),
             matches,
             scroll: 0,
-            help: false,
+            help: None,
+            help_room: 0,
             suggestion: None,
         }
     }
@@ -167,7 +176,7 @@ impl Picker {
     }
 
     pub fn help_open(&self) -> bool {
-        self.help
+        self.help.is_some()
     }
 
     /// Apply one key. `Some` ends the session.
@@ -181,13 +190,13 @@ impl Picker {
                     Matches::None => Outcome::NoMatch,
                 });
             }
-            Key::Esc if self.help => self.help = false,
+            Key::Esc if self.help.is_some() => self.help = None,
             Key::Esc | Key::Ctrl('c' | 'g' | 'q') => return Some(Outcome::Cancel),
             Key::Ctrl('d') if self.query.is_empty() => return Some(Outcome::Cancel),
             Key::Up | Key::Ctrl('p' | 'k') => self.matches.toward_better(),
             Key::Down | Key::Ctrl('n' | 'j') => self.matches.toward_worse(),
-            Key::F(1) => self.help = !self.help,
-            Key::Char('?') if self.query.is_empty() => self.help = !self.help,
+            Key::F(1) => self.turn_help(),
+            Key::Char('?') if self.query.is_empty() => self.turn_help(),
             Key::Char(c) if c.is_control() => {}
             Key::Char(c) => self.edit(|query| query.push(c)),
             Key::Backspace | Key::Ctrl('h') => self.edit(|query| {
@@ -207,6 +216,20 @@ impl Picker {
     pub fn paste(&mut self, text: &str) {
         let text = printable(text);
         self.edit(|query| query.push_str(text.trim_end()));
+    }
+
+    /// Open the help on its first page, turn to the next, or close it after the last.
+    fn turn_help(&mut self) {
+        self.help = match self.help {
+            None => Some(0),
+            Some(first) => key_help(self.help_room, BINDINGS.len()).next(first),
+        };
+    }
+
+    /// The rows the list and the open help share on this frame, so that `f1` knows how many
+    /// pages the help has.
+    pub fn fit_help(&mut self, room: u16) {
+        self.help_room = room;
     }
 
     /// Scroll so that the selected host is in `room` lines.
@@ -229,7 +252,10 @@ impl Picker {
             matched: self.matches.len(),
             total: self.ranker.len(),
             rows,
-            help: self.help,
+            help: self.help_open(),
+            help_page: self
+                .help
+                .and_then(|first| key_help(self.help_room, BINDINGS.len()).page(first, BINDINGS)),
             recents: self.ranker.remembers(),
             suggestion: self
                 .suggestion
@@ -1027,6 +1053,104 @@ mod tests {
         assert!(picker.view(2).help);
         picker.handle(Key::Esc);
         assert!(!picker.view(2).help);
+    }
+
+    /// The page the help shows, as `(page, pages)`, or `None` while it is closed.
+    fn help_page(picker: &Picker) -> Option<(usize, usize)> {
+        let view = picker.view(1);
+        assert_eq!(view.help, picker.help_open());
+        view.help_page.map(|page| (page.page, page.pages))
+    }
+
+    // 80x16 gives the list and the help eight rows: two pages of five keys.
+    const PAGED: u16 = 8;
+
+    #[test]
+    fn on_a_short_terminal_f1_turns_the_help_s_pages_then_closes_it() {
+        let mut picker = picker(&["a", "b"]);
+        picker.fit_help(PAGED);
+        picker.handle(Key::F(1));
+        assert_eq!(help_page(&picker), Some((1, 2)));
+        assert_eq!(picker.view(1).help_page.unwrap().keys, &BINDINGS[..5]);
+        picker.handle(Key::F(1));
+        assert_eq!(help_page(&picker), Some((2, 2)));
+        assert_eq!(picker.view(1).help_page.unwrap().keys, &BINDINGS[5..]);
+        picker.handle(Key::F(1));
+        assert_eq!(help_page(&picker), None);
+        assert!(!picker.help_open());
+        picker.handle(Key::F(1));
+        assert_eq!(
+            help_page(&picker),
+            Some((1, 2)),
+            "reopening starts at page 1"
+        );
+    }
+
+    #[test]
+    fn question_mark_turns_the_pages_on_an_empty_query_and_is_typed_on_any_other() {
+        let mut picker = picker(&["a", "b"]);
+        picker.fit_help(PAGED);
+        picker.handle(Key::Char('?'));
+        assert_eq!(help_page(&picker), Some((1, 2)));
+        picker.handle(Key::Char('?'));
+        assert_eq!(help_page(&picker), Some((2, 2)));
+        picker.handle(Key::Char('?'));
+        assert_eq!(help_page(&picker), None);
+        assert_eq!(picker.view(1).query, "");
+
+        picker.handle(Key::F(1));
+        type_text(&mut picker, "a?");
+        assert_eq!(picker.view(1).query, "a?");
+        assert_eq!(
+            help_page(&picker),
+            Some((1, 2)),
+            "? is typed, the page stays"
+        );
+    }
+
+    #[test]
+    fn esc_closes_the_help_from_any_page_and_it_reopens_at_page_1() {
+        let mut picker = picker(&["a", "b"]);
+        picker.fit_help(PAGED);
+        picker.handle(Key::F(1));
+        picker.handle(Key::F(1));
+        assert_eq!(help_page(&picker), Some((2, 2)));
+        assert_eq!(picker.handle(Key::Esc), None);
+        assert!(!picker.help_open());
+        picker.handle(Key::F(1));
+        assert_eq!(help_page(&picker), Some((1, 2)));
+    }
+
+    #[test]
+    fn a_resize_shows_the_page_that_holds_the_first_key_of_the_page_it_was_on() {
+        let mut picker = picker(&["a", "b"]);
+        picker.fit_help(PAGED);
+        picker.handle(Key::F(1));
+        picker.handle(Key::F(1));
+        let sixth = BINDINGS[5];
+        assert_eq!(picker.view(1).help_page.unwrap().keys[0], sixth);
+
+        picker.fit_help(6);
+        assert_eq!(help_page(&picker), Some((2, 4)), "three to a page");
+        assert!(picker.view(1).help_page.unwrap().keys.contains(&sixth));
+        picker.handle(Key::F(1));
+        assert_eq!(help_page(&picker), Some((3, 4)), "f1 goes on from there");
+
+        picker.fit_help(16);
+        assert_eq!(help_page(&picker), Some((1, 1)), "every key fits");
+        picker.handle(Key::F(1));
+        assert!(!picker.help_open());
+    }
+
+    #[test]
+    fn with_no_room_for_the_help_it_is_open_but_has_nothing_to_draw_and_f1_closes_it() {
+        let mut picker = picker(&["a", "b"]);
+        picker.fit_help(2);
+        picker.handle(Key::F(1));
+        assert!(picker.help_open());
+        assert_eq!(help_page(&picker), None);
+        picker.handle(Key::F(1));
+        assert!(!picker.help_open());
     }
 
     #[test]

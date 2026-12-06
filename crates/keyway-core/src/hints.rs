@@ -129,6 +129,7 @@ mod tests {
             total: matched.max(5),
             rows: Vec::new(),
             help,
+            help_page: None,
             recents: false,
             suggestion: None,
         }
@@ -287,6 +288,7 @@ mod tests {
             total,
             rows: Vec::new(),
             help: false,
+            help_page: None,
             recents: false,
             suggestion: None,
         };
