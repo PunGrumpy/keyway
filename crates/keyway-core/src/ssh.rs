@@ -580,6 +580,36 @@ mod tests {
         (dir, file)
     }
 
+    /// Long enough for a `*-pid` fake to start and write its pid file on a busy machine. Once
+    /// `run` kills the group a pid file not yet written never will be, so the timeout tests need
+    /// this room as much as the ones that expect an answer.
+    const ROOM: Duration = Duration::from_secs(5);
+
+    /// Well short of the `sleep 30` each `*-pid` fake leaves behind: an answer that came back
+    /// before this did not wait for it.
+    const HOLDER_IGNORED: Duration = Duration::from_secs(15);
+
+    /// The pid a `*-pid` fake wrote, killed when the test ends, panicking or not, so a failing
+    /// test never leaves a `sleep 30` behind.
+    struct KillOnDrop(String);
+
+    impl KillOnDrop {
+        fn read(pid_file: &Path) -> Self {
+            let pid = std::fs::read_to_string(pid_file)
+                .unwrap_or_else(|error| panic!("the fake wrote no pid to {pid_file:?}: {error}"));
+            Self(pid.trim().to_owned())
+        }
+    }
+
+    impl Drop for KillOnDrop {
+        fn drop(&mut self) {
+            let _ = Command::new("kill")
+                .args(["-9", &self.0])
+                .stderr(Stdio::null())
+                .status();
+        }
+    }
+
     /// Whether `pid` still runs a second after the call. A killed grandchild is reaped by init,
     /// not by us, so it can take a moment to disappear.
     fn is_alive(pid: &str) -> bool {
@@ -604,42 +634,34 @@ mod tests {
         let error = resolve_with(
             fake("ssh-hang-pid").as_os_str(),
             &host(pid_file.to_str().unwrap()),
-            Duration::from_millis(500),
+            ROOM,
         )
         .unwrap_err();
-        assert!(matches!(error, ResolveError::Timeout), "{error:?}");
-        let pid = std::fs::read_to_string(&pid_file).unwrap();
+        let pid = KillOnDrop::read(&pid_file);
         std::fs::remove_dir_all(&dir).unwrap();
-        assert!(
-            !is_alive(pid.trim()),
-            "pid {} outlived the timeout",
-            pid.trim()
-        );
+        assert!(matches!(error, ResolveError::Timeout), "{error:?}");
+        assert!(!is_alive(&pid.0), "pid {} outlived the timeout", pid.0);
     }
 
     #[test]
     fn an_orphan_holding_the_pipe_does_not_delay_the_answer() {
         let (dir, pid_file) = pid_file("orphan");
         let started = Instant::now();
-        let preview = resolve_with(
+        let result = resolve_with(
             fake("ssh-orphan-pid").as_os_str(),
             &host(pid_file.to_str().unwrap()),
-            Duration::from_millis(500),
-        )
-        .unwrap();
+            ROOM,
+        );
         let took = started.elapsed();
-        let pid = std::fs::read_to_string(&pid_file).unwrap();
+        let pid = KillOnDrop::read(&pid_file);
         std::fs::remove_dir_all(&dir).unwrap();
+        let preview = result.unwrap();
         assert_eq!(
             preview.route().map(|route| route.hostname),
             Some("192.0.2.10")
         );
-        assert!(took < Duration::from_secs(2), "{took:?}");
-        assert!(
-            !is_alive(pid.trim()),
-            "orphan {} outlived the answer",
-            pid.trim()
-        );
+        assert!(took < HOLDER_IGNORED, "{took:?}");
+        assert!(!is_alive(&pid.0), "orphan {} outlived the answer", pid.0);
     }
 
     #[test]
@@ -649,21 +671,17 @@ mod tests {
         let result = resolve_with(
             fake("ssh-setsid-pid").as_os_str(),
             &host(pid_file.to_str().unwrap()),
-            Duration::from_millis(300),
+            ROOM,
         );
         let took = started.elapsed();
-        let pid = std::fs::read_to_string(&pid_file).unwrap();
-        Command::new("kill")
-            .args(["-9", pid.trim()])
-            .status()
-            .unwrap();
+        let _holder = KillOnDrop::read(&pid_file);
         std::fs::remove_dir_all(&dir).unwrap();
         let preview = result.unwrap();
         assert_eq!(
             preview.route().map(|route| route.hostname),
             Some("192.0.2.10")
         );
-        assert!(took < Duration::from_secs(2), "{took:?}");
+        assert!(took < HOLDER_IGNORED, "{took:?}");
     }
 
     #[test]
@@ -673,19 +691,15 @@ mod tests {
         let error = resolve_with(
             fake("ssh-hang-child-pid").as_os_str(),
             &host(pid_file.to_str().unwrap()),
-            Duration::from_millis(300),
+            ROOM,
         )
         .unwrap_err();
         let took = started.elapsed();
-        let pid = std::fs::read_to_string(&pid_file).unwrap();
+        let pid = KillOnDrop::read(&pid_file);
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(matches!(error, ResolveError::Timeout), "{error:?}");
-        assert!(took < Duration::from_secs(2), "{took:?}");
-        assert!(
-            !is_alive(pid.trim()),
-            "child {} outlived the timeout",
-            pid.trim()
-        );
+        assert!(took < HOLDER_IGNORED, "{took:?}");
+        assert!(!is_alive(&pid.0), "child {} outlived the timeout", pid.0);
     }
 
     #[test]
