@@ -14,16 +14,16 @@ expression: "page(topic, 80)"
        --print  Print the picked host instead of connecting
 
   Keys:
-  Enter                        ssh to the selected host
-  Esc, Ctrl-C, Ctrl-G, Ctrl-Q  quit (exit 130); Esc closes the help first
-  Up, Ctrl-P, Ctrl-K           previous host; wraps to the last
-  Down, Ctrl-N, Ctrl-J         next host; wraps to the first
+  enter                        ssh to the selected host
+  esc, ctrl+c, ctrl+g, ctrl+q  quit (exit 130); esc closes the help first
+  up, ctrl+p, ctrl+k           previous host; wraps to the last
+  down, ctrl+n, ctrl+j         next host; wraps to the first
   type                         filter; 'exact ^prefix suffix$ !not
-  Backspace, Ctrl-H            delete the last character
-  Ctrl-U                       clear the filter
-  Ctrl-W                       delete the last word
-  Ctrl-D                       quit when the filter is empty
-  ?, F1                        toggle help; ? only on an empty filter
+  backspace, ctrl+h            delete the last character
+  ctrl+u                       clear the filter
+  ctrl+w                       delete the last word
+  ctrl+d                       quit when the filter is empty
+  ?, f1                        toggle help; ? only on an empty filter
 
   Global Options: See `keyway --help`
 

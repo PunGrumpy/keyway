@@ -10,9 +10,9 @@ expression: shown(&terminal)
  5|  │  lab-b           build box                                          LAB  │
  6|  │  newstg-consul1  consul server 1 — mgmt                     NEW STAGING  │
  7|  │                                                                          │
- 8|  │  Enter                        ssh to the selected host                   │
- 9|  │  Esc, Ctrl-C, Ctrl-G, Ctrl-Q  quit (exit 130); Esc closes the help first │
-10|  │  Up, Ctrl-P, Ctrl-K           previous host; wraps to the last           │
+ 8|  │  enter                        ssh to the selected host                   │
+ 9|  │  esc, ctrl+c, ctrl+g, ctrl+q  quit (exit 130); esc closes the help first │
+10|  │  up, ctrl+p, ctrl+k           previous host; wraps to the last           │
 11|  │  +7 more · keyway pick --help                                            │
 12|  ├──────────────────────────────────────────────────────────────────────────┤
 13|  │  ubuntu@10.11.212.191:22 via newstg-bastion      Close esc    Connect ↵  │

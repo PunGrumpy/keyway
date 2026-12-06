@@ -558,7 +558,7 @@ mod tests {
             at.push(
                 lines
                     .iter()
-                    .position(|line| line.starts_with("  Enter"))
+                    .position(|line| line.starts_with("  enter"))
                     .unwrap(),
             );
         }
@@ -675,7 +675,7 @@ mod tests {
             "the route is whole beside the columns the caps keep: {footer:?}"
         );
         assert!(
-            footer.ends_with("Keys F1    Connect ↵"),
+            footer.ends_with("Keys f1    Connect ↵"),
             "Quit is the cap a route's room drops first: {footer:?}"
         );
         let muted: Vec<u16> = (0..74)
@@ -1163,7 +1163,7 @@ mod tests {
         picker.handle(Key::Char('c'));
         let lines = render(&mut small, &screen, &mut picker, &Slot::Waiting);
         assert!(
-            lines[6].ends_with("Keys F1    Quit esc    Connect ↵"),
+            lines[6].ends_with("Keys f1    Quit esc    Connect ↵"),
             "? is a character once there is a query: {:?}",
             lines[6]
         );
@@ -1201,7 +1201,7 @@ mod tests {
         assert!(
             lines
                 .last()
-                .is_some_and(|row| row.ends_with("Keys F1    Quit esc")),
+                .is_some_and(|row| row.ends_with("Keys f1    Quit esc")),
             "no connect: {:?}",
             lines.last()
         );
@@ -1220,7 +1220,7 @@ mod tests {
         assert!(
             lines
                 .last()
-                .is_some_and(|row| row.ends_with("Keys F1    Quit esc")),
+                .is_some_and(|row| row.ends_with("Keys f1    Quit esc")),
             "esc is the way out: {:?}",
             lines.last()
         );

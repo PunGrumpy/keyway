@@ -1231,6 +1231,6 @@ fn the_picker_page_lists_the_keys_the_picker_acts_on() {
             .any(|line| line.contains(binding.keys) && line.contains(binding.does));
         assert!(listed, "pick --help lacks: {binding:?}");
     }
-    assert!(text.contains("?, F1"));
+    assert!(text.contains("?, f1"));
     assert!(!page("list", 100).contains("Keys:"));
 }

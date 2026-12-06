@@ -6,19 +6,19 @@ pub struct Binding {
 
 pub const BINDINGS: &[Binding] = &[
     Binding {
-        keys: "Enter",
+        keys: "enter",
         does: "ssh to the selected host",
     },
     Binding {
-        keys: "Esc, Ctrl-C, Ctrl-G, Ctrl-Q",
-        does: "quit (exit 130); Esc closes the help first",
+        keys: "esc, ctrl+c, ctrl+g, ctrl+q",
+        does: "quit (exit 130); esc closes the help first",
     },
     Binding {
-        keys: "Up, Ctrl-P, Ctrl-K",
+        keys: "up, ctrl+p, ctrl+k",
         does: "previous host; wraps to the last",
     },
     Binding {
-        keys: "Down, Ctrl-N, Ctrl-J",
+        keys: "down, ctrl+n, ctrl+j",
         does: "next host; wraps to the first",
     },
     Binding {
@@ -26,23 +26,23 @@ pub const BINDINGS: &[Binding] = &[
         does: "filter; 'exact ^prefix suffix$ !not",
     },
     Binding {
-        keys: "Backspace, Ctrl-H",
+        keys: "backspace, ctrl+h",
         does: "delete the last character",
     },
     Binding {
-        keys: "Ctrl-U",
+        keys: "ctrl+u",
         does: "clear the filter",
     },
     Binding {
-        keys: "Ctrl-W",
+        keys: "ctrl+w",
         does: "delete the last word",
     },
     Binding {
-        keys: "Ctrl-D",
+        keys: "ctrl+d",
         does: "quit when the filter is empty",
     },
     Binding {
-        keys: "?, F1",
+        keys: "?, f1",
         does: "toggle help; ? only on an empty filter",
     },
 ];
@@ -78,13 +78,13 @@ mod tests {
         match key {
             Key::Char('?') => "?".to_owned(),
             Key::Char(_) => "type".to_owned(),
-            Key::Ctrl(c) => format!("Ctrl-{}", c.to_ascii_uppercase()),
-            Key::F(n) => format!("F{n}"),
-            Key::Enter => "Enter".to_owned(),
-            Key::Esc => "Esc".to_owned(),
-            Key::Backspace => "Backspace".to_owned(),
-            Key::Up => "Up".to_owned(),
-            Key::Down => "Down".to_owned(),
+            Key::Ctrl(c) => format!("ctrl+{c}"),
+            Key::F(n) => format!("f{n}"),
+            Key::Enter => "enter".to_owned(),
+            Key::Esc => "esc".to_owned(),
+            Key::Backspace => "backspace".to_owned(),
+            Key::Up => "up".to_owned(),
+            Key::Down => "down".to_owned(),
         }
     }
 
