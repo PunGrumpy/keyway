@@ -77,6 +77,9 @@ Hosts that match equally well are listed with the one you connected to last firs
 do this unless you pass `--recent`.
 
 A query equal to one host's name or alias selects that host, even when it also matches other rows.
+A host's own name always selects it, even when a later `Host` line repeats the name as another
+row's alias. An alias that several rows share selects none of them: keyway lists the matches as it
+does for any other query.
 Any other query that leaves one row connects on a terminal, and exits 1 under `--non-interactive`.
 
 There is no `a | b` OR.

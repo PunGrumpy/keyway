@@ -39,8 +39,8 @@ pub enum Outcome {
 
 #[derive(Debug)]
 pub enum Resolution<'a> {
-    /// Exactly one entry has a name or alias equal to the whole query, or the query is empty and
-    /// the config has one host. Safe to act on without asking.
+    /// The entry named by the whole query, or the only entry with an alias equal to it, or the
+    /// only host in the config under the empty query. Safe to act on without asking.
     One(&'a Entry),
     /// Exactly one entry matches, but only fuzzily: no name equals the query.
     Loose(&'a Entry),
@@ -101,17 +101,27 @@ impl Picker {
         }
     }
 
-    /// What the query settles before any terminal is touched. A query equal to exactly one host's
-    /// name or alias is that host, whatever else matches (`ssh web` goes to `web`, not `web-2`).
-    /// Otherwise fzf's `--select-1`: one match is `Loose`, except under the empty query, where a
-    /// one-host config leaves nothing to guess.
+    /// What the query settles before any terminal is touched. A query equal to a host's name is
+    /// that host, whatever else matches (`ssh web` goes to `web`, not `web-2`), and whichever
+    /// later `Host` line repeats the name: that row is what `ssh web` configures. A query equal to
+    /// exactly one host's alias is that host. An alias several rows share is not settled: ssh
+    /// would merge those blocks, which no single row stands for. Otherwise fzf's `--select-1`: one
+    /// match is `Loose`, except under the empty query, where a one-host config leaves nothing to
+    /// guess.
     pub fn resolve(&self) -> Resolution<'_> {
         let listing = self.listing();
-        let mut named = listing
+        if let Some(entry) = listing
+            .iter()
+            .copied()
+            .find(|entry| entry.host.as_str() == self.query)
+        {
+            return Resolution::One(entry);
+        }
+        let mut aliased = listing
             .iter()
             .copied()
             .filter(|entry| entry.names().any(|name| name == self.query));
-        if let (Some(entry), None) = (named.next(), named.next()) {
+        if let (Some(entry), None) = (aliased.next(), aliased.next()) {
             return Resolution::One(entry);
         }
         match listing[..] {
@@ -547,9 +557,27 @@ mod tests {
     #[test_case(&["web1", "web2", "db"], "web" => "many 2"; "two loose matches")]
     #[test_case(&["stg-consul1 consul1.stg", "other"], "consul1.stg" => "one stg-consul1"; "alias")]
     #[test_case(&["db-prod # Postgres primary", "web"], "postgres" => "loose db-prod"; "only through the comment")]
-    #[test_case(&["web", "web"], "web" => "many 2"; "two entries share the name")]
+    #[test_case(&["web", "web"], "web" => "one web"; "two entries share the name")]
     fn resolve_settles_a_query_without_the_picker(hosts: &[&str], query: &str) -> String {
         match Picker::new(entries(hosts), query, &Recents::none()).resolve() {
+            Resolution::One(entry) => format!("one {}", entry.host),
+            Resolution::Loose(entry) => format!("loose {}", entry.host),
+            Resolution::NoMatch => "none".to_owned(),
+            Resolution::Many(count) => format!("many {count}"),
+        }
+    }
+
+    /// `Host bastion`, `Host bastion app1`, `Host x-one shared`, `Host x-two shared`: a later
+    /// `Host` line keeps an earlier row's name as an alias.
+    #[test_case("bastion" => "one bastion"; "the row named by the query beats an alias")]
+    #[test_case("app1" => "one app1"; "a name only one row carries")]
+    #[test_case("shared" => "many 2"; "an alias two rows share is left to the picker")]
+    #[test_case("app" => "loose app1"; "one loose match")]
+    #[test_case("x-" => "many 2"; "two loose matches")]
+    #[test_case("zz" => "none"; "no match")]
+    fn resolve_goes_to_the_row_a_repeated_name_names(query: &str) -> String {
+        let hosts = ["bastion", "app1 bastion", "x-one shared", "x-two shared"];
+        match Picker::new(entries(&hosts), query, &Recents::none()).resolve() {
             Resolution::One(entry) => format!("one {}", entry.host),
             Resolution::Loose(entry) => format!("loose {}", entry.host),
             Resolution::NoMatch => "none".to_owned(),
@@ -602,6 +630,16 @@ mod tests {
                 .map(|&(name, ago)| (name, now - Duration::from_secs(ago))),
             now,
         )
+    }
+
+    #[test]
+    fn history_never_moves_a_repeated_name_to_another_row() {
+        let used = recents(&[("app1", 5)]);
+        let picker = Picker::new(entries(&["bastion", "app1 bastion"]), "bastion", &used);
+        assert!(
+            matches!(picker.resolve(), Resolution::One(entry) if entry.host.as_str() == "bastion"),
+            "app1 was used last and carries the name as an alias"
+        );
     }
 
     #[test]
