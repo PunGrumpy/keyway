@@ -976,6 +976,35 @@ fn shown(error: &Error) -> String {
     keyway_ui::error_text(PLAIN, error, error.fix().as_deref(), error.docs())
 }
 
+fn loose(query: &str, nearest: &str) -> Error {
+    Error::Pick(pick::Error::Loose {
+        query: query.to_owned(),
+        nearest: nearest.to_owned(),
+    })
+}
+
+fn inspect_several_for(query: &str) -> Error {
+    Error::Inspect(inspect::Error::Several {
+        count: 2,
+        query: query.to_owned(),
+        names: vec!["a".to_owned(), "b".to_owned()],
+        warnings: Vec::new(),
+    })
+}
+
+#[test_case(loose("db-stg", "db-prod"), "connect with `keyway --non-interactive db-prod`, or list candidates with `keyway ls db-stg`."; "plain names read as typed")]
+#[test_case(loose("we", "we$b"), "connect with `keyway --non-interactive 'we$b'`, or list candidates with `keyway ls we`."; "a host with a dollar")]
+#[test_case(loose("dash", "-dash"), "connect with `keyway --non-interactive -- -dash`, or list candidates with `keyway ls dash`."; "a host that starts with a dash")]
+#[test_case(loose("$(id)", "a;b"), "connect with `keyway --non-interactive 'a;b'`, or list candidates with `keyway ls '$(id)'`."; "shell syntax in both")]
+#[test_case(loose("docto", "doctor"), "connect with `keyway --non-interactive pick doctor`, or list candidates with `keyway ls docto`."; "a host named like a command")]
+#[test_case(loose("=w", "=web"), "connect with `keyway --non-interactive '=web'`, or list candidates with `keyway ls '=w'`."; "a leading equals sign")]
+#[test_case(Error::Pick(several(4, Refusal::NoTerminal)), "narrow the query to one host, or list them with `keyway ls consul`."; "pick several")]
+#[test_case(inspect_several_for("-x $y"), "name one of a, b, or list them with `keyway ls -- -x '$y'`."; "inspect several with a dashed query")]
+#[test_case(Error::NoMatch { query: "lst -x".to_owned(), did_you_mean: crate::commands::did_you_mean("lst -x"), warnings: Vec::new() }, "did you mean `keyway list -- -x`?"; "a misspelt command keeps its dashed query")]
+fn a_suggested_command_pastes_as_the_words_it_shows(error: Error, fix: &str) {
+    assert_eq!(error.fix().as_deref(), Some(fix));
+}
+
 #[test]
 fn every_error_is_an_error_line_then_an_optional_fix_and_learn_more() {
     let option = |option: &str, command| {

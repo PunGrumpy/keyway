@@ -17,6 +17,31 @@ fn inspect_prints_the_host_what_ssh_says_and_the_command() {
 }
 
 #[test]
+fn the_command_block_pastes_as_the_command_that_runs() {
+    for (host, command) in [("we$b", "ssh -- 'we$b'"), ("-dash", "ssh -- -dash")] {
+        let out = keyway("shell")
+            .args(["inspect", "--", host])
+            .assert()
+            .code(0);
+        let text = String::from_utf8_lossy(&out.get_output().stdout).into_owned();
+        assert!(
+            text.ends_with(&format!("  Command\n\n    {command}\n")),
+            "{text}"
+        );
+        let out = keyway("shell")
+            .args(["inspect", "--json", "--", host])
+            .assert()
+            .code(0);
+        let value: serde_json::Value = serde_json::from_slice(&out.get_output().stdout).unwrap();
+        assert_eq!(
+            value["command"],
+            json!(["ssh", "--", host]),
+            "JSON is argv, not shell"
+        );
+    }
+}
+
+#[test]
 fn inspect_takes_a_query_and_finds_a_host_by_its_alias() {
     keyway("inspect")
         .args(["inspect", "consul1.stg"])

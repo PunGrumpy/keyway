@@ -4,9 +4,10 @@ use std::time::SystemTime;
 use keyway_core::{Entry, Finish, History, Host, Outcome, Picker, Previews, Refusal, Resolution};
 use keyway_ui::Screen;
 
-use super::{CommandBase, HostView, did_you_mean, interaction, shell_words, write_json};
+use super::{CommandBase, HostView, did_you_mean, interaction, with_query, write_json};
 use crate::cli;
 use crate::cli::Exit;
+use crate::cli::spec;
 
 /// How a pick ends, from argv: `--print` and `--json`. `--json` alone is a usage error, so
 /// there is no JSON without printing.
@@ -53,21 +54,23 @@ pub(crate) enum Error {
 impl Error {
     pub(crate) fn fix(&self) -> Option<String> {
         match self {
-            Error::Several { query, .. } => {
-                let list = if query.is_empty() {
-                    "keyway ls".to_owned()
+            Error::Several { query, .. } => Some(format!(
+                "narrow the query to one host, or list them with `{}`.",
+                with_query("keyway ls", query)
+            )),
+            Error::Loose { query, nearest } => {
+                // A host named like a command is only a query after `pick`.
+                let connect = if spec::command(nearest).is_some() {
+                    "keyway --non-interactive pick"
                 } else {
-                    format!("keyway ls {}", shell_words(query))
+                    "keyway --non-interactive"
                 };
                 Some(format!(
-                    "narrow the query to one host, or list them with `{list}`."
+                    "connect with `{}`, or list candidates with `{}`.",
+                    with_query(connect, nearest),
+                    with_query("keyway ls", query)
                 ))
             }
-            Error::Loose { query, nearest } => Some(format!(
-                "connect with `keyway --non-interactive {}`, or list candidates with `keyway ls {}`.",
-                shell_words(nearest),
-                shell_words(query)
-            )),
             Error::Exec(error) if error.kind() == io::ErrorKind::NotFound => {
                 Some("install OpenSSH, or put `ssh` on your PATH.".to_owned())
             }
@@ -171,7 +174,7 @@ fn land(
 
 /// A fuzzy query or a single match hides which host it chose, so the command is said first.
 fn exec(base: &CommandBase, host: &Host) -> Result<u8, cli::Error> {
-    let command = keyway_core::command(host).join(" ");
+    let command = keyway_core::shell_line(keyway_core::command(host));
     base.output.log(&keyway_core::printable(&command));
     Err(Error::Exec(keyway_core::exec(host)).into())
 }

@@ -20,6 +20,8 @@ Byte-exact inputs; `.gitattributes` and `.editorconfig` keep tools from rewritin
 - `repeated/.ssh/config`: `Host bastion`, then `Host bastion app1`, so two rows carry `bastion`
   (the second as an alias) and `keyway bastion` must still pick the row named `bastion`. `x-one`
   and `x-two` share only the alias `shared`, which keyway does not choose between.
+- `shell/.ssh/config`: `we$b`, whose name is shell syntax, and `-dash`, whose name looks like an
+  option, so a command keyway suggests or logs must quote the first and put `--` before the second.
 - `empty/.ssh/config`: no literal host (only `Host *`), so `keyway` has nothing to pick.
 - `tabs/.ssh/config`: a tab inside the WHAT comment, so `--list` must still print three columns.
 - `named-doctor/.ssh/config`: a host named `doctor`, so `keyway doctor` is the command and

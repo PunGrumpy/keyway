@@ -97,6 +97,58 @@ fn non_interactive_refuses_a_loose_match_and_names_it() {
 }
 
 #[test]
+fn a_suggested_command_pastes_as_the_host_it_names() {
+    for (query, fix) in [
+        (
+            "we",
+            "Fix: connect with `keyway --non-interactive 'we$b'`, or list candidates with `keyway ls we`.",
+        ),
+        (
+            "dash",
+            "Fix: connect with `keyway --non-interactive -- -dash`, or list candidates with `keyway ls dash`.",
+        ),
+    ] {
+        let out = keyway("shell")
+            .args(["--non-interactive", query])
+            .assert()
+            .code(1)
+            .stdout("");
+        assert!(
+            stderr(&out).lines().any(|line| line == fix),
+            "{}",
+            stderr(&out)
+        );
+    }
+}
+
+#[test]
+fn the_suggestion_for_a_host_named_like_a_command_connects_to_it() {
+    let out = keyway("named-doctor")
+        .args(["--non-interactive", "docto"])
+        .assert()
+        .code(1);
+    assert!(
+        stderr(&out).contains("connect with `keyway --non-interactive pick doctor`"),
+        "{}",
+        stderr(&out)
+    );
+    keyway("named-doctor")
+        .args(["--non-interactive", "pick", "doctor"])
+        .assert()
+        .code(0)
+        .stdout("ssh -- doctor\n");
+}
+
+#[test]
+fn a_host_named_like_an_option_connects_after_dashes() {
+    keyway("shell")
+        .args(["--non-interactive", "--", "-dash"])
+        .assert()
+        .code(0)
+        .stdout("ssh -- -dash\n");
+}
+
+#[test]
 fn a_loose_match_still_connects_when_only_the_terminal_is_missing() {
     keyway("names")
         .arg("postgres")

@@ -109,16 +109,12 @@ pub(crate) fn did_you_mean(query: &str) -> Option<String> {
     let command = suggest::closest(first, &spec::command_words())?;
     let takes_arguments = spec::command(command).is_some_and(|spec| !spec.arguments.is_empty());
     let rest = if takes_arguments { rest } else { "" };
-    Some(
-        format!("{command} {}", shell_words(rest))
-            .trim_end()
-            .to_owned(),
-    )
+    Some(with_query(command, rest))
 }
 
-/// A query as a person can paste it after `keyway ls`, each word quoted for the shell.
-pub(crate) fn shell_words(query: &str) -> String {
-    keyway_core::shell_line(query.split_whitespace())
+/// `command` with the words of `query` after it, as a person can paste it.
+pub(crate) fn with_query(command: &str, query: &str) -> String {
+    keyway_core::shell_command(command, query.split_whitespace())
 }
 
 #[derive(Serialize)]
@@ -201,17 +197,24 @@ mod tests {
             Some("list ''\\''web'".to_owned()),
             "the query is quoted for the shell"
         );
+        assert_eq!(
+            did_you_mean("lst -web"),
+            Some("list -- -web".to_owned()),
+            "a dashed word stays query text"
+        );
     }
 
-    #[test_case("web", "web")]
-    #[test_case("new consul", "new consul"; "words stay separate")]
-    #[test_case("'web", "''\\''web'"; "a leading quote is escaped")]
-    #[test_case("^web$", "'^web$'"; "search syntax is quoted")]
-    #[test_case("!ui", "'!ui'"; "history expansion is quoted")]
-    #[test_case("a b  c", "a b c"; "runs of spaces collapse")]
-    #[test_case("", "")]
+    #[test_case("web", "keyway ls web")]
+    #[test_case("new consul", "keyway ls new consul"; "words stay separate")]
+    #[test_case("'web", "keyway ls ''\\''web'"; "a leading quote is escaped")]
+    #[test_case("^web$", "keyway ls '^web$'"; "search syntax is quoted")]
+    #[test_case("!ui", "keyway ls '!ui'"; "history expansion is quoted")]
+    #[test_case("new -x", "keyway ls -- new -x"; "a dashed word puts dashes before the query")]
+    #[test_case("a b  c", "keyway ls a b c"; "runs of spaces collapse")]
+    #[test_case("", "keyway ls"; "no query")]
+    #[test_case("  ", "keyway ls"; "only spaces is no query")]
     fn a_query_is_quoted_for_the_shell_word_by_word(query: &str, want: &str) {
-        assert_eq!(shell_words(query), want);
+        assert_eq!(with_query("keyway ls", query), want);
     }
 
     #[test]
