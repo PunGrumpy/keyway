@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::cmp::Reverse;
 use std::ops::Range;
 
@@ -10,6 +11,14 @@ use crate::history::{Last, Recents};
 #[derive(Debug)]
 pub(crate) struct Ranker {
     items: Vec<Item>,
+    /// Behind a cell so that [`Ranker::hits`] can match while the picker is only borrowed to draw.
+    scratch: RefCell<Scratch>,
+    /// The words of the query ranked last. Hits are worked out from them only for the rows drawn.
+    words: Vec<Word>,
+}
+
+#[derive(Debug)]
+struct Scratch {
     matcher: Matcher,
     chars: Vec<char>,
     indices: Vec<u32>,
@@ -72,10 +81,9 @@ enum Rule {
 #[derive(Debug)]
 pub(crate) struct Match {
     item: usize,
-    pub(crate) hits: Hits,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Hits {
     pub(crate) env: Vec<Range<usize>>,
     pub(crate) host: Vec<Range<usize>>,
@@ -190,15 +198,26 @@ impl Word {
         }
     }
 
+    /// The score of this word inside `text`: [`Word::find`] without collecting indices where the
+    /// rule does not need them to decide. nucleo scores the same with or without them.
+    fn score(&self, text: &str, scratch: &mut Scratch) -> Option<u16> {
+        match self.rule {
+            Rule::Nucleo => {
+                let haystack = Utf32Str::new(text, &mut scratch.chars);
+                self.atom.score(haystack, &mut scratch.matcher)
+            }
+            Rule::WordStarts | Rule::Cased { .. } => self.find(text, scratch),
+        }
+    }
+
     /// The score of this word inside `text`, with the matched character indices, sorted, in
-    /// `indices`.
-    fn find(
-        &self,
-        text: &str,
-        matcher: &mut Matcher,
-        chars: &mut Vec<char>,
-        indices: &mut Vec<u32>,
-    ) -> Option<u16> {
+    /// `scratch.indices`.
+    fn find(&self, text: &str, scratch: &mut Scratch) -> Option<u16> {
+        let Scratch {
+            matcher,
+            chars,
+            indices,
+        } = scratch;
         indices.clear();
         let haystack = Utf32Str::new(text, chars);
         let score = match (&self.rule, haystack) {
@@ -265,9 +284,12 @@ impl Ranker {
                 .into_iter()
                 .map(|entry| Item::new(entry, recents))
                 .collect(),
-            matcher: Matcher::new(Config::DEFAULT),
-            chars: Vec::new(),
-            indices: Vec::new(),
+            scratch: RefCell::new(Scratch {
+                matcher: Matcher::new(Config::DEFAULT),
+                chars: Vec::new(),
+                indices: Vec::new(),
+            }),
+            words: Vec::new(),
         }
     }
 
@@ -277,30 +299,24 @@ impl Ranker {
     /// `Reverse(None)` sorts after every `Reverse(Some(_))`. With no history both keys are the
     /// keys this function had before, so the order is unchanged.
     pub(crate) fn rank(&mut self, query: &str) -> Vec<Match> {
-        let words = self.words(query);
-        if words.is_empty() {
+        self.words = self.words(query);
+        if self.words.is_empty() {
             let mut order: Vec<usize> = (0..self.items.len()).collect();
             order.sort_by_key(|&item| self.items[item].last_at());
-            return order
-                .into_iter()
-                .map(|item| Match {
-                    item,
-                    hits: Hits::default(),
-                })
-                .collect();
+            return order.into_iter().map(|item| Match { item }).collect();
         }
         let mut found = Vec::new();
         for index in 0..self.items.len() {
-            let Some((score, hits)) = self.score(index, &words) else {
+            let Some(score) = self.score(index) else {
                 continue;
             };
             let item = &self.items[index];
-            found.push((Reverse(score), item.last_at(), item.shown_len, index, hits));
+            found.push((Reverse(score), item.last_at(), item.shown_len, index));
         }
-        found.sort_by_key(|&(score, last, shown_len, index, _)| (score, last, shown_len, index));
+        found.sort_unstable();
         found
             .into_iter()
-            .map(|(_, _, _, item, hits)| Match { item, hits })
+            .map(|(_, _, _, item)| Match { item })
             .collect()
     }
 
@@ -309,16 +325,14 @@ impl Ranker {
     /// only when no field of any host contains it does it fall back to word starts in the names.
     fn words(&mut self, query: &str) -> Vec<Word> {
         let mut words = Word::parse(query);
+        let scratch = self.scratch.get_mut();
         for word in &mut words {
             let substring = word.is_plain().then(|| word.substring());
             let probe = substring.as_ref().unwrap_or(word);
             let scope = [Scope::Names, Scope::Written].into_iter().find(|&scope| {
                 self.items.iter().any(|item| {
-                    item.fields(scope).any(|(_, text)| {
-                        let (matcher, chars, indices) =
-                            (&mut self.matcher, &mut self.chars, &mut self.indices);
-                        probe.find(text, matcher, chars, indices).is_some()
-                    })
+                    item.fields(scope)
+                        .any(|(_, text)| probe.score(text, scratch).is_some())
                 })
             });
             match (scope, substring) {
@@ -332,45 +346,57 @@ impl Ranker {
     }
 
     /// Every positive word matches inside one field of its scope, and no negative word matches
-    /// any. The score is the sum of each word's best field. The hits are the characters of every
-    /// drawn field the word matched in, so a word found in HOST is also shown in its WHAT.
-    fn score(&mut self, index: usize, words: &[Word]) -> Option<(u32, Hits)> {
+    /// any. The score is the sum of each word's best field.
+    fn score(&mut self, index: usize) -> Option<u32> {
         let item = &self.items[index];
+        let scratch = self.scratch.get_mut();
         let mut total = 0;
-        let mut env = Vec::new();
-        let mut host = Vec::new();
-        let mut what = Vec::new();
-        for word in words {
+        for word in &self.words {
             let mut best: Option<u16> = None;
-            for (field, text) in item.fields(word.scope) {
-                let (matcher, chars, indices) =
-                    (&mut self.matcher, &mut self.chars, &mut self.indices);
-                let Some(score) = word.find(text, matcher, chars, indices) else {
+            for (_, text) in item.fields(word.scope) {
+                let Some(score) = word.score(text, scratch) else {
                     continue;
                 };
                 if word.negative {
                     return None;
                 }
                 best = best.max(Some(score));
-                match field {
-                    Field::Env => env.extend_from_slice(&self.indices),
-                    Field::Host => host.extend_from_slice(&self.indices),
-                    Field::What => what.extend_from_slice(&self.indices),
-                    Field::Alias | Field::Written => {}
-                }
             }
             if word.negative {
                 continue;
             }
             total += u32::from(best?);
         }
+        Some(total)
+    }
+
+    /// The characters of every drawn field a word of the last query matched in, so a word found
+    /// in HOST is also shown in its WHAT. A negative word never matched a host that was found.
+    pub(crate) fn hits(&self, found: &Match) -> Hits {
+        let item = &self.items[found.item];
+        let mut scratch = self.scratch.borrow_mut();
+        let mut env = Vec::new();
+        let mut host = Vec::new();
+        let mut what = Vec::new();
+        for word in self.words.iter().filter(|word| !word.negative) {
+            for (field, text) in item.fields(word.scope) {
+                if word.find(text, &mut scratch).is_none() {
+                    continue;
+                }
+                match field {
+                    Field::Env => env.extend_from_slice(&scratch.indices),
+                    Field::Host => host.extend_from_slice(&scratch.indices),
+                    Field::What => what.extend_from_slice(&scratch.indices),
+                    Field::Alias | Field::Written => {}
+                }
+            }
+        }
         let entry = &item.entry;
-        let hits = Hits {
+        Hits {
             env: ranges(&entry.env, &mut env),
             host: ranges(entry.host.as_str(), &mut host),
             what: ranges(&entry.what, &mut what),
-        };
-        Some((total, hits))
+        }
     }
 
     pub(crate) fn entry(&self, found: &Match) -> &Entry {
@@ -516,7 +542,8 @@ mod tests {
         let Some(m) = found.iter().find(|m| ranker.entry(m).host.as_str() == host) else {
             panic!("{query:?} does not match {host}");
         };
-        [&m.hits.env, &m.hits.host, &m.hits.what].map(|hits| spans(hits))
+        let hits = ranker.hits(m);
+        [&hits.env, &hits.host, &hits.what].map(|hits| spans(hits))
     }
 
     #[test]
@@ -549,6 +576,90 @@ mod tests {
             .collect()
     }
 
+    /// Every match of `query`, best first, with its hits.
+    fn ranked(ranker: &mut Ranker, query: &str) -> Vec<(String, Hits)> {
+        let found = ranker.rank(query);
+        found
+            .into_iter()
+            .map(|m| (ranker.entry(&m).host.to_string(), ranker.hits(&m)))
+            .collect()
+    }
+
+    #[test]
+    fn a_ranker_reused_across_queries_matches_and_highlights_as_a_fresh_one() {
+        // Hits are worked out from the words of the query ranked last, so they must never come
+        // from an earlier query. Plain `pd` and `pdb` are substrings of no host and fall back to
+        // word starts; `db` and `prod` are substrings again.
+        let queries = [
+            "^db",
+            "p",
+            "pd",
+            "pdb",
+            "pd",
+            "p",
+            "prod",
+            "prod d",
+            "prod db",
+            "",
+            "prod",
+            "db !stg",
+            "db",
+            "consul",
+            "consul 1",
+            "consul",
+            "^PROD",
+            "^prod",
+            "10.13",
+            "ubuntu",
+            "ubuntu@10.13.1.9",
+            "!ubuntu@10.13 db",
+            "1.10",
+            "zzz",
+            "",
+            "pdb",
+        ];
+        let mut reused = with_no_history(fleet());
+        for query in queries {
+            let mut fresh = with_no_history(fleet());
+            assert_eq!(
+                ranked(&mut reused, query),
+                ranked(&mut fresh, query),
+                "{query:?}"
+            );
+        }
+    }
+
+    #[test_case("consul"; "a plain word some host contains")]
+    #[test_case("pdb"; "a plain word matched by word starts")]
+    #[test_case("'prod"; "a substring")]
+    #[test_case("^prod"; "a prefix")]
+    #[test_case("primary$"; "a postfix")]
+    #[test_case("^prod-bastion$"; "an exact name")]
+    #[test_case("^PROD"; "a cased prefix")]
+    #[test_case("!stg"; "a negative word")]
+    #[test_case("10.13"; "a word only an address contains")]
+    fn a_word_scores_the_same_with_and_without_indices(query: &str) {
+        // Ranking scores without indices and highlighting finds them later. The two must agree,
+        // or a host is ranked by one match and highlighted by another.
+        let mut ranker = with_no_history(fleet());
+        let words = ranker.words(query);
+        let Ranker { items, scratch, .. } = &mut ranker;
+        let scratch = scratch.get_mut();
+        let mut matched = 0;
+        for word in &words {
+            for item in items.iter() {
+                for scope in [Scope::Names, Scope::Written] {
+                    for (_, text) in item.fields(scope) {
+                        let score = word.score(text, scratch);
+                        assert_eq!(score, word.find(text, scratch), "{text:?}");
+                        matched += usize::from(score.is_some());
+                    }
+                }
+            }
+        }
+        assert!(matched > 0, "{query:?} matched no field");
+    }
+
     #[test]
     fn empty_query_keeps_file_order() {
         let mut ranker = with_no_history(vec![
@@ -560,7 +671,8 @@ mod tests {
             assert_eq!(hosts(&mut ranker, query), ["zz", "aa", "mm"]);
             let found = ranker.rank(query);
             assert!(found.iter().all(|m| {
-                [&m.hits.env, &m.hits.host, &m.hits.what]
+                let hits = ranker.hits(m);
+                [&hits.env, &hits.host, &hits.what]
                     .iter()
                     .all(|hit| hit.is_empty())
             }));
@@ -591,7 +703,7 @@ mod tests {
         let found = ranker.rank("'haproxy");
         assert_eq!(found.len(), 1);
         assert_eq!(ranker.entry(&found[0]).host.as_str(), "oldstg-bastion");
-        let hits = &found[0].hits;
+        let hits = &ranker.hits(&found[0]);
         assert!(hits.env.is_empty() && hits.host.is_empty() && hits.what.is_empty());
     }
 
@@ -604,7 +716,7 @@ mod tests {
             &[],
         )]);
         let found = ranker.rank("prod db");
-        let hits = &found[0].hits;
+        let hits = &ranker.hits(&found[0]);
         assert_eq!(spans(&hits.host), [(0, 4), (5, 7)]);
         assert_eq!(spans(&hits.env), [(0, 4)], "prod is in ENV too");
         assert_eq!(spans(&hits.what), [(0, 2)], "db is in WHAT too");
@@ -619,7 +731,7 @@ mod tests {
             &[],
         )]);
         let found = ranker.rank("con");
-        let hits = &found[0].hits;
+        let hits = &ranker.hits(&found[0]);
         assert_eq!(spans(&hits.host), [(7, 10)]);
         assert_eq!(spans(&hits.what), [(0, 3)]);
         assert!(hits.env.is_empty());
@@ -629,13 +741,13 @@ mod tests {
     fn hits_are_byte_ranges_per_column() {
         let mut ranker = with_no_history(vec![entry("E", "h", "a \u{2014} b", &[])]);
         let found = ranker.rank("\u{2014}");
-        let hits = &found[0].hits;
+        let hits = &ranker.hits(&found[0]);
         assert_eq!(spans(&hits.what), [(2, 5)]);
         assert!(hits.env.is_empty() && hits.host.is_empty());
 
         let mut ranker = with_no_history(vec![entry("LAB", "web-a", "web VMs", &[])]);
         let found = ranker.rank("^lab 'b- vm");
-        let hits = &found[0].hits;
+        let hits = &ranker.hits(&found[0]);
         assert_eq!(spans(&hits.env), [(0, 3)]);
         assert_eq!(spans(&hits.host), [(2, 4)]);
         assert_eq!(spans(&hits.what), [(4, 6)]);
@@ -649,7 +761,10 @@ mod tests {
         let found = ranker.rank(query);
         assert_eq!(found.len(), 1, "a query with Thai combining marks matches");
         let start = what.find(query).unwrap();
-        assert_eq!(spans(&found[0].hits.what), [(start, start + query.len())]);
+        assert_eq!(
+            spans(&ranker.hits(&found[0]).what),
+            [(start, start + query.len())]
+        );
     }
 
     #[test]

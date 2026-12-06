@@ -275,11 +275,12 @@ impl Picker {
 
     fn row(&self, found: &Match, selected: bool) -> Row<'_> {
         let entry = self.ranker.entry(found);
+        let hits = self.ranker.hits(found);
         Row {
-            env: runs(&entry.env, &found.hits.env),
-            host: runs(entry.host.as_str(), &found.hits.host),
+            env: runs(&entry.env, &hits.env),
+            host: runs(entry.host.as_str(), &hits.host),
             last: self.ranker.ago(found),
-            what: runs(&entry.what, &found.hits.what),
+            what: runs(&entry.what, &hits.what),
             selected,
         }
     }
