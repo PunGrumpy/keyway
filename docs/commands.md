@@ -36,10 +36,11 @@ ssh: the host's first name and a newline on stdout, exit 0. The `pick` word is n
 exact name or alias wins, one loose match prints on a terminal and exits 1 under
 `--non-interactive`, several open the picker (or exit 2 without one), and Esc exits 130 with
 stdout empty. The picker draws on the terminal (`/dev/tty`), not on stdout, so a command
-substitution captures only the host:
+substitution captures only the host. Keep the host in a variable and chain with `&&`, so a cancel
+or a miss stops there instead of running ssh with an empty name:
 
-    ssh "$(keyway --print)" uptime
-    scp notes.txt "$(keyway --print):"
+    host=$(keyway --print) && ssh "$host" uptime
+    host=$(keyway --print) && scp notes.txt "$host:"
 
 With `--json` it prints the host as one JSON object, the same shape as one element of
 `ls --json`'s `hosts`. `--json` on `pick` without `--print` is a usage error.
