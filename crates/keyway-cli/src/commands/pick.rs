@@ -4,7 +4,7 @@ use std::time::SystemTime;
 use keyway_core::{Entry, Finish, History, Host, Outcome, Picker, Previews, Refusal, Resolution};
 use keyway_ui::Screen;
 
-use super::{CommandBase, HostView, did_you_mean, interaction, with_query, write_json};
+use super::{CommandBase, HostView, did_you_mean, interaction, spawn_fix, with_query, write_json};
 use crate::cli;
 use crate::cli::Exit;
 use crate::cli::spec;
@@ -71,10 +71,8 @@ impl Error {
                     with_query("keyway ls", query)
                 ))
             }
-            Error::Exec(error) if error.kind() == io::ErrorKind::NotFound => {
-                Some("install OpenSSH, or put `ssh` on your PATH.".to_owned())
-            }
-            Error::Previews(_) | Error::Terminal(_) | Error::Exec(_) | Error::Write(_) => None,
+            Error::Exec(error) => spawn_fix(error),
+            Error::Previews(_) | Error::Terminal(_) | Error::Write(_) => None,
         }
     }
 }

@@ -218,17 +218,28 @@ impl Error {
             Error::NoHosts { .. } => {
                 Some("add `Host` lines; ENV and WHAT come from comments.".to_owned())
             }
-            Error::Load(_)
-            | Error::List(_)
-            | Error::Doctor(_)
-            | Error::Stdout(_)
-            | Error::NoHome => None,
+            Error::Load(error) if missing(error) => {
+                Some("create `~/.ssh/config` with a `Host` line.".to_owned())
+            }
+            Error::NoHome => Some("set `HOME` to your home directory.".to_owned()),
+            Error::Load(_) | Error::List(_) | Error::Doctor(_) | Error::Stdout(_) => None,
         }
     }
 
     pub(crate) fn docs(&self) -> Option<&'static str> {
-        matches!(self, Error::NoHosts { .. }).then_some(CONFIG_DOCS)
+        match self {
+            Error::NoHosts { .. } => Some(CONFIG_DOCS),
+            Error::Load(error) if missing(error) => Some(CONFIG_DOCS),
+            _ => None,
+        }
     }
+}
+
+/// The root config does not exist, as on a machine that has never had one.
+fn missing(error: &keyway_core::LoadError) -> bool {
+    std::error::Error::source(error)
+        .and_then(|source| source.downcast_ref::<io::Error>())
+        .is_some_and(|source| source.kind() == io::ErrorKind::NotFound)
 }
 
 fn accepted_options(option: &str, command: Option<&'static str>) -> String {

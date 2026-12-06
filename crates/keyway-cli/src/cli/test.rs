@@ -362,7 +362,8 @@ fn the_document_is_one_line_with_the_fix_and_warnings_only_when_there_are_some()
     let bare: serde_json::Value = serde_json::from_str(&bare).unwrap();
     assert!(bare.get("warnings").is_none());
     assert!(no_match("x").fix().is_some());
-    let none: serde_json::Value = serde_json::from_str(&Error::NoHome.document().unwrap()).unwrap();
+    let none: serde_json::Value =
+        serde_json::from_str(&Error::Stdout(io_error()).document().unwrap()).unwrap();
     assert!(none.get("fix").is_none());
 
     let error = Error::NoMatch {
@@ -1003,6 +1004,53 @@ fn inspect_several_for(query: &str) -> Error {
 #[test_case(Error::NoMatch { query: "lst -x".to_owned(), did_you_mean: crate::commands::did_you_mean("lst -x"), warnings: Vec::new() }, "did you mean `keyway list -- -x`?"; "a misspelt command keeps its dashed query")]
 fn a_suggested_command_pastes_as_the_words_it_shows(error: Error, fix: &str) {
     assert_eq!(error.fix().as_deref(), Some(fix));
+}
+
+fn load_error(home: &str) -> Error {
+    Error::Load(keyway_core::load(std::path::Path::new(home)).unwrap_err())
+}
+
+/// A home that is a file, so `<home>/.ssh/config` cannot be read for a reason other than its
+/// absence.
+const FILE_AS_HOME: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+
+fn resolve_error(error: keyway_core::ResolveError) -> Error {
+    Error::Inspect(inspect::Error::Resolve(error))
+}
+
+fn ssh_said(stderr: &str) -> Error {
+    resolve_error(keyway_core::ResolveError::Ssh {
+        code: Some(255),
+        stderr: stderr.to_owned(),
+    })
+}
+
+fn denied() -> io::Error {
+    io::Error::from(io::ErrorKind::PermissionDenied)
+}
+
+const NOT_EXECUTABLE: &str =
+    "check that the `ssh` on your PATH is executable; `command -v ssh` names the file.";
+const BAD_LINE: &str = "correct the line ssh names, then run `keyway doctor`.";
+
+#[test_case(Error::NoHome, Some("set `HOME` to your home directory."); "no home")]
+#[test_case(load_error("/nonexistent-home"), Some("create `~/.ssh/config` with a `Host` line."); "no config")]
+#[test_case(load_error(FILE_AS_HOME), None; "a config that cannot be read for another reason")]
+#[test_case(Error::Pick(pick::Error::Exec(denied())), Some(NOT_EXECUTABLE); "ssh is not executable")]
+#[test_case(resolve_error(keyway_core::ResolveError::Spawn(denied())), Some(NOT_EXECUTABLE); "ssh -G is not executable")]
+#[test_case(Error::Pick(pick::Error::Exec(io_error())), None; "ssh cannot run for another reason")]
+#[test_case(ssh_said("/home/me/.ssh/config: line 12: Bad configuration option: foo\n/home/me/.ssh/config: terminating, 1 bad configuration options"), Some(BAD_LINE); "ssh names a line")]
+#[test_case(ssh_said("/home/me/.ssh/config: terminating, 1 bad configuration options"), None; "ssh names no line")]
+#[test_case(ssh_said(""), None; "ssh said nothing")]
+fn a_first_run_or_config_error_names_the_next_step(error: Error, fix: Option<&str>) {
+    assert_eq!(error.fix().as_deref(), fix);
+}
+
+#[test]
+fn only_a_missing_config_links_the_config_docs() {
+    assert!(load_error("/nonexistent-home").docs().is_some());
+    assert_eq!(load_error(FILE_AS_HOME).docs(), None);
+    assert_eq!(Error::NoHome.docs(), None);
 }
 
 #[test]
