@@ -135,11 +135,11 @@ export const edges = {
 
 /**
  * The footer's keys. `Quit esc` is the first cap a narrow row loses, so a terminal too narrow for
- * the box keeps only the two that are left; `?` becomes `F1` once something is typed, because `?`
+ * the box keeps only the two that are left; `?` becomes `f1` once something is typed, because `?`
  * is a filter character then.
  */
 export const caps = (query: string, wide: boolean) => [
-  { label: "Keys", key: query === "" ? "?" : "F1" },
+  { label: "Keys", key: query === "" ? "?" : "f1" },
   ...(wide ? [{ label: "Quit", key: "esc" }] : []),
   { label: "Connect", key: "↵" },
 ];
