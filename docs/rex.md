@@ -149,11 +149,11 @@ draws the picker on the layer's terminal and prints the picked host, then runs
 1. `rex config check ~/.config/rex/init.lua` reports `actions: 1` and no complaints.
 2. After the reload, `rex actions` lists `keyway`.
 3. `rex do keyway host=<a host>` opens a tab labelled with its host and ENV.
-4. `ctrl+a s`: the palette lists your hosts, the ones you used last first, each with its WHAT and
+4. `ctrl+a>s`: the palette lists your hosts, the ones you used last first, each with its WHAT and
    ENV. Pick one with Enter: a
-   labelled tab opens. Press `ctrl+a s` again, then Esc: no tab opens.
-5. `ctrl+a s`, then type a host's alias or address and choose the "use typed text" row: the palette
+   labelled tab opens. Press `ctrl+a>s` again, then Esc: no tab opens.
+5. `ctrl+a>s`, then type a host's alias or address and choose the "use typed text" row: the palette
    opens again with the hosts keyway found, and its title counts them.
-6. Add a `Host` to a file in `config.d`, then `ctrl+a s`: it is listed, with no reload.
-7. Set `paths.keyway = "/nope"`, reload, then `ctrl+a s`: the action error names the fix.
-8. With an older Rex app that cannot show prompts, `ctrl+a s` opens keyway's picker in a layer.
+6. Add a `Host` to a file in `config.d`, then `ctrl+a>s`: it is listed, with no reload.
+7. Set `paths.keyway = "/nope"`, reload, then `ctrl+a>s`: the action error names the fix.
+8. With an older Rex app that cannot show prompts, `ctrl+a>s` opens keyway's picker in a layer.
