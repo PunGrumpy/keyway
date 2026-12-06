@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use crate::config::{Host, LoadError, Loaded, Warning, printable};
 use crate::interaction::{Interaction, Refusal, refusal};
+use crate::shell::{shell_command, shell_line};
 use crate::ssh::{ResolveError, TIMEOUT};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -254,7 +255,8 @@ fn resolve(probe: &Probe) -> Check {
                 TIMEOUT.as_secs()
             ),
             Some(format!(
-                "the picker shows a route once ssh -G answers; time `ssh -G -- {host}` to find the slow `Match exec` or `ProxyCommand`"
+                "the picker shows a route once ssh -G answers; time `{}` to find the slow `Match exec` or `ProxyCommand`",
+                shell_line(["ssh", "-G", "--", host.as_str()])
             )),
         ),
         Err(error) => {
@@ -266,7 +268,10 @@ fn resolve(probe: &Probe) -> Check {
                 Name::Resolve,
                 Status::Fail,
                 format!("ssh -G failed for {host}: {said}"),
-                Some(format!("run `keyway inspect {host}` for ssh's full answer")),
+                Some(format!(
+                    "run `{}` for ssh's full answer",
+                    shell_command("keyway inspect", [host.as_str()])
+                )),
             )
         }
     }
@@ -615,6 +620,29 @@ mod tests {
         assert_eq!(
             shown(&only(judged(facts, Name::Resolve))),
             (status, detail, fix)
+        );
+    }
+
+    #[test_case("we$b", "'we$b'", "'we$b'"; "shell syntax is quoted")]
+    #[test_case("-x", "-x", "-- -x"; "a dashed name follows dashes")]
+    #[test_case("it's", "'it'\\''s'", "'it'\\''s'"; "a single quote is escaped")]
+    fn a_suggested_command_pastes_as_the_host(host: &str, pasted: &str, inspected: &str) {
+        let fix = |result| {
+            let mut facts = facts();
+            facts.probe = Some(Probe {
+                host: Host::literal(host).unwrap(),
+                result,
+                took: Duration::ZERO,
+            });
+            only(judged(facts, Name::Resolve)).fix.unwrap()
+        };
+        assert_eq!(
+            fix(Err(ssh_said(""))),
+            format!("run `keyway inspect {inspected}` for ssh's full answer")
+        );
+        assert!(
+            fix(Err(ResolveError::Timeout)).contains(&format!("time `ssh -G -- {pasted}` to find")),
+            "{host}"
         );
     }
 

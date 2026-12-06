@@ -6,7 +6,7 @@ use keyway_ui::ColorConfig;
 use serde::Serialize;
 
 use super::{
-    CommandBase, HostView, WarningView, did_you_mean, note_if_also_a_host, shell_words, write_json,
+    CommandBase, HostView, WarningView, did_you_mean, note_if_also_a_host, with_query, write_json,
 };
 use crate::cli;
 use crate::cli::Exit;
@@ -42,9 +42,9 @@ impl Error {
                     0 => String::new(),
                     left => format!(" and {left} more"),
                 };
-                let listed = shell_words(query);
+                let listed = with_query("keyway ls", query);
                 Some(format!(
-                    "name one of {shown}{more}, or list them with `keyway ls {listed}`."
+                    "name one of {shown}{more}, or list them with `{listed}`."
                 ))
             }
             Error::Resolve(keyway_core::ResolveError::Spawn(error))
@@ -178,7 +178,7 @@ fn render(entry: &Entry, preview: &Preview, command: &[&str], colors: ColorConfi
     .filter(|(key, value)| !value.is_empty() || *key == "host")
     .collect();
     let resolved: Vec<(&str, &str)> = preview.lines().collect();
-    let command = command.join(" ");
+    let command = keyway_core::shell_line(command.iter().copied());
 
     let mut blocks = vec![block("General", &general, colors)];
     if !resolved.is_empty() {
