@@ -105,25 +105,26 @@ impl Picker {
     /// that host, whatever else matches (`ssh web` goes to `web`, not `web-2`), and whichever
     /// later `Host` line repeats the name: that row is what `ssh web` configures. A query equal to
     /// exactly one host's alias is that host. An alias several rows share is not settled: ssh
-    /// would merge those blocks, which no single row stands for. Otherwise fzf's `--select-1`: one
-    /// match is `Loose`, except under the empty query, where a one-host config leaves nothing to
-    /// guess.
+    /// would merge those blocks, which no single row stands for. Names are looked up among all
+    /// entries, not the ranked ones: ranking reads `^`, `$` and `\` as operators, and `^web` is
+    /// still the host `^web`. Otherwise fzf's `--select-1`: one match is `Loose`, except under the
+    /// empty query, where a one-host config leaves nothing to guess.
     pub fn resolve(&self) -> Resolution<'_> {
-        let listing = self.listing();
-        if let Some(entry) = listing
-            .iter()
-            .copied()
+        if let Some(entry) = self
+            .ranker
+            .entries()
             .find(|entry| entry.host.as_str() == self.query)
         {
             return Resolution::One(entry);
         }
-        let mut aliased = listing
-            .iter()
-            .copied()
+        let mut aliased = self
+            .ranker
+            .entries()
             .filter(|entry| entry.names().any(|name| name == self.query));
         if let (Some(entry), None) = (aliased.next(), aliased.next()) {
             return Resolution::One(entry);
         }
+        let listing = self.listing();
         match listing[..] {
             [] => Resolution::NoMatch,
             [entry] if self.query.is_empty() => Resolution::One(entry),
@@ -558,6 +559,10 @@ mod tests {
     #[test_case(&["stg-consul1 consul1.stg", "other"], "consul1.stg" => "one stg-consul1"; "alias")]
     #[test_case(&["db-prod # Postgres primary", "web"], "postgres" => "loose db-prod"; "only through the comment")]
     #[test_case(&["web", "web"], "web" => "one web"; "two entries share the name")]
+    #[test_case(&["^web", "web-2"], "^web" => "one ^web"; "a name that starts with the prefix operator")]
+    #[test_case(&["db$", "db-2"], "db$" => "one db$"; "a name that ends with the suffix operator")]
+    #[test_case(&["a\\b", "ab"], "a\\b" => "one a\\b"; "a name with a backslash")]
+    #[test_case(&["x ^web", "web-2"], "^web" => "one x"; "an alias that starts with the prefix operator")]
     fn resolve_settles_a_query_without_the_picker(hosts: &[&str], query: &str) -> String {
         match Picker::new(entries(hosts), query, &Recents::none()).resolve() {
             Resolution::One(entry) => format!("one {}", entry.host),

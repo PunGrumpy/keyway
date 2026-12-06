@@ -377,6 +377,11 @@ impl Ranker {
         &self.items[found.item].entry
     }
 
+    /// Every entry in file order, matched or not.
+    pub(crate) fn entries(&self) -> impl Iterator<Item = &Entry> {
+        self.items.iter().map(|item| &item.entry)
+    }
+
     /// `2h`, or `""` for a host never connected to.
     pub(crate) fn ago(&self, found: &Match) -> &str {
         self.items[found.item]
