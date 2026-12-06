@@ -1,11 +1,16 @@
+use std::env;
 use std::ffi::OsStr;
+use std::fs;
 use std::io::{self, Read};
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::process::CommandExt;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use nix::errno::Errno;
 use nix::sys::signal::{self, Signal};
 use nix::unistd::Pid;
 
@@ -131,13 +136,49 @@ pub fn command(host: &Host) -> [&str; 3] {
     [SSH, "--", host.as_str()]
 }
 
-/// Replace this process with `ssh -- <host>`. Returns only if exec failed.
-///
-/// The caller restores the terminal first: exec runs no destructors, so raw mode and the
-/// alternate screen would pass straight to ssh.
-pub fn exec(host: &Host) -> io::Error {
-    let [program, dashes, name] = command(host);
-    Command::new(program).args([dashes, name]).exec()
+/// The `ssh` that a connection would run, found on `PATH` before anything is done in its name.
+#[derive(Debug)]
+pub struct Ssh(PathBuf);
+
+impl Ssh {
+    /// The first executable `ssh` in `PATH`, searched as `execvp` does: an empty entry is the
+    /// current directory, and an unset `PATH` is `/usr/bin:/bin`. None is `NotFound`, with the
+    /// same message exec gives.
+    pub fn find() -> io::Result<Ssh> {
+        find_in(env::var_os("PATH").as_deref())
+    }
+
+    /// Replace this process with `ssh -- <host>`. Returns only if exec failed.
+    ///
+    /// The caller restores the terminal first: exec runs no destructors, so raw mode and the
+    /// alternate screen would pass straight to ssh.
+    pub fn exec(&self, host: &Host) -> io::Error {
+        let [program, dashes, name] = command(host);
+        Command::new(&self.0)
+            .arg0(program)
+            .args([dashes, name])
+            .exec()
+    }
+}
+
+fn find_in(path: Option<&OsStr>) -> io::Result<Ssh> {
+    let path = path.unwrap_or(OsStr::new("/usr/bin:/bin"));
+    env::split_paths(path)
+        .map(|dir| {
+            if dir.as_os_str().is_empty() {
+                Path::new(".").join(SSH)
+            } else {
+                dir.join(SSH)
+            }
+        })
+        .find(|candidate| is_executable(candidate))
+        .map(Ssh)
+        .ok_or_else(|| io::Error::from(Errno::ENOENT))
+}
+
+fn is_executable(path: &Path) -> bool {
+    fs::metadata(path)
+        .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
 }
 
 pub fn resolve(host: &Host) -> Result<Preview, ResolveError> {
@@ -313,8 +354,6 @@ fn parse_g(stdout: &str) -> Preview {
 
 #[cfg(test)]
 mod tests {
-    use std::path::{Path, PathBuf};
-
     use test_case::test_case;
 
     use super::*;
@@ -496,6 +535,52 @@ mod tests {
             "{:?}",
             started.elapsed()
         );
+    }
+
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(test: &str) -> Scratch {
+            let dir = env::temp_dir().join(format!("keyway-find-{test}-{}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            Scratch(dir)
+        }
+
+        fn ssh(&self, sub: &str, mode: u32) -> PathBuf {
+            let dir = self.0.join(sub);
+            fs::create_dir_all(&dir).unwrap();
+            let file = dir.join(SSH);
+            fs::write(&file, "#!/bin/sh\n").unwrap();
+            fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+            dir
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn find_takes_the_first_executable_ssh_on_the_path() {
+        let scratch = Scratch::new("first");
+        let plain = scratch.ssh("plain", 0o644);
+        let first = scratch.ssh("first", 0o755);
+        let second = scratch.ssh("second", 0o755);
+        let path = env::join_paths([scratch.0.join("none"), plain, first.clone(), second]).unwrap();
+        assert_eq!(find_in(Some(&path)).unwrap().0, first.join(SSH));
+    }
+
+    #[test]
+    fn find_without_an_ssh_reads_as_a_failed_exec() {
+        let scratch = Scratch::new("none");
+        let plain = scratch.ssh("plain", 0o644);
+        let path = env::join_paths([scratch.0.join("none"), plain, scratch.0.clone()]).unwrap();
+        let error = find_in(Some(&path)).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+        assert_eq!(error.to_string(), "No such file or directory (os error 2)");
     }
 
     #[test]

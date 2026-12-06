@@ -788,6 +788,18 @@ fn a_connection_without_the_picker_is_recorded_at_a_terminal_too(
     assert_eq!(recorded_hosts(&session), [host], "{:?}", session.history());
 }
 
+#[test]
+fn a_host_is_not_recorded_when_ssh_cannot_start() {
+    let mut options = Options::new("ui");
+    options.args = &["lab-a"];
+    let empty = std::env::temp_dir().join(format!("keyway-no-ssh-{}", std::process::id()));
+    options.env = vec![("PATH".to_owned(), empty.display().to_string())];
+    let mut session = Session::start(options);
+    assert_eq!(session.exit(), Exit::Code(127));
+    assert!(session.frame().has("Fix: install OpenSSH"));
+    assert_eq!(session.history(), None);
+}
+
 #[test_case(&[]; "with no history")]
 #[test_case(RECENT; "with a history to leave alone")]
 fn non_interactive_at_a_terminal_reads_and_records_nothing(history: &'static [(&str, u64)]) {
