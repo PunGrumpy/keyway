@@ -59,6 +59,10 @@ impl<'a> CommandBase<'a> {
     /// `! warning` on stderr, or nothing under `--json`, where stderr is for a failure only.
     pub(crate) fn warn(&self, warning: &dyn std::fmt::Display) {
         if !self.json {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "the one call: every other warning comes through here"
+            )]
             self.output.warn(warning);
         }
     }

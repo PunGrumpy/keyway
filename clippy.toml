@@ -16,6 +16,7 @@ disallowed-methods = [
   { path = "std::io::stderr", reason = "hints, warnings and errors go through keyway-ui's Output" },
   { path = "crossterm::terminal::enable_raw_mode", reason = "keyway-ui's Tty owns raw mode and its one restore" },
   { path = "std::env::home_dir", reason = "take the home from CommandBase, so a test can point it at a fixture" },
+  { path = "keyway_ui::Output::warn", reason = "warn through CommandBase::warn, which says nothing under --json" },
   { path = "std::io::stdin", reason = "keyway never reads stdin; the picker is the only prompt and it reads the terminal" },
 ]
 
