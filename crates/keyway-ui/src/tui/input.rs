@@ -15,6 +15,10 @@ pub(super) fn key(event: KeyEvent) -> Option<Key> {
         KeyCode::Backspace => Some(Key::Backspace),
         KeyCode::Up => Some(Key::Up),
         KeyCode::Down => Some(Key::Down),
+        KeyCode::PageUp => Some(Key::PageUp),
+        KeyCode::PageDown => Some(Key::PageDown),
+        KeyCode::Home => Some(Key::Home),
+        KeyCode::End => Some(Key::End),
         KeyCode::F(n) => Some(Key::F(n)),
         _ => None,
     }
@@ -36,6 +40,18 @@ mod tests {
         );
         assert_eq!(press(KeyCode::Char('x'), KeyModifiers::ALT), None);
         assert_eq!(press(KeyCode::Left, KeyModifiers::NONE), None);
+        assert_eq!(press(KeyCode::Up, KeyModifiers::NONE), Some(Key::Up));
+        assert_eq!(press(KeyCode::Down, KeyModifiers::NONE), Some(Key::Down));
+        assert_eq!(
+            press(KeyCode::PageUp, KeyModifiers::NONE),
+            Some(Key::PageUp)
+        );
+        assert_eq!(
+            press(KeyCode::PageDown, KeyModifiers::NONE),
+            Some(Key::PageDown)
+        );
+        assert_eq!(press(KeyCode::Home, KeyModifiers::NONE), Some(Key::Home));
+        assert_eq!(press(KeyCode::End, KeyModifiers::NONE), Some(Key::End));
         assert_eq!(press(KeyCode::F(1), KeyModifiers::NONE), Some(Key::F(1)));
         assert_eq!(press(KeyCode::F(12), KeyModifiers::SHIFT), Some(Key::F(12)));
     }

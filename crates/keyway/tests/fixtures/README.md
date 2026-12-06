@@ -6,6 +6,8 @@ Byte-exact inputs; `.gitattributes` and `.editorconfig` keep tools from rewritin
 - `ui/.ssh/`: three labelled hosts per environment file, for the `--list` tests. `keyway-ui`
   keeps its own copy for the frame tests.
 - `flat/.ssh/config`: hosts in the root file only, so the ENV column hides.
+- `many/.ssh/config`: forty hosts, `host-01` to `host-40`, more than one page of the list, for the
+  page and jump keys in `picker_test.rs`.
 - `words/.ssh/config`: hosts named `list` and `web`, so `pick list` and `-- list` can be shown to
   reach a host whose name is also a command.
 - `cycle/.ssh/config`: one host and an `Include` of itself, so the run has one warning to show.

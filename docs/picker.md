@@ -40,6 +40,8 @@ one blank row above and below it. With an empty filter, in a terminal of 80 by 2
 | esc, ctrl+c, ctrl+g, ctrl+q | quit (exit 130); esc closes the help first    |
 | up, ctrl+p, ctrl+k          | previous host; wraps to the last              |
 | down, ctrl+n, ctrl+j        | next host; wraps to the first                 |
+| pgup, pgdn                  | previous or next page; stops at the ends      |
+| home, end                   | first or last host                            |
 | type                        | filter; 'exact ^prefix suffix$ !not           |
 | backspace, ctrl+h           | delete the last character                     |
 | ctrl+u                      | clear the filter                              |
@@ -163,7 +165,9 @@ far right. WHAT and LAST are muted, and a host with no WHAT leaves that span bla
 too narrow, WHAT is cut with `…` first, row by row. LAST goes, for every row at once, when the row
 would leave WHAT fewer than eight columns — or fewer than the widest WHAT when that is shorter —
 WHAT goes when fewer than that remain for it, and then HOST is cut with `…`. ENV is never left out.
-The list scrolls by host and keeps the selected host in view.
+The list scrolls by host and keeps the selected host in view. `pgup` and `pgdn` move the selection
+and the list together by as many hosts as the list shows, so the selected host keeps its line
+until the list ends, and stop at the first and last match instead of wrapping.
 
 The last row is the footer, under a rule. At its left is where the selected host goes, as `ssh -G`
 resolves it: `ubuntu@192.0.2.11:22 via stg-bastion`, with `runs <command>` after it when the host

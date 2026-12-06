@@ -9,7 +9,7 @@ expression: shown(&terminal)
  4|  │  lab-a           LAB — personal VMs                                 LAB  │
  5|  │                                                                          │
  6|  │  enter                        ssh to the selected host                   │
- 7|  │  1/10 · f1 next                                                          │
+ 7|  │  1/12 · f1 next                                                          │
  8|  ├──────────────────────────────────────────────────────────────────────────┤
  9|  │  ubuntu@10.11.212.191:22 via newstg-bastion      Close esc    Connect ↵  │
 10|  ╰──────────────────────────────────────────────────────────────────────────╯

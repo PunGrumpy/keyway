@@ -8,12 +8,12 @@ expression: shown(&terminal)
  3|  │                                                                          │
  4|  │  lab-a           LAB — personal VMs                                 LAB  │
  5|  │                                                                          │
- 6|  │  backspace, ctrl+h            delete the last character                  │
- 7|  │  ctrl+u                       clear the filter                           │
- 8|  │  ctrl+w                       delete the last word                       │
- 9|  │  ctrl+d                       quit when the filter is empty              │
-10|  │  ?, f1                        toggle help; ? only on an empty filter     │
-11|  │  2/2 · f1 closes                                                         │
+ 6|  │  home, end                    first or last host                         │
+ 7|  │  type                         filter; 'exact ^prefix suffix$ !not        │
+ 8|  │  backspace, ctrl+h            delete the last character                  │
+ 9|  │  ctrl+u                       clear the filter                           │
+10|  │  ctrl+w                       delete the last word                       │
+11|  │  2/3 · f1 next                                                           │
 12|  ├──────────────────────────────────────────────────────────────────────────┤
 13|  │  ubuntu@10.11.212.191:22 via newstg-bastion      Close esc    Connect ↵  │
 14|  ╰──────────────────────────────────────────────────────────────────────────╯

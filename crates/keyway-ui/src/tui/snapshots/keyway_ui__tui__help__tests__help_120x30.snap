@@ -16,12 +16,12 @@ expression: shown(&t)
 11|     │                                                                                                            │
 12|     │                                                                                                            │
 13|     │                                                                                                            │
-14|     │                                                                                                            │
-15|     │                                                                                                            │
-16|     │  enter                        ssh to the selected host                                                     │
-17|     │  esc, ctrl+c, ctrl+g, ctrl+q  quit (exit 130); esc closes the help first                                   │
-18|     │  up, ctrl+p, ctrl+k           previous host; wraps to the last                                             │
-19|     │  down, ctrl+n, ctrl+j         next host; wraps to the first                                                │
+14|     │  enter                        ssh to the selected host                                                     │
+15|     │  esc, ctrl+c, ctrl+g, ctrl+q  quit (exit 130); esc closes the help first                                   │
+16|     │  up, ctrl+p, ctrl+k           previous host; wraps to the last                                             │
+17|     │  down, ctrl+n, ctrl+j         next host; wraps to the first                                                │
+18|     │  pgup, pgdn                   previous or next page; stops at the ends                                     │
+19|     │  home, end                    first or last host                                                           │
 20|     │  type                         filter; 'exact ^prefix suffix$ !not                                          │
 21|     │  backspace, ctrl+h            delete the last character                                                    │
 22|     │  ctrl+u                       clear the filter                                                             │

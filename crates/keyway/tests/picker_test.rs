@@ -444,8 +444,8 @@ fn the_key_help_takes_rows_and_esc_closes_it_before_the_picker(open: &str) {
         footer(&frame).starts_with("  ubuntu@"),
         "the route is on the footer: {frame}"
     );
-    assert!(line(&frame, 7).is_empty(), "{frame}");
-    assert!(line(&frame, 8).starts_with("  enter"), "{frame}");
+    assert!(line(&frame, 5).is_empty(), "{frame}");
+    assert!(line(&frame, 6).starts_with("  enter"), "{frame}");
     assert!(
         frame.has("toggle help; ? only on an empty filter"),
         "{frame}"
@@ -488,16 +488,21 @@ fn a_short_terminal_pages_the_key_help_and_f1_closes_it_after_the_last_page() {
     session.wait_for("the first frame", closed);
     session.send("\x1bOP");
     let frame = session.wait_for("the key help", |frame| {
-        footer(frame).contains("Close esc") && line(frame, 9) == "  1/2 · f1 next"
+        footer(frame).contains("Close esc") && line(frame, 9) == "  1/3 · f1 next"
     });
     assert!(line(&frame, 4).starts_with("  enter"), "{frame}");
     assert!(!frame.has("?, f1"), "{frame}");
     session.send("\x1bOP");
     let frame = session.wait_for("the second page", |frame| {
-        line(frame, 9) == "  2/2 · f1 closes"
+        line(frame, 9) == "  2/3 · f1 next"
+    });
+    assert!(!frame.has("  enter ") && !frame.has("?, f1"), "{frame}");
+    session.send("\x1bOP");
+    let frame = session.wait_for("the last page", |frame| {
+        line(frame, 9) == "  3/3 · f1 closes"
     });
     assert!(
-        line(&frame, 8).starts_with("  ?, f1")
+        line(&frame, 5).starts_with("  ?, f1")
             && frame.has("toggle help; ? only on an empty filter"),
         "{frame}"
     );
@@ -507,6 +512,20 @@ fn a_short_terminal_pages_the_key_help_and_f1_closes_it_after_the_last_page() {
     assert!(!frame.has("?, f1") && !frame.has(" · f1 "), "{frame}");
     session.send("\x1b");
     assert_eq!(session.exit(), Exit::Code(130));
+}
+
+// `End` and `PageDown` as xterm sends them.
+#[test_case("\x1b[F", "host-40"; "end goes to the last host")]
+#[test_case("\x1b[6~", "host-17"; "pgdn goes a list of sixteen hosts down")]
+fn a_page_or_jump_key_then_enter_connects_further_down(keys: &str, host: &str) {
+    let mut session = Session::start(Options::new("many"));
+    let frame = session.wait_for("the first frame", drawn);
+    assert!(line(&frame, 2).starts_with("  host-01"), "{frame}");
+    session.send(keys);
+    session.send("\r");
+    assert_eq!(session.exit(), Exit::Code(0));
+    let frame = session.frame();
+    assert!(frame.has(&format!("ssh -- {host}")), "{frame}");
 }
 
 #[test]

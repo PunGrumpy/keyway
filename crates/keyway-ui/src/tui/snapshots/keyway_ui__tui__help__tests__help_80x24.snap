@@ -9,13 +9,13 @@ expression: shown(&terminal)
  4|  │  lab-a           LAB — personal VMs                                 LAB  │
  5|  │  lab-b           build box                                          LAB  │
  6|  │  newstg-consul1  consul server 1 — mgmt                     NEW STAGING  │
- 7|  │  newstg-consul2                                             NEW STAGING  │
- 8|  │  newstg-bastion  bastion                                    NEW STAGING  │
- 9|  │                                                                          │
-10|  │  enter                        ssh to the selected host                   │
-11|  │  esc, ctrl+c, ctrl+g, ctrl+q  quit (exit 130); esc closes the help first │
-12|  │  up, ctrl+p, ctrl+k           previous host; wraps to the last           │
-13|  │  down, ctrl+n, ctrl+j         next host; wraps to the first              │
+ 7|  │                                                                          │
+ 8|  │  enter                        ssh to the selected host                   │
+ 9|  │  esc, ctrl+c, ctrl+g, ctrl+q  quit (exit 130); esc closes the help first │
+10|  │  up, ctrl+p, ctrl+k           previous host; wraps to the last           │
+11|  │  down, ctrl+n, ctrl+j         next host; wraps to the first              │
+12|  │  pgup, pgdn                   previous or next page; stops at the ends   │
+13|  │  home, end                    first or last host                         │
 14|  │  type                         filter; 'exact ^prefix suffix$ !not        │
 15|  │  backspace, ctrl+h            delete the last character                  │
 16|  │  ctrl+u                       clear the filter                           │

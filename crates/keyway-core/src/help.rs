@@ -172,7 +172,7 @@ mod tests {
         };
         assert_eq!(at(6), (2, 4, true));
         assert_eq!(at(16), (1, 1, true));
-        assert_eq!(at(4), (6, 10, true));
+        assert_eq!(at(4), (6, 12, true));
         assert_eq!(key_help(2, BINDINGS.len()).page(first, BINDINGS), None);
     }
 
