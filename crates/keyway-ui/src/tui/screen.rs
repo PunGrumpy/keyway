@@ -403,21 +403,15 @@ mod tests {
         }
     }
 
-    #[test_case(30; "ENV takes what HOST would")]
-    #[test_case(20; "HOST is cut with an ellipsis")]
-    #[test_case(12; "nothing is left of HOST")]
-    fn env_outranks_host_in_a_narrow_list(width: u16) {
+    #[test_case(30, "  newstg-consu…  NEW STAGING"; "HOST is cut for a whole ENV")]
+    #[test_case(26, "  newstg-c…  NEW STAGING"; "HOST is cut down to nine")]
+    #[test_case(20, "  newstg-…  NEW S…"; "HOST keeps eight columns and ENV is cut")]
+    #[test_case(14, "  newstg-co…"; "ENV goes when HOST would keep fewer than eight")]
+    #[test_case(12, "  newstg-…"; "HOST takes what is left")]
+    fn a_long_env_does_not_hide_host_in_a_narrow_list(width: u16, shown: &str) {
         let (screen, mut picker) = setup("ui", "consul");
         let lines = render(&mut terminal(width, 4), &screen, &mut picker, &ready());
-        let row = lines
-            .iter()
-            .find(|row| row.contains("STAGING"))
-            .unwrap_or(&lines[1]);
-        assert!(row.ends_with("NEW STAGING") || width < 15, "{width}: {row}");
-        assert!(row.chars().count() < usize::from(width), "{width}: {row}");
-        if width == 20 {
-            assert_eq!(row, "  ne…  NEW STAGING");
-        }
+        assert_eq!(lines[1], shown, "{width}");
     }
 
     #[test]
