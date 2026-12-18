@@ -18,6 +18,9 @@ const LAST_WIDTH: u16 = 4;
 /// WHAT is left out entirely when it would keep fewer columns than this — or fewer than the
 /// widest WHAT when that is shorter.
 const WHAT_MIN: u16 = 8;
+/// ENV is cut before HOST has fewer columns than this — or fewer than the widest HOST when that
+/// is shorter.
+const HOST_MIN: u16 = 8;
 
 /// The same as `integrations/rex/keyway.lua`.
 pub(super) const PLACEHOLDER: &str = "Search host, ENV or what";
@@ -86,30 +89,35 @@ impl HostTable {
         }
     }
 
-    /// ENV is at the far end, whole. Before it is LAST, before that WHAT, and HOST is what is
-    /// left. WHAT is cut first when the row is narrow; LAST goes when WHAT would keep fewer than
-    /// `WHAT_MIN` columns — or fewer than the widest WHAT when that is shorter — WHAT goes at
-    /// fewer still, and then HOST is cut.
+    /// ENV is at the far end, whole while HOST keeps `HOST_MIN` columns. Before it is LAST,
+    /// before that WHAT, and HOST is what is left. WHAT is cut first when the row is narrow; LAST
+    /// goes when WHAT would keep fewer than `WHAT_MIN` columns — or fewer than the widest WHAT
+    /// when that is shorter — WHAT goes at fewer still, and then HOST is cut down to `HOST_MIN`.
+    /// Past that ENV is cut, and in a list too narrow for both ENV goes.
     fn shape(&self, total: u16, recents: bool) -> Shape {
         let bar = Cols::of(total);
         let inner = Cols::inside(total);
-        let env = self.env.min(inner.len);
+        let host = self.host.min(inner.len);
+        let env = self
+            .env
+            .min(inner.len.saturating_sub(host.min(HOST_MIN) + GAP));
         let beside_env = if env > 0 { env + GAP } else { 0 };
         let at_far = |len: u16, behind: u16| Cols {
             from: inner.from + inner.len - behind,
             len,
         };
         let last = recents
-            && self.host + GAP + self.what.min(WHAT_MIN) + GAP + LAST_WIDTH + beside_env
-                <= inner.len;
+            && (inner.len - beside_env)
+                .checked_sub(GAP + self.what.min(WHAT_MIN) + GAP + LAST_WIDTH)
+                .is_some_and(|room| host <= room);
         let right = inner.from + inner.len - beside_env - if last { LAST_WIDTH + GAP } else { 0 };
-        let from = inner.from + self.host + GAP;
+        let from = inner.from + host + GAP;
         let what = right.saturating_sub(from);
         Shape {
             bar,
             host: Cols {
                 from: inner.from,
-                len: self.host.min(inner.len.saturating_sub(beside_env)),
+                len: host.min(inner.len.saturating_sub(beside_env)),
             },
             what: (what >= WHAT_MIN.min(self.what)).then_some(Cols { from, len: what }),
             env: (env > 0).then(|| at_far(env, env)),
@@ -293,5 +301,37 @@ mod tests {
     fn widths_count_display_columns_not_chars() {
         let table = HostTable::new(&entries("ui"));
         assert_eq!((table.env, table.host, table.what), (11, 14, 22));
+    }
+
+    fn table(env: u16, host: u16) -> HostTable {
+        HostTable { env, host, what: 0 }
+    }
+
+    #[test]
+    fn a_short_host_stays_whole_beside_a_long_env() {
+        // 40 wide: 36 inside the margin and padding, the first of them at column 2.
+        let shape = table(60, 5).shape(40, false);
+        let env = shape.env.map(|env| (env.from, env.len));
+        assert_eq!(
+            ((shape.host.from, shape.host.len), env),
+            ((2, 5), Some((9, 29)))
+        );
+    }
+
+    #[test]
+    fn a_giant_host_and_env_stay_inside_the_list_without_overlap() {
+        for total in [0, 9, 14, u16::MAX] {
+            let shape = table(u16::MAX, u16::MAX).shape(total, true);
+            let end = |cols: Cols| u32::from(cols.from) + u32::from(cols.len);
+            let right = end(Cols::inside(total));
+            assert!(end(shape.host) <= right, "{total}");
+            if let Some(env) = shape.env {
+                assert!(
+                    end(shape.host) + u32::from(GAP) <= u32::from(env.from),
+                    "{total}"
+                );
+                assert!(end(env) <= right, "{total}");
+            }
+        }
     }
 }
