@@ -1046,3 +1046,36 @@ fn print_on_a_terminal_prints_the_host_after_the_shell_lines() {
     assert!(frame.rows[4..].iter().all(String::is_empty), "{frame}");
     assert!(session.cooked());
 }
+
+/// Nothing on the screen changes while `ssh -G` has not answered, so the picker draws its first
+/// frame and then the one with the answer, not a frame every few milliseconds in between.
+#[test]
+fn a_pending_preview_draws_again_only_when_it_answers() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let bin = std::env::temp_dir().join(format!("keyway-silent-ssh-{}", std::process::id()));
+    std::fs::create_dir_all(&bin).unwrap();
+    let ssh = bin.join("ssh");
+    std::fs::write(&ssh, "#!/bin/sh\nexec sleep 30\n").unwrap();
+    std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let mut options = Options::new("ui");
+    options.env = vec![(
+        "PATH".to_owned(),
+        format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        ),
+    )];
+    let mut session = Session::start(options);
+    session.wait_for("ssh -G to time out", |frame| frame.has("gave no answer"));
+    let frames = session
+        .output()
+        .windows(8)
+        .filter(|bytes| bytes == b"\x1b[?2026h")
+        .count();
+    session.send("\x1b");
+    assert_eq!(session.exit(), Exit::Code(130));
+    std::fs::remove_dir_all(&bin).unwrap();
+    assert!(frames <= 3, "{frames} frames while ssh -G was waiting");
+}
