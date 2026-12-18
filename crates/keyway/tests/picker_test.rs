@@ -1046,3 +1046,23 @@ fn print_on_a_terminal_prints_the_host_after_the_shell_lines() {
     assert!(frame.rows[4..].iter().all(String::is_empty), "{frame}");
     assert!(session.cooked());
 }
+
+#[test]
+fn a_pending_preview_draws_again_only_when_it_answers() {
+    // Start with no matches so the only host opens in the picker instead of connecting.
+    let mut options = Options::new("slow");
+    options.args = &["zzzz"];
+    let mut session = Session::start(options);
+    session.wait_for("the empty list", |frame| frame.has("No host matches"));
+    session.send("\x15");
+    session.wait_for("ssh -G to time out", |frame| frame.has("gave no answer"));
+    let begin = b"\x1b[?2026h";
+    let frames = session
+        .output()
+        .windows(begin.len())
+        .filter(|bytes| bytes == begin)
+        .count();
+    session.send("\x1b");
+    assert_eq!(session.exit(), Exit::Code(130));
+    assert!((3..=4).contains(&frames), "{frames} frames for one preview");
+}

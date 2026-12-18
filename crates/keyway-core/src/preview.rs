@@ -52,7 +52,7 @@ impl Previews {
     /// The slot for `host`, asking the worker first if it has none. Call it once per frame for
     /// the selected host; it never blocks.
     pub fn fetch(&mut self, host: &Host) -> &Slot {
-        self.drain();
+        self.changed();
         if self.shown.as_ref() != Some(host) {
             if let Some(Slot::Failed(error)) = self.slots.get(host)
                 && error.is_transient()
@@ -76,17 +76,17 @@ impl Previews {
         self.fetch(host);
     }
 
-    /// True while the frame on screen may be out of date. A reply read here arrived after that
-    /// frame was drawn, so it counts even when nothing is left waiting.
-    pub fn busy(&mut self) -> bool {
-        let read = self.drain();
-        read || self
-            .slots
+    /// True while a reply is still to come: each waiting slot has one request out. It reads no
+    /// reply, so one that lands after a frame is left for [`Previews::changed`].
+    pub fn busy(&self) -> bool {
+        self.slots
             .values()
             .any(|slot| matches!(slot, Slot::Waiting))
     }
 
-    fn drain(&mut self) -> bool {
+    /// Reads the replies that arrived since the last fetch; true if there was one, so the frame
+    /// on screen is out of date.
+    pub fn changed(&mut self) -> bool {
         let mut read = false;
         while let Ok(reply) = self.replies.try_recv() {
             read = true;
@@ -225,23 +225,21 @@ mod tests {
     }
 
     #[test]
-    fn a_reply_clears_busy_without_another_fetch() {
+    fn a_reply_clears_busy_once_read_without_another_fetch() {
         let mut previews = Previews::start(fake("ssh-ok"), PATIENT).unwrap();
         let a = host("a");
         assert_eq!(kind(previews.fetch(&a)), "waiting");
         let give_up = Instant::now() + Duration::from_secs(60);
-        while previews.busy() && Instant::now() < give_up {
+        while !previews.changed() && Instant::now() < give_up {
+            assert!(previews.busy(), "busy until the reply is read");
             thread::sleep(Duration::from_millis(5));
         }
-        assert!(
-            !previews.busy(),
-            "the reply is read even when nothing fetches again"
-        );
+        assert!(!previews.busy());
         assert_eq!(kind(previews.fetch(&a)), "ready");
     }
 
     #[test]
-    fn a_reply_read_by_busy_keeps_it_busy_for_one_more_frame() {
+    fn a_reply_after_the_frame_keeps_busy_until_changed_reads_it() {
         let (requests, _inbox) = mpsc::channel();
         let (outbox, replies) = mpsc::channel();
         let mut previews = Previews {
@@ -252,10 +250,32 @@ mod tests {
         };
         let a = host("a");
         assert_eq!(kind(previews.fetch(&a)), "waiting");
+        assert!(!previews.changed(), "nothing arrived yet");
         let error = ResolveError::Spawn(io::Error::other("gone"));
         outbox.send(Reply::Resolved(a.clone(), Err(error))).unwrap();
-        assert!(previews.busy(), "the frame on screen still says waiting");
+        assert!(previews.busy(), "the reply is not lost before it is read");
+        assert!(previews.changed(), "the frame on screen still says waiting");
         assert!(!previews.busy());
+        assert!(!previews.changed(), "each reply counts once");
         assert_eq!(kind(previews.fetch(&a)), "spawn");
+    }
+
+    #[test]
+    fn a_superseded_reply_is_a_change() {
+        let (requests, _inbox) = mpsc::channel();
+        let (outbox, replies) = mpsc::channel();
+        let mut previews = Previews {
+            requests,
+            replies,
+            slots: HashMap::new(),
+            shown: None,
+        };
+        let a = host("a");
+        previews.fetch(&a);
+        outbox.send(Reply::Superseded(a.clone())).unwrap();
+        assert!(previews.changed(), "the next frame asks for the host again");
+        assert!(!previews.busy());
+        assert_eq!(kind(previews.fetch(&a)), "waiting");
+        assert!(previews.busy());
     }
 }
