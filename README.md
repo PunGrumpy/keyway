@@ -34,7 +34,7 @@ each host really goes. It runs on macOS and Linux.
 Or install with cargo (Rust 1.99 or newer) instead of step 1:
 
 ```bash
-cargo install --locked --git https://github.com/PunGrumpy/keyway --tag v0.0.0 keyway
+cargo install --locked --git https://github.com/PunGrumpy/keyway --tag v0.1.0 keyway
 ```
 
 More ways to start it:
