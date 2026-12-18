@@ -44,7 +44,7 @@ terminal type in `keyway-core`, print outside `Output`, or add an option without
 ## Building keyway
 
 ```bash
-make setup     # once per clone: a pre-push hook that runs cargo fmt and taplo
+make setup     # once per clone, opt-in: a pre-push hook that runs make quality
 make install   # builds and installs keyway and kw to ~/.local/bin
 make fix       # cargo fmt and taplo format
 ```
@@ -56,8 +56,10 @@ make quality   # fmt, taplo, clippy -D warnings, cargo-deny and every test; CI r
 make web       # version mirror, Ultracite, scripts typecheck and the website build; CI runs the same
 ```
 
-The pre-push hook does not run clippy, cargo-deny or the tests. Run `make quality` before pushing,
-and `make web` too when you change `apps`, `scripts` or the root JS/TS/JSON config.
+The pre-push hook runs `make quality`, so each push waits for clippy, cargo-deny and every test, and
+a failure stops the push. Without `make setup`, run `make quality` yourself before pushing. The
+hook does not run `make web`: run it when you change `apps`, `scripts` or the root JS/TS/JSON
+config.
 
 Tests read `crates/*/tests/fixtures`, never your `~/.ssh`, and put a fake `ssh` first on `PATH`.
 Help text, usage errors and rendered frames are [insta](https://insta.rs) snapshots. After a
