@@ -34,21 +34,28 @@ fn events(
     picker: &mut Picker,
     previews: &mut Previews,
 ) -> io::Result<Outcome> {
+    let mut stale = true;
     loop {
-        let plan = screen.plan(*space, picker);
-        tty.fit(plan)?;
-        let selected = picker.selected().cloned();
-        let slot = selected.as_ref().map(|host| previews.fetch(host));
-        tty.draw(|frame| screen.draw(frame, picker, slot, plan))?;
+        if stale {
+            let plan = screen.plan(*space, picker);
+            tty.fit(plan)?;
+            let selected = picker.selected().cloned();
+            let slot = selected.as_ref().map(|host| previews.fetch(host));
+            tty.draw(|frame| screen.draw(frame, picker, slot, plan))?;
+        }
 
+        // `busy` reads no reply, so one that lands after the frame keeps the short poll until
+        // `changed` reads it, and only a reply or input draws again.
         let timeout = if previews.busy() {
             BUSY_POLL
         } else {
             IDLE_POLL
         };
         if !event::poll(timeout)? {
+            stale = previews.changed();
             continue;
         }
+        stale = true;
         // A paste is one frame, and a window drag is one resize, to the last size.
         loop {
             match event::read()? {

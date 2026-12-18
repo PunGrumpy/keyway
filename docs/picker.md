@@ -164,7 +164,9 @@ Every host is one line: HOST at the left, WHAT after it, then LAST, then ENV rig
 far right. WHAT and LAST are muted, and a host with no WHAT leaves that span blank. When a line is
 too narrow, WHAT is cut with `…` first, row by row. LAST goes, for every row at once, when the row
 would leave WHAT fewer than eight columns — or fewer than the widest WHAT when that is shorter —
-WHAT goes when fewer than that remain for it, and then HOST is cut with `…`. ENV is never left out.
+WHAT goes when fewer than that remain for it, and then HOST is cut with `…` down to eight columns
+— or the widest HOST when that is shorter. Past that ENV is cut with `…`, and ENV goes when the
+list is too narrow for both.
 The list scrolls by host and keeps the selected host in view. `pgup` and `pgdn` move the selection
 and the list together by as many hosts as the list shows, so the selected host keeps its line
 until the list ends, and stop at the first and last match instead of wrapping.
