@@ -37,9 +37,8 @@ builds the website. `bun run check` lints and checks the formatting of the websi
 the root JS/TS/JSON config with [Ultracite](https://www.ultracite.ai); `bun run fix` fixes what
 it can.
 
-Each crate has a `README.md` that says what it is for. The lints and tests say the rest: name a
-terminal type in `keyway-core`, print outside `Output`, or add an option without its docs row, and
-`make quality` names the rule.
+The lints and tests say the rest: name a terminal type in `keyway-core`, print outside `Output`,
+or add an option without its docs row, and `make quality` names the rule.
 
 ## Building keyway
 
