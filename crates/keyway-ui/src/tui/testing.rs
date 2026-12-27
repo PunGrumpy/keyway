@@ -28,6 +28,14 @@ pub(super) fn setup_with(home: &str, query: &str, recents: &Recents) -> (Screen,
     setup_in(home, query, recents, ColorConfig::none())
 }
 
+pub(super) fn setup_lenient(home: &str, query: &str) -> (Screen, Picker) {
+    let entries = entries(home);
+    (
+        Screen::new(&entries, ColorConfig::none()),
+        Picker::with_fallbacks(entries, query, &Recents::none()),
+    )
+}
+
 /// The picker on a terminal that takes colour.
 pub(super) fn setup_colored(home: &str, query: &str) -> (Screen, Picker) {
     let colors = ColorConfig::new(true, false, &|_| None);

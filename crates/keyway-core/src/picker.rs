@@ -5,13 +5,20 @@ use crate::config::{Entry, Host, printable};
 use crate::help::{HelpPage, key_help};
 use crate::history::Recents;
 use crate::keymap::BINDINGS;
+use crate::pasted::SshCommand;
 use crate::rank::{Match, Ranker};
 use crate::window::{scroll_to_show, shown};
 
 pub struct Picker {
     ranker: Ranker,
     query: String,
+    steps: &'static [Step],
+    reading: Reading,
     matches: Matches,
+    seen: bool,
+    shown: Option<(String, usize)>,
+    /// The places in the list that the last frame showed.
+    rows_shown: Range<usize>,
     scroll: usize,
     rest: usize,
     /// While the help is open, the first key of the page `f1` turned to: a resize shows the page
@@ -23,6 +30,25 @@ pub struct Picker {
     page: usize,
     /// A command the first query may have meant, until the query changes.
     suggestion: Option<String>,
+}
+
+/// How the query found the hosts it lists: the first of these, in this order, that finds any.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Reading {
+    /// The query as typed. Also when nothing is found.
+    Typed,
+    /// The query is an ssh command, and these match its destination.
+    Pasted(SshCommand),
+    /// Nothing matches. These have a name one typing slip from the query, or from the destination
+    /// of the ssh command it is.
+    Near(Option<SshCommand>),
+}
+
+#[derive(Clone, Copy)]
+enum Step {
+    Typed,
+    Pasted,
+    Near,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,13 +86,18 @@ pub enum Resolution<'a> {
     One(&'a Entry),
     /// Exactly one entry matches, but only fuzzily: no name equals the query.
     Loose(&'a Entry),
+    /// Nothing matches, though the picker may list near names.
     NoMatch,
+    /// These many match and a person has to choose. It is one when a pasted command found it by
+    /// less than its whole name, or says more than keyway would do.
     Many(usize),
 }
 
 #[derive(Debug)]
 pub struct View<'a> {
     pub query: &'a str,
+    pub reading: &'a Reading,
+    /// The hosts listed, near names too.
     pub matched: usize,
     pub total: usize,
     /// The rows that fit whole, top to bottom as drawn: the best visible match first (fzf's
@@ -78,8 +109,9 @@ pub struct View<'a> {
     /// Some host, matched or not, has a last use, so LAST has something to show. Fixed for the
     /// session: the column never appears or disappears as the query changes.
     pub recents: bool,
-    /// The command to offer while nothing matches the query the picker opened with: `keyway
-    /// list` for `keyway lsx`. `None` once the query changes, and whenever something matches.
+    /// The command to offer while nothing matches the query the picker opened with, near names or
+    /// not: `keyway list` for `keyway lsx`. `None` once the query changes, and whenever something
+    /// matches.
     pub suggestion: Option<&'a str>,
 }
 
@@ -110,13 +142,30 @@ enum Matches {
 }
 
 impl Picker {
+    /// Lists what the query matches as typed.
     pub fn new(entries: Vec<Entry>, query: &str, recents: &Recents) -> Picker {
+        Picker::open(entries, query, recents, &[Step::Typed])
+    }
+
+    /// For a person who can look at the list before choosing: a query that matches nothing as
+    /// typed is read again in the other ways of [`Reading`].
+    pub fn with_fallbacks(entries: Vec<Entry>, query: &str, recents: &Recents) -> Picker {
+        let steps = &[Step::Typed, Step::Pasted, Step::Near];
+        Picker::open(entries, query, recents, steps)
+    }
+
+    fn open(entries: Vec<Entry>, query: &str, recents: &Recents, steps: &'static [Step]) -> Picker {
         let mut ranker = Ranker::new(entries, recents);
-        let matches = Matches::best_first(ranker.rank(query));
+        let (reading, matches) = find(&mut ranker, query, steps);
         Picker {
             ranker,
             query: query.to_owned(),
+            steps,
+            reading,
             matches,
+            seen: false,
+            shown: None,
+            rows_shown: 0..0,
             scroll: 0,
             rest: 0,
             help: None,
@@ -140,19 +189,21 @@ impl Picker {
     /// entries, not the ranked ones: ranking reads `^`, `$` and `\` as operators, and `^web` is
     /// still the host `^web`. Otherwise fzf's `--select-1`: one match is `Loose`, except under the
     /// empty query, where a one-host config leaves nothing to guess.
+    ///
+    /// A pasted command settles only on a host it names, and only when it says nothing keyway
+    /// would leave out. A near name settles nothing.
     pub fn resolve(&self) -> Resolution<'_> {
-        if let Some(entry) = self
-            .ranker
-            .entries()
-            .find(|entry| entry.host.as_str() == self.query)
-        {
-            return Resolution::One(entry);
+        match &self.reading {
+            Reading::Typed => {}
+            Reading::Pasted(command) => {
+                return match self.ranker.exactly(&command.destination) {
+                    Some(entry) if command.ignored.is_empty() => Resolution::One(entry),
+                    _ => Resolution::Many(self.matches.len()),
+                };
+            }
+            Reading::Near(_) => return Resolution::NoMatch,
         }
-        let mut aliased = self
-            .ranker
-            .entries()
-            .filter(|entry| entry.names().any(|name| name == self.query));
-        if let (Some(entry), None) = (aliased.next(), aliased.next()) {
+        if let Some(entry) = self.ranker.exactly(&self.query) {
             return Resolution::One(entry);
         }
         let listing = self.listing();
@@ -162,6 +213,27 @@ impl Picker {
             [entry] => Resolution::Loose(entry),
             _ => Resolution::Many(listing.len()),
         }
+    }
+
+    pub fn found_by(&self) -> &Reading {
+        &self.reading
+    }
+
+    /// The frame just drawn shows the list and how it was found, so Enter may take from it.
+    pub fn drawn(&mut self) {
+        self.seen = true;
+        let cursor = self.matches.cursor();
+        self.shown = Some((self.query.clone(), cursor));
+        self.rows_shown = match shown(self.scroll, self.matches.len(), self.page) {
+            0 => cursor..cursor + 1,
+            count => self.scroll..self.scroll + count,
+        };
+    }
+
+    fn unseen_guess(&self) -> bool {
+        let on_screen = self.seen && self.rows_shown.contains(&self.matches.cursor());
+        let named = matches!(self.resolve(), Resolution::One(entry) if self.selected() == Some(&entry.host));
+        self.reading != Reading::Typed && !on_screen && !named
     }
 
     pub fn selected(&self) -> Option<&Host> {
@@ -188,9 +260,11 @@ impl Picker {
         self.help.is_some()
     }
 
-    /// Apply one key. `Some` ends the session.
+    /// Apply one key. `Some` ends the session. Enter does nothing on hosts a fallback found until
+    /// [`Picker::drawn`]: typed ahead of the frame, it was meant for the query as typed.
     pub fn handle(&mut self, key: Key) -> Option<Outcome> {
         match key {
+            Key::Enter if self.unseen_guess() => {}
             Key::Enter => {
                 return Some(match &self.matches {
                     Matches::Some { current, .. } => {
@@ -263,6 +337,7 @@ impl Picker {
             .collect();
         View {
             query: &self.query,
+            reading: &self.reading,
             matched: self.matches.len(),
             total: self.ranker.len(),
             rows,
@@ -274,7 +349,7 @@ impl Picker {
             suggestion: self
                 .suggestion
                 .as_deref()
-                .filter(|_| self.matches.len() == 0),
+                .filter(|_| matches!(self.resolve(), Resolution::NoMatch)),
         }
     }
 
@@ -320,11 +395,41 @@ impl Picker {
         edit(&mut self.query);
         if self.query != before {
             self.suggestion = None;
-            self.matches = Matches::best_first(self.ranker.rank(&self.query));
+            (self.reading, self.matches) = find(&mut self.ranker, &self.query, self.steps);
+            self.seen = self
+                .shown
+                .as_ref()
+                .is_some_and(|(query, at)| *query == self.query && *at == self.matches.cursor());
             self.scroll = 0;
             self.rest = 0;
         }
     }
+}
+
+fn find(ranker: &mut Ranker, query: &str, steps: &[Step]) -> (Reading, Matches) {
+    for step in steps {
+        let command = match step {
+            Step::Typed => None,
+            Step::Pasted | Step::Near => SshCommand::read(query),
+        };
+        let (reading, ranked) = match (step, command) {
+            (Step::Typed, _) => (Reading::Typed, ranker.rank(query)),
+            (Step::Pasted, None) => continue,
+            (Step::Pasted, Some(command)) => {
+                let ranked = ranker.rank_text(&command.destination);
+                (Reading::Pasted(command), ranked)
+            }
+            (Step::Near, command) => {
+                let name = command.as_ref().map(|command| command.destination.as_str());
+                let ranked = ranker.near(name.unwrap_or(query));
+                (Reading::Near(command), ranked)
+            }
+        };
+        if !ranked.is_empty() {
+            return (reading, Matches::best_first(ranked));
+        }
+    }
+    (Reading::Typed, Matches::None)
 }
 
 impl Matches {
@@ -1372,6 +1477,187 @@ mod tests {
 
         let picker = Picker::new(entries(&["web"]), "lsx", &Recents::none());
         assert_eq!(picker.view(5).suggestion, None, "none was given");
+    }
+
+    fn lenient(hosts: &[&str], query: &str) -> Picker {
+        Picker::with_fallbacks(entries(hosts), query, &Recents::none())
+    }
+
+    fn found(picker: &Picker) -> String {
+        let command = |command: &SshCommand| {
+            let SshCommand {
+                destination,
+                ignored,
+            } = command;
+            format!("{destination} without [{}]", ignored.join(", "))
+        };
+        let how = match picker.found_by() {
+            Reading::Typed => "typed".to_owned(),
+            Reading::Pasted(pasted) => format!("pasted {}", command(pasted)),
+            Reading::Near(None) => "near".to_owned(),
+            Reading::Near(Some(pasted)) => format!("near {}", command(pasted)),
+        };
+        let hosts: Vec<&str> = picker.listing().iter().map(|e| e.host.as_str()).collect();
+        format!("{how}: {}", hosts.join(" "))
+    }
+
+    #[test_case("web" => "typed: web web-2 Web-9 runbook"; "a query that matches")]
+    #[test_case("ssh web" => "typed: runbook"; "a what with every word of the command")]
+    #[test_case("ssh web-2" => "pasted web-2 without []: web-2"; "a command with a host")]
+    #[test_case("ssh -p 22 db" => "pasted db without [-p 22]: db-prod"; "a command with part of a name")]
+    #[test_case("ssh root@web-2" => "pasted web-2 without [user root]: web-2"; "a command with a user")]
+    #[test_case("ssh ^odd uptime" => "pasted ^odd without [command uptime]: ^odd"; "a destination is text, not an operator")]
+    #[test_case("wbe-2" => "near: web-2"; "neighbours swapped")]
+    #[test_case("wb-2" => "near: web-2"; "a letter missing")]
+    #[test_case("web-22" => "near: web-2"; "a letter too many")]
+    #[test_case("WEB-3" => "typed: "; "a capital is taken as written")]
+    #[test_case("web-3" => "near: web-2 Web-9"; "a wrong letter, whatever the case of the name")]
+    #[test_case("pg-primry" => "near: db-prod"; "an alias")]
+    #[test_case("root@wbe-2" => "near: web-2"; "a user before the typo")]
+    #[test_case("ssh -v wbe-2" => "near wbe-2 without [-v]: web-2"; "a typo in a command")]
+    #[test_case("xx-prod" => "typed: "; "two edits")]
+    #[test_case("wx" => "typed: "; "two letters are too few")]
+    #[test_case("wbe" => "near: web"; "three letters are enough")]
+    #[test_case("!b" => "typed: ^odd"; "an exclusion that leaves a host")]
+    #[test_case("^eb-2" => "typed: "; "a search is not a typo")]
+    #[test_case("" => "typed: web web-2 Web-9 db-prod ^odd runbook"; "no query")]
+    #[test_case("ssh" => "typed: runbook"; "ssh alone")]
+    fn a_fallback_is_tried_only_when_nothing_before_it_finds_a_host(query: &str) -> String {
+        let hosts = [
+            "web",
+            "web-2",
+            "Web-9",
+            "db-prod pg-primary",
+            "^odd",
+            "runbook # use ssh web first",
+        ];
+        found(&lenient(&hosts, query))
+    }
+
+    #[test]
+    fn an_excluded_host_is_not_offered_as_a_near_name() {
+        assert_eq!(found(&lenient(&["web"], "!web")), "typed: ");
+    }
+
+    #[test_case("prod root@web" => "typed: "; "another word that no host has")]
+    #[test_case("root@web" => "typed: web"; "a user and a host")]
+    fn a_word_before_user_at_host_still_has_to_match(query: &str) -> String {
+        found(&Picker::new(
+            entries(&["web", "db"]),
+            query,
+            &Recents::none(),
+        ))
+    }
+
+    #[test_case("ssh web" => "one web"; "a whole name")]
+    #[test_case("ssh pg" => "one db-prod"; "an alias of one host")]
+    #[test_case("ssh web -v" => "many 2"; "a whole name with something ignored")]
+    #[test_case("ssh db" => "many 1"; "one loose match")]
+    #[test_case("wbe" => "none"; "one near name")]
+    #[test_case("ssh wbe" => "none"; "one near name in a command")]
+    fn a_fallback_settles_only_on_a_command_that_is_a_whole_name(query: &str) -> String {
+        match lenient(&["web", "web-2", "db-prod pg"], query).resolve() {
+            Resolution::One(entry) => format!("one {}", entry.host),
+            Resolution::Loose(entry) => format!("loose {}", entry.host),
+            Resolution::NoMatch => "none".to_owned(),
+            Resolution::Many(count) => format!("many {count}"),
+        }
+    }
+
+    #[test_case("wbe", "web"; "a near name")]
+    #[test_case("ssh -p 22 web", "web"; "a command with something ignored")]
+    #[test_case("ssh db", "db-prod"; "a command that is not a whole name")]
+    fn enter_takes_what_a_fallback_found_only_once_a_frame_showed_it(query: &str, host: &str) {
+        let mut picker = lenient(&["web", "db-prod"], "");
+        picker.drawn();
+        type_text(&mut picker, query);
+        assert_eq!(picker.handle(Key::Enter), None, "typed ahead of the frame");
+        assert_eq!(picker.query(), query);
+        picker.drawn();
+        assert_eq!(picked(picker.handle(Key::Enter)).as_deref(), Some(host));
+    }
+
+    #[test]
+    fn enter_ahead_of_the_frame_takes_no_other_host_than_the_command_names() {
+        let mut picker = lenient(&["web", "web-2"], "");
+        picker.follow(5);
+        picker.drawn();
+        picker.paste("ssh web");
+        picker.handle(Key::Down);
+        assert_eq!(selected(&picker), "web-2");
+        assert_eq!(picker.handle(Key::Enter), None);
+        picker.follow(5);
+        picker.drawn();
+        assert_eq!(picked(picker.handle(Key::Enter)).as_deref(), Some("web-2"));
+    }
+
+    #[test_case(2, "web-2"; "a row of the frame")]
+    #[test_case(1, "none"; "below the frame")]
+    fn enter_after_a_move_takes_a_found_host_the_frame_had(room: usize, want: &str) {
+        let mut picker = lenient(&["web-1", "web-2"], "web-3");
+        picker.follow(room);
+        picker.drawn();
+        picker.handle(Key::Down);
+        let taken = picked(picker.handle(Key::Enter));
+        assert_eq!(taken.as_deref().unwrap_or("none"), want);
+    }
+
+    #[test]
+    fn a_letter_typed_and_deleted_leaves_what_the_frame_showed() {
+        let mut picker = lenient(&["web-1", "web-2"], "web-3");
+        picker.drawn();
+        type_text(&mut picker, "z");
+        picker.handle(Key::Backspace);
+        assert_eq!(
+            picked(picker.handle(Key::Enter)).as_deref(),
+            Some("web-1"),
+            "still on the screen"
+        );
+
+        picker.handle(Key::Down);
+        picker.drawn();
+        type_text(&mut picker, "z");
+        picker.handle(Key::Backspace);
+        assert_eq!(selected(&picker), "web-1");
+        assert_eq!(
+            picker.handle(Key::Enter),
+            None,
+            "the screen has the cursor on web-2"
+        );
+    }
+
+    #[test_case("web"; "as typed")]
+    #[test_case("ssh web"; "a command that is a whole name")]
+    fn enter_ahead_of_the_frame_takes_the_host_the_query_names(query: &str) {
+        let mut picker = lenient(&["web-2", "web"], "");
+        type_text(&mut picker, query);
+        assert_eq!(picked(picker.handle(Key::Enter)).as_deref(), Some("web"));
+    }
+
+    #[test]
+    fn the_host_used_last_is_the_first_near_name() {
+        let used = recents(&[("web-2", 60)]);
+        let picker = Picker::with_fallbacks(entries(&["web-1", "web-2"]), "web-3", &used);
+        assert_eq!(found(&picker), "near: web-2 web-1");
+    }
+
+    #[test]
+    fn a_near_name_is_not_bold_and_a_destination_is() {
+        let picker = lenient(&["web"], "wbe");
+        assert_eq!(picker.view(1).rows[0].host, [run("web", false)]);
+        let picker = lenient(&["web"], "ssh -v we");
+        assert_eq!(
+            picker.view(1).rows[0].host,
+            [run("we", true), run("b", false)]
+        );
+    }
+
+    #[test]
+    fn a_suggested_command_stays_beside_near_names() {
+        let mut picker = lenient(&["lsa"], "lsx");
+        picker.suggest("keyway list".to_owned());
+        assert_eq!(picker.view(5).matched, 1);
+        assert_eq!(picker.view(5).suggestion, Some("keyway list"));
     }
 
     #[test]

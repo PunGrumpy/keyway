@@ -1,0 +1,5 @@
+---
+source: crates/keyway-ui/src/tui/screen.rs
+expression: shown(&terminal)
+---
+ 0|  ime   lab-a, ignoring -p 22, user deploy, command uptime

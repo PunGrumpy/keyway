@@ -1,0 +1,13 @@
+---
+source: crates/keyway-ui/src/tui/screen.rs
+expression: shown(&terminal)
+---
+ 0|
+ 1|  ╭──────────────────────────────────────────────────────────────────────────╮
+ 2|  │  newstg-consul9                                                  2 near  │
+ 3|  │  newstg-consul1  consul server 1 — mgmt                     NEW STAGING  │
+ 4|  │  newstg-consul2                                             NEW STAGING  │
+ 5|  │                                                                          │
+ 6|  ├──────────────────────────────────────────────────────────────────────────┤
+ 7|  │  ubuntu@10.11.212.191:22 via newstg-bastion        Keys f1    Connect ↵  │
+ 8|  ╰──────────────────────────────────────────────────────────────────────────╯

@@ -8,7 +8,7 @@ use std::path::Path;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use keyway_core::{Key, Outcome, Picker, Recents, Resolution};
+use keyway_core::{Key, Outcome, Picker, Reading, Recents, Resolution};
 use nix::sys::signal::Signal;
 use pty::{Exit, Frame, Options, Session};
 
@@ -152,14 +152,21 @@ fn play(seed: u64) {
     let mut options = Options::new(dice.pick(&["ui", "many"]));
     (options.cols, options.rows) = size;
     options.shell = SHELL;
-    let args = dice.pick(&[&[][..], &["consul"], &["host-1"], &["nothing-like-it"]]);
+    let args = dice.pick(&[
+        &[][..],
+        &["consul"],
+        &["host-1"],
+        &["nothing-like-it"],
+        &["lab-x"],
+        &["ssh -v lab-b"],
+    ]);
     let home = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures")
         .join(options.home);
     let entries = keyway_core::load(&home).unwrap().entries;
-    let mut picker = Picker::new(entries.clone(), &args.concat(), &Recents::none());
+    let mut picker = Picker::with_fallbacks(entries.clone(), &args.concat(), &Recents::none());
     if matches!(picker.resolve(), Resolution::One(_) | Resolution::Loose(_)) {
-        picker = Picker::new(entries, "", &Recents::none());
+        picker = Picker::with_fallbacks(entries, "", &Recents::none());
     } else {
         options.args = args;
     }
@@ -167,6 +174,7 @@ fn play(seed: u64) {
     session.wait_for(&format!("seed {seed}: the first frame"), |frame| {
         shows(frame, &picker, size)
     });
+    picker.drawn();
 
     for step in 0..dice.below(8) {
         let did = match dice.below(6) {
@@ -177,7 +185,14 @@ fn play(seed: u64) {
                 format!("a resize to {size:?}")
             }
             2 => {
-                let text = dice.pick(&["lab-a\r\n", "host-0", "\t", "1\r"]);
+                let text = dice.pick(&[
+                    "lab-a\r\n",
+                    "host-0",
+                    "\t",
+                    "1\r",
+                    "ssh lab-a -v\n",
+                    "lab-q",
+                ]);
                 session.send(&format!("\x1b[200~{text}\x1b[201~"));
                 picker.paste(text);
                 format!("the paste {text:?}")
@@ -202,6 +217,7 @@ fn play(seed: u64) {
             picker.selected().map(ToString::to_string)
         );
         session.wait_for(&want, |frame| shows(frame, &picker, size));
+        picker.drawn();
     }
 
     let mut last = String::new();
@@ -211,6 +227,15 @@ fn play(seed: u64) {
         picker.follow(page(size));
         for key in pressed {
             picker.handle(key);
+        }
+        if *picker.found_by() != Reading::Typed {
+            session.send(&last);
+            session.wait_for(
+                &format!("seed {seed}: a frame before the last key"),
+                |frame| shows(frame, &picker, size),
+            );
+            picker.drawn();
+            last.clear();
         }
     }
     let mut connects = None;

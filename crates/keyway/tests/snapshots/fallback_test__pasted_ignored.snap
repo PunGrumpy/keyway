@@ -1,0 +1,6 @@
+---
+source: crates/keyway/tests/fallback_test.rs
+expression: stderr(&out)
+---
+Error: 1 host matches "lab-a" in the ssh command, keyway would ignore -p 22, user deploy, command uptime, and the picker needs an interactive terminal
+Fix: connect with `keyway lab-a`, or list candidates with `keyway ls lab-a`.

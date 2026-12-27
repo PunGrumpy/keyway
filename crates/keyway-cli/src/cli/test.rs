@@ -345,6 +345,7 @@ fn the_candidates_are_in_the_document_only_for_several_matches() {
     let pick = Error::Pick(pick::Error::Several {
         count: 1,
         query: "x".to_owned(),
+        pasted: None,
         names: vec!["c".to_owned()],
         refusal: Refusal::NoTerminal,
     });
@@ -369,6 +370,7 @@ fn the_document_is_one_line_with_the_fix_and_warnings_only_when_there_are_some()
     let error = Error::NoMatch {
         query: "x".to_owned(),
         did_you_mean: None,
+        near: Vec::new(),
         warnings: vec![keyway_core::Warning::Cycle {
             path: "/h/a.conf".into(),
         }],
@@ -1201,6 +1203,7 @@ fn no_match(query: &str) -> Error {
     Error::NoMatch {
         query: query.to_owned(),
         did_you_mean: None,
+        near: Vec::new(),
         warnings: Vec::new(),
     }
 }
@@ -1215,6 +1218,7 @@ fn several(count: usize, refusal: Refusal) -> pick::Error {
     pick::Error::Several {
         count,
         query: "consul".to_owned(),
+        pasted: None,
         names: Vec::new(),
         refusal,
     }
@@ -1248,7 +1252,8 @@ fn inspect_several_for(query: &str) -> Error {
 #[test_case(loose("=w", "=web"), "connect with `keyway --non-interactive '=web'`, or list candidates with `keyway ls '=w'`."; "a leading equals sign")]
 #[test_case(Error::Pick(several(4, Refusal::NoTerminal)), "narrow the query to one host, or list them with `keyway ls consul`."; "pick several")]
 #[test_case(inspect_several_for("-x $y"), "name one of a, b, or list them with `keyway ls -- -x '$y'`."; "inspect several with a dashed query")]
-#[test_case(Error::NoMatch { query: "lst -x".to_owned(), did_you_mean: crate::commands::did_you_mean("lst -x"), warnings: Vec::new() }, "did you mean `keyway list -- -x`?"; "a misspelt command keeps its dashed query")]
+#[test_case(Error::NoMatch { query: "lst -x".to_owned(), did_you_mean: crate::commands::did_you_mean("lst -x"), near: Vec::new(), warnings: Vec::new() }, "did you mean `keyway list -- -x`?"; "a misspelt command keeps its dashed query")]
+#[test_case(Error::NoMatch { query: "lsst".to_owned(), did_you_mean: Some("list".to_owned()), near: vec!["we$b".to_owned(), "-x".to_owned(), "list".to_owned()], warnings: Vec::new() }, "did you mean `keyway list`, `keyway 'we$b'`, `keyway -- -x` or `keyway pick list`?"; "near hosts after the command, each as it connects")]
 fn a_suggested_command_pastes_as_the_words_it_shows(error: Error, fix: &str) {
     assert_eq!(error.fix().as_deref(), Some(fix));
 }
@@ -1355,6 +1360,7 @@ fn every_error_is_an_error_line_then_an_optional_fix_and_learn_more() {
             Error::Pick(pick::Error::Several {
                 count: 12,
                 query: String::new(),
+                pasted: None,
                 names: Vec::new(),
                 refusal: Refusal::NonInteractive,
             }),
@@ -1364,6 +1370,7 @@ fn every_error_is_an_error_line_then_an_optional_fix_and_learn_more() {
             Error::NoMatch {
                 query: "lst new".to_owned(),
                 did_you_mean: Some("list new".to_owned()),
+                near: Vec::new(),
                 warnings: Vec::new(),
             },
         ),
@@ -1373,6 +1380,7 @@ fn every_error_is_an_error_line_then_an_optional_fix_and_learn_more() {
             Error::NoMatch {
                 query: "inspekt stg-consul1".to_owned(),
                 did_you_mean: Some("inspect stg-consul1".to_owned()),
+                near: Vec::new(),
                 warnings: Vec::new(),
             },
         ),
