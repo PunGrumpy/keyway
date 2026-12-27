@@ -17,6 +17,8 @@ pub struct Picker {
     matches: Matches,
     seen: bool,
     shown: Option<(String, usize)>,
+    /// The places in the list that the last frame showed.
+    rows_shown: Range<usize>,
     scroll: usize,
     rest: usize,
     /// While the help is open, the first key of the page `f1` turned to: a resize shows the page
@@ -163,6 +165,7 @@ impl Picker {
             matches,
             seen: false,
             shown: None,
+            rows_shown: 0..0,
             scroll: 0,
             rest: 0,
             help: None,
@@ -219,13 +222,18 @@ impl Picker {
     /// The frame just drawn shows the list and how it was found, so Enter may take from it.
     pub fn drawn(&mut self) {
         self.seen = true;
-        self.shown = Some((self.query.clone(), self.matches.cursor()));
+        let cursor = self.matches.cursor();
+        self.shown = Some((self.query.clone(), cursor));
+        self.rows_shown = match shown(self.scroll, self.matches.len(), self.page) {
+            0 => cursor..cursor + 1,
+            count => self.scroll..self.scroll + count,
+        };
     }
 
     fn unseen_guess(&self) -> bool {
-        !self.seen
-            && self.reading != Reading::Typed
-            && !matches!(self.resolve(), Resolution::One(_))
+        let on_screen = self.seen && self.rows_shown.contains(&self.matches.cursor());
+        let named = matches!(self.resolve(), Resolution::One(entry) if self.selected() == Some(&entry.host));
+        self.reading != Reading::Typed && !on_screen && !named
     }
 
     pub fn selected(&self) -> Option<&Host> {
@@ -1567,6 +1575,31 @@ mod tests {
         assert_eq!(picker.query(), query);
         picker.drawn();
         assert_eq!(picked(picker.handle(Key::Enter)).as_deref(), Some(host));
+    }
+
+    #[test]
+    fn enter_ahead_of_the_frame_takes_no_other_host_than_the_command_names() {
+        let mut picker = lenient(&["web", "web-2"], "");
+        picker.follow(5);
+        picker.drawn();
+        picker.paste("ssh web");
+        picker.handle(Key::Down);
+        assert_eq!(selected(&picker), "web-2");
+        assert_eq!(picker.handle(Key::Enter), None);
+        picker.follow(5);
+        picker.drawn();
+        assert_eq!(picked(picker.handle(Key::Enter)).as_deref(), Some("web-2"));
+    }
+
+    #[test_case(2, "web-2"; "a row of the frame")]
+    #[test_case(1, "none"; "below the frame")]
+    fn enter_after_a_move_takes_a_found_host_the_frame_had(room: usize, want: &str) {
+        let mut picker = lenient(&["web-1", "web-2"], "web-3");
+        picker.follow(room);
+        picker.drawn();
+        picker.handle(Key::Down);
+        let taken = picked(picker.handle(Key::Enter));
+        assert_eq!(taken.as_deref().unwrap_or("none"), want);
     }
 
     #[test]
