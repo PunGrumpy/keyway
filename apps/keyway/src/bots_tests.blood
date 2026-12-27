@@ -2,7 +2,7 @@
 /// and late `ssh -G` answers, and after every step the promises `docs/picker.md` makes. They drive
 /// the real `App` and read its bytes on a `Glass`.
 ///
-/// `KEYWAY_BOTS=10000 blood test -k bots` plays that many, from the seed `KEYWAY_BOT`.
+/// `KEYWAY_BOTS=2000 blood test -k bots` plays that many, from the seed `KEYWAY_BOT`.
 namespace keyway.tui.tests
 
 const BOTS: u64 = 300
@@ -545,7 +545,8 @@ priv fn without_cut(drawn: str) -> Option<str> {
 
 priv fn is_cut(drawn: str, whole: str) -> bool {
     if drawn == keyway.text.trim(whole).to_owned() { return true }
-    without_cut(drawn) is .Some(kept) && keyway.text.trim(whole).to_owned().starts_with(kept)
+    // The mark at the end keeps the blanks before it, which a cut can show.
+    without_cut(drawn) is .Some(kept) && keyway.text.trim("$whole|").to_owned().starts_with(kept)
 }
 
 priv fn plain(text: str) -> str { keyway.text.printable(text).replace("\u{fe0f}", "") }

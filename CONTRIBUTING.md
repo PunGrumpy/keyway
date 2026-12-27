@@ -61,7 +61,7 @@ The pre-push hook runs `make quality`, and a failure stops the push. Without `ma
 `apps/web`, `scripts` or the root JS/TS/JSON config.
 
 `blood test -k <text>`, in `apps/keyway`, runs the unit tests with that text in their name. Some play
-random input and print the seed of a failure. `KEYWAY_BOTS=10000 blood test -k "bots never break the
+random input and print the seed of a failure. `KEYWAY_BOTS=2000 blood test -k "bots never break the
 picker"` plays that many picker sessions, and `KEYWAY_BOT=<seed>` starts from another one.
 
 Tests read `apps/keyway/tests/fixtures`, never your `~/.ssh`, and put a fake `ssh` first on `PATH`.
