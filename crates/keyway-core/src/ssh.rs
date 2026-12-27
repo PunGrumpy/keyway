@@ -25,6 +25,10 @@ const POLL_MAX: Duration = Duration::from_millis(8);
 /// How long a pipe may stay open after the group is killed, for a holder outside the group.
 const GRACE: Duration = Duration::from_millis(100);
 
+/// The most that is read from one pipe. `ssh -G` prints a few KiB; past this the pipe is closed, so
+/// a program that never stops printing fills no memory.
+const OUTPUT_MAX: u64 = 1024 * 1024;
+
 /// What `ssh -G` prints on stderr on every call (`RequestTTY`), whatever the exit status.
 const TTY_NOTICE: &str = "Pseudo-terminal will not be allocated";
 
@@ -329,7 +333,8 @@ fn drain(pipe: Option<impl Read + Send + 'static>) -> io::Result<mpsc::Receiver<
     thread::Builder::new()
         .name("ssh-pipe".to_owned())
         .spawn(move || {
-            let Some(mut pipe) = pipe else { return };
+            let Some(pipe) = pipe else { return };
+            let mut pipe = pipe.take(OUTPUT_MAX);
             let mut buf = [0u8; 4096];
             while let Ok(n) = pipe.read(&mut buf) {
                 if n == 0 || sender.send(buf[..n].to_vec()).is_err() {
@@ -914,5 +919,66 @@ mod tests {
         for (error, want) in cases {
             assert_eq!(error.is_transient(), want, "{error}");
         }
+    }
+
+    #[test]
+    fn every_exit_code_is_reported_as_it_is() {
+        for code in 0..=255 {
+            let result = resolve_with(
+                fake("ssh-exit").as_os_str(),
+                &host(&code.to_string()),
+                PATIENT,
+            );
+            match result {
+                Ok(preview) => assert_eq!((code, preview.lines().count()), (0, 0)),
+                Err(ResolveError::Ssh { code: got, stderr }) => {
+                    assert_eq!((got, stderr.as_str()), (Some(code), ""));
+                }
+                Err(error) => panic!("{code}: {error}"),
+            }
+        }
+    }
+
+    #[test]
+    fn an_ssh_that_a_signal_kills_has_no_exit_code() {
+        for signal in ["TERM", "KILL", "SEGV", "PIPE"] {
+            let error =
+                resolve_with(fake("ssh-signal").as_os_str(), &host(signal), PATIENT).unwrap_err();
+            assert!(
+                matches!(error, ResolveError::Ssh { code: None, .. }),
+                "{signal}: {error:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn an_ssh_that_closes_its_pipes_and_hangs_is_killed_and_reaped() {
+        let (dir, pid_file) = pid_file("closed");
+        let error = resolve_with(
+            fake("ssh-closed-pipes-pid").as_os_str(),
+            &host(pid_file.to_str().unwrap()),
+            Duration::from_secs(2),
+        )
+        .unwrap_err();
+        let pid = KillOnDrop::read(&pid_file);
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(matches!(error, ResolveError::Timeout), "{error:?}");
+        assert!(!is_alive(&pid.0), "pid {} outlived the timeout", pid.0);
+    }
+
+    #[test_case("self"; "ssh")]
+    #[test_case("helper"; "a helper outside the group")]
+    fn output_without_end_is_cut_off(who: &str) {
+        let mut command = Command::new(fake("ssh-flood"));
+        command.args(["-G", "--", who]);
+        let Ok(finished) = run(command, PATIENT) else {
+            panic!("the flood ends");
+        };
+        assert!(finished.stdout.starts_with("hostname 192.0.2.10\n"));
+        assert!(
+            finished.stdout.len() <= 1024 * 1024,
+            "{}",
+            finished.stdout.len()
+        );
     }
 }

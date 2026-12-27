@@ -3,11 +3,13 @@
 
 use std::collections::HashMap;
 use std::ffi::OsString;
-use std::fs::{self, DirBuilder, File, OpenOptions};
+use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Seek, SeekFrom, Write};
-use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+use std::os::unix::fs::{DirBuilderExt, FileTypeExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use nix::libc::O_NONBLOCK;
 
 use crate::config::{Entry, Host, shown};
 use crate::interaction::{Interaction, refusal};
@@ -141,19 +143,23 @@ impl History {
             .create(dir)
             .map_err(fail(dir))?;
         let path = dir.join(FILE);
-        let mut file = OpenOptions::new()
-            .append(true)
-            .create(true)
-            .mode(0o600)
-            .open(&path)
-            .map_err(fail(&path))?;
-        let line = format!("{}\t{host}\n", seconds(now));
-        file.write_all(line.as_bytes()).map_err(fail(&path))?;
-        let long = |meta: io::Result<fs::Metadata>| meta.is_ok_and(|meta| meta.len() > LIMIT);
-        if long(file.metadata()) && long(fs::metadata(&path)) {
-            // Ignored: the next connection tries again.
-            let _ = fs::rename(&path, dir.join(OLD));
-        }
+        let mut options = OpenOptions::new();
+        options.append(true).create(true).mode(0o600);
+        let Some(mut file) = open(&mut options, &path).map_err(fail(&path))? else {
+            return Ok(());
+        };
+        let end = if is_cut_short(&file, &path) {
+            " \n"
+        } else {
+            ""
+        };
+        let line = format!("{end}{}\t{host}\n", seconds(now));
+        let _ = file.try_lock_shared();
+        let written = file.write_all(line.as_bytes());
+        let _ = file.unlock();
+        written.map_err(fail(&path))?;
+        // Ignored: the next connection tries again.
+        let _ = rotate(&file, &path, &dir.join(OLD));
         Ok(())
     }
 }
@@ -216,14 +222,64 @@ fn seconds(time: SystemTime) -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-/// The last `READ` bytes of the file as text. A file that is missing, a directory or unreadable
+/// Every history file is opened here, so none is waited for. An ordinary open of a FIFO waits for a
+/// process at its other end, and `O_NONBLOCK` does not. The kind is that of the open file, so
+/// nothing can take its place between the check and the use. `None` is a character device such as
+/// `/dev/null`, which keeps nothing; anything else that is not a regular file is an error.
+fn open(options: &mut OpenOptions, path: &Path) -> io::Result<Option<File>> {
+    let file = options.custom_flags(O_NONBLOCK).open(path)?;
+    let kind = file.metadata()?.file_type();
+    if kind.is_file() {
+        Ok(Some(file))
+    } else if kind.is_char_device() {
+        Ok(None)
+    } else {
+        Err(io::Error::other("not a regular file"))
+    }
+}
+
+/// Whether the file ends in a line that nobody is still writing. On Linux a reader can see the first
+/// half of an append, so an unfinished line counts only once no writer holds the lock.
+fn is_cut_short(file: &File, path: &Path) -> bool {
+    ends_mid_line(path)
+        && !matches!(file.try_lock(), Err(TryLockError::WouldBlock))
+        && ends_mid_line(path)
+}
+
+fn ends_mid_line(path: &Path) -> bool {
+    let last = || {
+        let Some(mut file) = open(OpenOptions::new().read(true), path)? else {
+            return Ok(false);
+        };
+        file.seek(SeekFrom::End(-1))?;
+        let mut last = [0];
+        file.read_exact(&mut last)?;
+        io::Result::Ok(last != *b"\n")
+    };
+    last().unwrap_or(false)
+}
+
+fn rotate(file: &File, path: &Path, old: &Path) -> io::Result<()> {
+    if file.metadata()?.len() <= LIMIT || matches!(file.try_lock(), Err(TryLockError::WouldBlock)) {
+        return Ok(());
+    }
+    let (open, named) = (file.metadata()?, fs::metadata(path)?);
+    if (open.dev(), open.ino()) == (named.dev(), named.ino()) {
+        fs::rename(path, old)?;
+    }
+    Ok(())
+}
+
+/// The last `READ` bytes of the file as text. A path that is missing, unreadable or no regular file
 /// reads as empty.
 fn tail(path: &Path) -> String {
     read_tail(path).unwrap_or_default()
 }
 
 fn read_tail(path: &Path) -> io::Result<String> {
-    let mut file = File::open(path)?;
+    let Some(mut file) = open(OpenOptions::new().read(true), path)? else {
+        return Ok(String::new());
+    };
     let skipped = file.metadata()?.len().saturating_sub(READ);
     file.seek(SeekFrom::Start(skipped))?;
     let mut bytes = Vec::new();
@@ -583,6 +639,74 @@ mod tests {
         assert!(!scratch.file(OLD).exists());
     }
 
+    fn soon<T: Send + 'static>(run: impl FnOnce() -> T + Send + 'static) -> T {
+        let (sender, done) = std::sync::mpsc::channel();
+        thread::spawn(move || sender.send(run()));
+        done.recv_timeout(Duration::from_secs(5))
+            .expect("the history never waits")
+    }
+
+    fn fifo(path: &Path) {
+        nix::unistd::mkfifo(path, nix::sys::stat::Mode::S_IRWXU).unwrap();
+    }
+
+    fn socket(path: &Path) {
+        // A temporary directory can be too long for a socket's address, so it is bound by a
+        // short name and moved.
+        let short = std::env::temp_dir().join(format!("kw-{}", std::process::id()));
+        drop(std::os::unix::net::UnixListener::bind(&short).unwrap());
+        fs::rename(short, path).unwrap();
+    }
+
+    #[test_case(fifo; "a fifo")]
+    #[test_case(socket; "a socket")]
+    fn a_history_that_is_no_file_is_no_history_and_a_save_says_so(make: fn(&Path)) {
+        let scratch = Scratch::new("no-file");
+        fs::create_dir_all(scratch.0.join(DIR)).unwrap();
+        make(&scratch.file(FILE));
+        fs::write(scratch.file(OLD), "5\tlab-a\n").unwrap();
+        let history = scratch.history();
+        let (read, saved) = soon(move || {
+            let read = recent_names(&history);
+            (read, history.record(&host("lab-b"), at(NOW)))
+        });
+        assert_eq!(read, ["lab-a"], "the other file still counts");
+        let error = saved.unwrap_err().to_string();
+        let want = format!(
+            "cannot save recent hosts to {}: ",
+            scratch.file(FILE).display()
+        );
+        assert!(error.starts_with(&want), "{error}");
+    }
+
+    #[test]
+    fn an_old_history_that_is_a_fifo_is_skipped() {
+        let scratch = Scratch::new("old-fifo");
+        let history = scratch.history();
+        history.record(&host("lab-a"), at(5)).unwrap();
+        fifo(&scratch.file(OLD));
+        assert_eq!(soon(move || recent_names(&history)), ["lab-a"]);
+    }
+
+    /// With a reader at the other end the fifo opens for writing, and could fill up.
+    #[test]
+    fn a_fifo_somebody_reads_gets_nothing() {
+        let scratch = Scratch::new("read-fifo");
+        fs::create_dir_all(scratch.0.join(DIR)).unwrap();
+        fifo(&scratch.file(FILE));
+        let mut both_ends = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(scratch.file(FILE))
+            .unwrap();
+        let history = scratch.history();
+        assert!(soon(move || history.record(&host("lab-a"), at(NOW))).is_err());
+        both_ends.write_all(b"end").unwrap();
+        let mut got = [0; 3];
+        both_ends.read_exact(&mut got).unwrap();
+        assert_eq!(&got, b"end", "nothing was written before this");
+    }
+
     #[test]
     fn a_save_that_fails_names_the_path_and_a_read_that_fails_is_no_history() {
         let scratch = Scratch::new("errors");
@@ -638,5 +762,25 @@ mod tests {
     #[test_case(u64::MAX, "99y"; "never wider than three cells")]
     fn an_age_is_at_most_three_cells(seconds: u64, want: &str) {
         assert_eq!(ago(seconds), want);
+    }
+
+    #[test]
+    fn a_line_cut_short_costs_only_itself() {
+        let scratch = Scratch::new("cut");
+        let history = scratch.history();
+        fs::create_dir_all(scratch.0.join(DIR)).unwrap();
+        let cut = "3\tweb-1";
+        for kept in 0..=cut.len() {
+            let text = format!("2\twhole\n{}", &cut[..kept]);
+            fs::write(scratch.file(FILE), text).unwrap();
+            history.record(&host("next"), at(4)).unwrap();
+            let recents = history.recents(at(NOW));
+            let time = |name: &str| recents.last(&entry(name, &[])).map(|last| last.at);
+            assert_eq!(time("whole"), Some(2), "cut after {kept} bytes");
+            assert_eq!(time("next"), Some(4), "cut after {kept} bytes");
+            for name in ["w", "we", "web", "web-", "web-1"] {
+                assert_eq!(time(name), None, "{name} after {kept} bytes");
+            }
+        }
     }
 }
