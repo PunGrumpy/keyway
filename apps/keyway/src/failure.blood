@@ -1,0 +1,138 @@
+namespace keyway
+
+const CONFIG_DOCS: str =
+    "https://github.com/PunGrumpy/keyway/blob/main/docs/configuration.md#config-conventions"
+
+pub struct Failure {
+    exit: u8 = 2,
+    /// For scripts under `--json`. Add freely, never rename.
+    reason: str,
+    message: str,
+    fix: Option<str> = Option.None,
+    docs: bool = false,
+    warnings: Vec<keyway.config.Warning> = [],
+    /// The hosts a query matched when one was needed, best first.
+    candidates: Vec<str> = [],
+}
+
+@derive(std.Json)
+pub struct WarningView {
+    kind: str,
+    @std.Json(omit_empty)
+    path: Option<str>,
+    message: str,
+}
+
+@derive(std.Json)
+priv struct Document {
+    status: str,
+    reason: str,
+    message: str,
+    @std.Json(omit_empty)
+    fix: Option<str>,
+    @std.Json(omit_empty)
+    warnings: Vec<WarningView>,
+    @std.Json(omit_empty)
+    candidates: Vec<str>,
+}
+
+pub fn warning_views(warnings: Vec<keyway.config.Warning>) -> Vec<WarningView> {
+    let out: Vec<WarningView> = []
+    for warning in warnings {
+        let message = warning.message()
+        out.push(match warning {
+            .Unreadable { path, .. } =>
+                WarningView { kind: "unreadable", path: .Some(path.clone()), message },
+            .TooDeep(path) => WarningView { kind: "too_deep", path: .Some(path.clone()), message },
+            .Cycle(path) => WarningView { kind: "cycle", path: .Some(path.clone()), message },
+            .BadInclude { .. } => WarningView { kind: "bad_include", path: .None, message },
+            .BadHost { .. } => WarningView { kind: "bad_host", path: .None, message },
+        })
+    }
+    out
+}
+
+pub fn Failure.document(f: Failure) -> str {
+    let asks = f.reason == "usage" || f.reason == "no_match" || f.reason == "several_matches"
+    std.json.encode(Document {
+        status: if asks { "action_required" } else { "error" },
+        reason: f.reason.clone(),
+        message: f.message.clone(),
+        fix: f.fix.clone(),
+        warnings: warning_views(f.warnings),
+        candidates: f.candidates.clone(),
+    })
+}
+
+pub fn Failure.text(f: Failure, colors: Colors) -> str {
+    let out = "${colors.bold(colors.red("Error:"))} ${f.message}\n"
+    if f.fix is .Some(fix) { out.push("${colors.bold("Fix:")} ${std.text.join(typed_lines(colors, [fix.clone()]), "")}\n") }
+    if f.docs { out.push("${colors.bold("Learn More:")} $CONFIG_DOCS\n") }
+    out
+}
+
+pub fn no_match(query: str, near: Vec<str>, warnings: Vec<keyway.config.Warning>) -> Failure {
+    Failure {
+        exit: 1,
+        reason: "no_match",
+        message: "no host matches \"$query\"",
+        fix: .Some(meant(did_you_mean(query), near)),
+        warnings: warnings.clone(),
+    }
+}
+
+const NEAR_NAMED: u64 = 5
+
+priv fn meant(command: Option<str>, near: Vec<str>) -> str {
+    let choices: Vec<str> = []
+    if command is .Some(command) { choices.push("`keyway $command`") }
+    for i in 0..std.num.min(near.len(), NEAR_NAMED) { choices.push("`${to_connect("keyway", near[i])}`") }
+    if near.len() > NEAR_NAMED { choices.push("one of ${near.len() - NEAR_NAMED} more near names") }
+    let last = choices.pop() catch { std.NotFound => return "list every host with `keyway ls`." }
+    if choices.is_empty() { return "did you mean $last?" }
+    "did you mean ${std.text.join(choices, ", ")} or $last?"
+}
+
+/// A host named like a command is only a query after `pick`.
+pub fn to_connect(command: str, host: str) -> str {
+    with_query(if is_command(host) { "$command pick" } else { command.clone() }, host)
+}
+
+pub fn spawn_fix(kind: std.sys.IoKind) -> Option<str> {
+    match kind {
+        .NotFound => .Some("install OpenSSH, or put `ssh` on your PATH."),
+        .Denied | .NotPermitted =>
+            .Some("check that the `ssh` on your PATH is executable; `command -v ssh` names the file."),
+        _ => .None,
+    }
+}
+
+pub fn not_written(what: str, kind: std.sys.IoKind) -> Failure {
+    Failure { reason: "write_failed", message: "cannot write $what: ${keyway.text.os_error(kind)}" }
+}
+
+/// Each word as a person can paste it into sh, bash or zsh.
+pub fn shell_line(words: Vec<str>) -> str {
+    let out = ""
+    for word in words {
+        if !out.is_empty() { out.push(" ") }
+        let bare = !word.is_empty()
+        for c in word.chars() {
+            let plain = keyway.unicode.is_alphanumeric(c)
+                || "-_.,:@%+/".contains(std.text.from_scalar(c))
+            if !plain { bare = false }
+        }
+        out.push(if bare { word.clone() } else { "'${word.replace("'", "'\\''")}'" })
+    }
+    out
+}
+
+/// `--` goes before `words` only when one starts with `-`, so a plain name reads as a
+/// person types it.
+pub fn shell_command(command: str, words: Vec<str>) -> str {
+    if words.is_empty() { return command.clone() }
+    let dashes = if words.any({ word => word.starts_with("-") }) { " --" } else { "" }
+    "$command$dashes ${shell_line(words)}"
+}
+
+pub fn with_query(command: str, query: str) -> str { shell_command(command, keyway.text.words(query)) }

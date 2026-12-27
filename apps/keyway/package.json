@@ -1,0 +1,11 @@
+{
+  "name": "keyway",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "build": "make -C ../.. build",
+    "lint": "make -C ../.. lint",
+    "test": "make -C ../.. test"
+  }
+}

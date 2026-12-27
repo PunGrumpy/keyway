@@ -1,0 +1,259 @@
+namespace keyway
+
+priv fn given(line: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if !line.is_empty() { for word in line.split("|") { out.push(keyway.text.printable(word)) } }
+    out
+}
+
+priv fn meant_by(line: str) -> str {
+    let args = parse(given(line))
+    let command = match args.command {
+        .Ok(command) => command.clone(),
+        .Err(failure) => {
+            let who = (failure.fix ?? "").split(" accepts ")[0].clone()
+            return if failure.message.starts_with("unknown option") {
+                "${failure.message} of $who"
+            } else {
+                failure.message.clone()
+            }
+        }
+    }
+    match command {
+        .Pick { query, landing } => {
+            let then = match landing {
+                .Connect => "connect",
+                .Print => "print",
+                .PrintJson => "json",
+            }
+            "pick \"$query\" $then"
+        }
+        .List { query, format, recent } => {
+            let rows = match format {
+                .Auto => "auto",
+                .Tsv => "tsv",
+                .Json => "json",
+            }
+            "list \"$query\" $rows${if recent { " recent" } else { "" }}"
+        }
+        .Inspect { query, json } => "inspect \"$query\"${if json { " json" } else { "" }}",
+        .Doctor(json) => "doctor${if json { " json" } else { "" }}",
+        .Help(topic) => "help ${topic ?? "keyway"}",
+        .Version => "version",
+    }
+}
+
+test "argv selects a command" {
+    let lines: Vec<(str, str)> = [
+        ("", "pick \"\" connect"),
+        ("new|consul", "pick \"new consul\" connect"),
+        ("pick", "pick \"\" connect"),
+        ("pick|list", "pick \"list\" connect"),
+        ("--|list", "pick \"list\" connect"),
+        ("--|-h", "pick \"-h\" connect"),
+        ("a|--|-h", "pick \"a -h\" connect"),
+        ("--|--|-l", "pick \"-- -l\" connect"),
+        ("--", "pick \"\" connect"),
+        ("\u{1b}]0;x\u{7}|zz", "pick \" ]0;x  zz\" connect"),
+        ("-", "pick \"-\" connect"),
+        ("db|list", "pick \"db list\" connect"),
+        ("lst", "pick \"lst\" connect"),
+        ("inspect|stg-consul1", "inspect \"stg-consul1\""),
+        ("inspect|new|consul", "inspect \"new consul\""),
+        ("inspect|--|-x", "inspect \"-x\""),
+        ("inspect|x|--json", "inspect \"x\" json"),
+        ("--json|inspect|x", "inspect \"x\" json"),
+        ("inspect", "keyway inspect needs a query"),
+        ("inspekt|x", "pick \"inspekt x\" connect"),
+        ("pick|inspect", "pick \"inspect\" connect"),
+        ("doctor", "doctor"),
+        ("doctor|--json", "doctor json"),
+        ("--json|doctor", "doctor json"),
+        ("doctor|-l", "doctor"),
+        ("doctor|extra", "unexpected argument \"extra\" for keyway doctor"),
+        ("doctor|a|b", "unexpected argument \"a\" for keyway doctor"),
+        ("doctor|--|extra", "unexpected argument \"extra\" for keyway doctor"),
+        ("doctor|--bogus", "unknown option \"--bogus\" of keyway doctor"),
+        ("pick|doctor", "pick \"doctor\" connect"),
+        ("--|doctor", "pick \"doctor\" connect"),
+        ("db|doctor", "pick \"db doctor\" connect"),
+        ("doctr", "pick \"doctr\" connect"),
+        ("list|--json", "list \"\" json"),
+        ("--json|ls|new", "list \"new\" json"),
+        ("list|--list|--json", "list \"\" json"),
+        ("ls|--json|-l", "list \"\" json"),
+        ("list", "list \"\" auto"),
+        ("ls|new|consul", "list \"new consul\" auto"),
+        ("list|--|-x", "list \"-x\" auto"),
+        ("db|--list", "list \"db\" tsv"),
+        ("-l|db", "list \"db\" tsv"),
+        ("-l", "list \"\" tsv"),
+        ("--list|--|-x|y", "list \"-x y\" tsv"),
+        ("ls|-l", "list \"\" tsv"),
+        ("pick|-l|db", "list \"db\" tsv"),
+        ("ls|--recent", "list \"\" auto recent"),
+        ("list|db|--recent", "list \"db\" auto recent"),
+        ("--recent|ls|db", "list \"db\" auto recent"),
+        ("ls|--recent|--json", "list \"\" json recent"),
+        ("ls|--recent|-l", "list \"\" tsv recent"),
+        ("ls|--|--recent", "list \"--recent\" auto"),
+        ("--recent", "unknown option \"--recent\" of keyway"),
+        ("-l|--recent", "unknown option \"--recent\" of keyway"),
+        ("inspect|db|--recent", "unknown option \"--recent\" of keyway inspect"),
+        ("-h", "help keyway"),
+        ("--help", "help keyway"),
+        ("db|-h", "help keyway"),
+        ("ls|--help", "help list"),
+        ("list|-h", "help list"),
+        ("pick|--help", "help pick"),
+        ("--help|ls", "help list"),
+        ("help", "help keyway"),
+        ("help|ls", "help list"),
+        ("help|doctor", "help doctor"),
+        ("doctor|--help", "help doctor"),
+        ("doctor|extra|-h", "help doctor"),
+        ("help|list", "help list"),
+        ("help|--help", "help help"),
+        ("help|list|extra", "unexpected argument \"extra\" for keyway help"),
+        ("help|lst", "unknown command \"lst\""),
+        ("--bogus|-h", "help keyway"),
+        ("ls|--bogus|--help", "help list"),
+        ("-h|--bogus", "help keyway"),
+        ("--bogus", "unknown option \"--bogus\" of keyway"),
+        ("-lh", "unknown option \"-lh\" of keyway"),
+        ("-l|-x", "unknown option \"-x\" of keyway"),
+        ("--bogus|-x", "unknown option \"--bogus\" of keyway"),
+        ("--json", "keyway pick takes --json only with --print"),
+        ("pick|--json", "keyway pick takes --json only with --print"),
+        ("--print", "pick \"\" print"),
+        ("pick|--print|db", "pick \"db\" print"),
+        ("db|--print", "pick \"db\" print"),
+        ("--print|--json", "pick \"\" json"),
+        ("--json|--non-interactive|--print|--|x", "pick \"x\" json"),
+        ("--print|--|--json", "pick \"--json\" print"),
+        ("ls|--print", "unknown option \"--print\" of keyway list"),
+        ("inspect|x|--print", "unknown option \"--print\" of keyway inspect"),
+        ("doctor|--print", "unknown option \"--print\" of keyway doctor"),
+        ("-l|--print", "unknown option \"--print\" of keyway"),
+        ("-l|--json", "unknown option \"--json\" of keyway"),
+        ("pick|-l|--print", "unknown option \"--print\" of keyway list"),
+        ("help|--json", "unknown option \"--json\" of keyway help"),
+        ("pick|--bogus", "unknown option \"--bogus\" of keyway pick"),
+        ("--version", "version"),
+        ("-V", "version"),
+        ("-v", "version"),
+        ("db|-V", "version"),
+        ("ls|-V", "version"),
+        ("pick|--version", "version"),
+        ("doctor|-V", "version"),
+        ("inspect|-V", "version"),
+        ("doctor|extra|-V", "version"),
+        ("--version|--jsn", "version"),
+        ("--no-color|db", "pick \"db\" connect"),
+        ("--non-interactive|db", "pick \"db\" connect"),
+    ]
+    for (line, want) in lines { assert (line.clone(), meant_by(line)) == (line.clone(), want.clone()) }
+}
+
+test "the command word is kept as typed" {
+    for (line, want) in [
+        ("", ""), ("db", ""), ("list", "list"), ("ls|x", "ls"), ("inspect|x", "inspect"),
+        ("doctor", "doctor"), ("x|--|list", ""),
+    ] {
+        assert (parse(given(line)).typed ?? "") == want
+    }
+}
+
+test "global flags are read wherever they stand, whether or not the line parses" {
+    for (line, no_color, non_interactive, json) in [
+        ("--non-interactive", false, true, false),
+        ("ls|--non-interactive", false, true, false),
+        ("--|--non-interactive", false, false, false),
+        ("db|--no-color", true, false, false),
+        ("--bogus|--no-color", true, false, false),
+        ("inspect|--no-color", true, false, false),
+        ("--bogus|--|--no-color", false, false, false),
+        ("--no-colour", false, false, false),
+        ("--json|inspect|x", false, false, true),
+        ("pick|--json", false, false, true),
+        ("help|nosuch|--json", false, false, true),
+        ("--bogus|--json", false, false, true),
+        ("--jsn|ls", false, false, false),
+        ("ls|--|--json", false, false, false),
+    ] {
+        let args = parse(given(line))
+        assert (args.no_color, args.non_interactive, args.json) == (no_color, non_interactive, json)
+    }
+}
+
+priv fn spelled(word: str) -> Spelling { Spelling { word: word.clone(), answer: word.clone() } }
+
+test "a slip of one letter is corrected, and nothing else is" {
+    for (word, want) in [
+        ("lst", "list"), ("lsit", "list"), ("inspekt", "inspect"), ("inspec", "inspect"),
+        ("hhelp", "help"), ("pik", "pick"), ("bogus", ""), ("ls", ""), ("list", ""), ("lt", ""),
+        ("", ""), ("lstt", ""), ("sli", ""),
+    ] {
+        assert (closest(word, command_words()) ?? "") == want
+    }
+    assert closest("abc", [spelled("abd"), spelled("abe")]) == .None
+    assert closest("abc", [
+        Spelling { word: "abd", answer: "x" }, Spelling { word: "abe", answer: "x" },
+    ]) == .Some("x")
+    assert closest("jsn", [spelled("--json")]) == .Some("--json")
+    assert closest("caf\u{e9}s", [spelled("cafes")]) == .Some("cafes")
+}
+
+test "a misspelt first word suggests the command with the rest of the query" {
+    for (query, want) in [
+        ("lst new", "list new"), ("lst", "list"), ("inspekt stg-consul1", "inspect stg-consul1"),
+        ("consul", ""), ("list new", ""), ("docter", "doctor"), ("docter new", "doctor"), ("", ""),
+        ("lst 'web", "list ''\\''web'"), ("lst -web", "list -- -web"),
+    ] {
+        assert (did_you_mean(query) ?? "") == want
+    }
+}
+
+test "a query is quoted for the shell word by word" {
+    for (query, want) in [
+        ("web", "keyway ls web"), ("new consul", "keyway ls new consul"),
+        ("'web", "keyway ls ''\\''web'"), ("^web$$", "keyway ls '^web$$'"), ("!ui", "keyway ls '!ui'"),
+        ("new -x", "keyway ls -- new -x"), ("a b  c", "keyway ls a b c"), ("", "keyway ls"),
+        ("  ", "keyway ls"),
+    ] {
+        assert with_query("keyway ls", query) == want
+    }
+}
+
+priv fn fix(query: str, near: Vec<str>) -> str { no_match(query, near, []).fix ?? "" }
+
+test "a query that matched nothing names what may have been meant" {
+    let hosts: Vec<str> = ["web1", "web2", "ls", "-x", "it's", "f", "g"]
+    assert fix("zz", []) == "list every host with `keyway ls`."
+    assert fix("lst", []) == "did you mean `keyway list`?"
+    assert fix("wbe1", ["web1"]) == "did you mean `keyway web1`?"
+    assert fix("lst", ["last"]) == "did you mean `keyway list` or `keyway last`?"
+    assert fix("zz", hosts) == "did you mean `keyway web1`, `keyway web2`, `keyway pick ls`, `keyway -- -x`, `keyway 'it'\\''s'` or one of 2 more near names?"
+}
+
+test "the document has a status that follows from the reason, and no empty field" {
+    for (reason, status) in [
+        ("usage", "action_required"), ("no_match", "action_required"),
+        ("several_matches", "action_required"), ("no_hosts", "error"), ("config_error", "error"),
+        ("ssh_failed", "error"), ("timeout", "error"), ("write_failed", "error"),
+    ] {
+        assert (Failure { reason: reason.clone(), message: "m" }).document()
+            == "{\"status\":\"$status\",\"reason\":\"$reason\",\"message\":\"m\"}"
+    }
+    let cycle: keyway.config.Warning = .Cycle("/h/a.conf")
+    assert no_match("x", [], [cycle]).document().contains(
+        "\"warnings\":[{\"kind\":\"cycle\",\"path\":\"/h/a.conf\",\"message\":\"/h/a.conf: skipped, include cycle\"}]"
+    )
+}
+
+test "the version is the one the release step wrote" {
+    provide { std.sys.SystemFs } {
+        let manifest = std.text.from_utf8_lossy(std.sys.Fs.read("package.json")?)
+        assert manifest.contains("\"version\": \"$VERSION\"")
+    }
+}

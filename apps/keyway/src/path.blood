@@ -1,0 +1,37 @@
+namespace keyway.path
+
+/// `name` is never absolute here.
+pub fn join(base: str, name: str) -> str {
+    if base.is_empty() || base.ends_with("/") { "$base$name" } else { "$base/$name" }
+}
+
+/// The components that decide whether two paths are equal: `/a//b/./c/` is `/a/b/c`.
+pub fn components(path: str) -> str {
+    let out = if path.starts_with("/") { "/" } else { "" }
+    for part in path.split_views("/") {
+        if part.is_empty() || part == "." { continue }
+        out.push(part)
+        out.push("/")
+    }
+    out
+}
+
+pub fn parts(path: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in path.split_views("/") {
+        if !part.is_empty() && part != "." { out.push(part.to_owned()) }
+    }
+    out
+}
+
+pub fn stem(path: str) -> str {
+    let name = ""
+    for part in path.split_views("/") {
+        if !part.is_empty() && part != "." { name = part.to_owned() }
+    }
+    if name == ".." { return "" }
+    match std.text.rfind(name, ".") ?? 0 {
+        0 => name,
+        dot => name[0..dot].clone(),
+    }
+}

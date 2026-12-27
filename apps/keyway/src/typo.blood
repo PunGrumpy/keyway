@@ -1,0 +1,82 @@
+/// One typing slip between two words, and the case rule a near name is read with.
+namespace keyway.typo
+
+/// One edit to a word of one or two letters leaves at most one letter in common, so nearly every
+/// other short word would be a typo of it.
+const MIN_LENGTH: u64 = 3
+
+pub fn is_typo(typed: [u32], word: [u32]) -> bool {
+    typed.len() >= MIN_LENGTH && one_edit_apart(typed, word)
+}
+
+/// One letter replaced, added or dropped, or two neighbours swapped.
+pub fn one_edit_apart(a: [u32], b: [u32]) -> bool {
+    let same = shared(a, b)
+    if a.len() == b.len() {
+        if same == a.len() { return false }
+        rest_equal(a, same + 1, b, same + 1)
+            || (same + 1 < a.len() && a[same] == b[same + 1] && a[same + 1] == b[same]
+                && rest_equal(a, same + 2, b, same + 2))
+    } else if a.len() == b.len() + 1 {
+        rest_equal(a, same + 1, b, same)
+    } else {
+        b.len() == a.len() + 1 && rest_equal(b, same + 1, a, same)
+    }
+}
+
+priv fn shared(a: [u32], b: [u32]) -> u64 {
+    let most = std.num.min(a.len(), b.len())
+    for i in 0..most { if a[i] != b[i] { return i } }
+    most
+}
+
+priv fn rest_equal(a: [u32], from_a: u64, b: [u32], from_b: u64) -> bool {
+    if a.len() - from_a != b.len() - from_b { return false }
+    for i in 0..a.len() - from_a { if a[from_a + i] != b[from_b + i] { return false } }
+    true
+}
+
+/// Uppercase with no lowercase of its own: `first, last`.
+const ONLY_UPPER: [u32; 96] = [
+    0x3d2, 0x3d4, 0x2102, 0x2102, 0x2107, 0x2107, 0x210b, 0x210d, 0x2110, 0x2112, 0x2115, 0x2115,
+    0x2119, 0x211d, 0x2124, 0x2124, 0x2128, 0x2128, 0x212c, 0x212d, 0x2130, 0x2131, 0x2133, 0x2133,
+    0x213e, 0x213f, 0x2145, 0x2145, 0x1d400, 0x1d419, 0x1d434, 0x1d44d, 0x1d468, 0x1d481,
+    0x1d49c, 0x1d49c, 0x1d49e, 0x1d49f, 0x1d4a2, 0x1d4a2, 0x1d4a5, 0x1d4a6, 0x1d4a9, 0x1d4ac,
+    0x1d4ae, 0x1d4b5, 0x1d4d0, 0x1d4e9, 0x1d504, 0x1d505, 0x1d507, 0x1d50a, 0x1d50d, 0x1d514,
+    0x1d516, 0x1d51c, 0x1d538, 0x1d539, 0x1d53b, 0x1d53e, 0x1d540, 0x1d544, 0x1d546, 0x1d546,
+    0x1d54a, 0x1d550, 0x1d56c, 0x1d585, 0x1d5a0, 0x1d5b9, 0x1d5d4, 0x1d5ed, 0x1d608, 0x1d621,
+    0x1d63c, 0x1d655, 0x1d670, 0x1d689, 0x1d6a8, 0x1d6c0, 0x1d6e2, 0x1d6fa, 0x1d71c, 0x1d734,
+    0x1d756, 0x1d76e, 0x1d790, 0x1d7a8, 0x1d7ca, 0x1d7ca, 0x1f130, 0x1f149, 0x1f150, 0x1f169,
+    0x1f170, 0x1f189,
+]
+const NOT_LOWERED: [u32; 20] = [
+    0xa7dd, 0xa7e2, 0xab6c, 0xab6d, 0x1df40, 0x1df48, 0x1df4a, 0x1df4d, 0x1df51, 0x1df68,
+    0x1df6a, 0x1df6c, 0x1df6e, 0x1df72, 0x1df74, 0x1df76, 0x1df78, 0x1df7a, 0x1df7c, 0x1df7e,
+]
+
+pub fn is_uppercase(c: u32) -> bool {
+    if c < 0x80 { return c >= 'A' && c <= 'Z' }
+    for i in 0..ONLY_UPPER.len() / 2 {
+        if c >= ONLY_UPPER[2 * i] && c <= ONLY_UPPER[2 * i + 1] { return true }
+    }
+    let title = c == 0x1c5 || c == 0x1c8 || c == 0x1cb || c == 0x1f2
+        || (c >= 0x1f88 && c <= 0x1faf && c & 8 != 0) || c == 0x1fbc || c == 0x1fcc || c == 0x1ffc
+    lowered(c) != c && !title
+}
+
+pub fn lowercase(text: str) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(text.len())
+    for raw in text.chars() {
+        let c: u32 = raw
+        out.push(lowered(c))
+        // The one letter whose lowercase is two scalars.
+        if c == 0x130 { out.push(0x307) }
+    }
+    out
+}
+
+priv fn lowered(c: u32) -> u32 {
+    if c < 0x80 { return if c >= 'A' && c <= 'Z' { c + 32 } else { c } }
+    for kept in NOT_LOWERED { if kept == c { return c } }
+    std.text.lower_char(std.text.Char(c))
+}

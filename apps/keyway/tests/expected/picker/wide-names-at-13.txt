@@ -1,0 +1,71 @@
+keyway
+13x24
+
+  0|  Search hos
+  2|  ｶﾞｶﾞｶﾞｶﾞ…
+  3|  السلام
+  4|  ❤x
+  5|  ที่ปรึกษา
+  6|  日日日日…
+ 23|    ?     ↵
+  0: 1 on 236, 2-11 245 on 236
+  2: 1-11 blue reverse
+  23: 3-5 250 on 236, 9-11 250 on 236
+cursor 2,0
+
+> down
+  2|  ｶﾞｶﾞｶﾞｶﾞ…
+  3|  السلام
+  3: 1-11 blue reverse
+cursor 2,0
+
+> down
+  3|  السلام
+  4|  ❤x
+  4: 1-11 blue reverse
+cursor 2,0
+
+> down
+  4|  ❤x
+  5|  ที่ปรึกษา
+  5: 1-11 blue reverse
+cursor 2,0
+
+> type "ที"
+  0|  ที   1 / 5
+  2|  ที่ปรึกษา
+  3|
+  4|
+  5|
+  6|
+ 23|   f1     ↵
+  0: 1 on 236, 2-3 255 on 236, 4-5 on 236, 6-10 245 on 236, 11 on 236
+  2: 1 blue reverse, 2 blue bold reverse, 3-11 blue reverse
+  23: 2-5 250 on 236, 9-11 250 on 236
+cursor 3,0
+
+> ctrl+u
+  0|  Search hos
+  2|  ｶﾞｶﾞｶﾞｶﾞ…
+  3|  السلام
+  4|  ❤x
+  5|  ที่ปรึกษา
+  6|  日日日日…
+ 23|    ?     ↵
+  0: 1 on 236, 2-11 245 on 236
+  2: 1-11 blue reverse
+  23: 3-5 250 on 236, 9-11 250 on 236
+cursor 2,0
+
+> type "日"
+  0|  日
+  2|  日日日日…
+  3|
+  4|
+  5|
+  6|
+ 23|   f1     ↵
+  0: 1 on 236, 2-11 255 on 236
+  2: 1 blue reverse, 2-3 blue bold reverse, 4-11 blue reverse
+  23: 2-5 250 on 236, 9-11 250 on 236
+cursor 4,0

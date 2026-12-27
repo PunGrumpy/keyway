@@ -1,0 +1,241 @@
+namespace keyway
+
+pub struct Args {
+    no_color: bool,
+    non_interactive: bool,
+    json: bool,
+    command: Result<Command, Failure>,
+    /// The command word as typed, when there was one.
+    typed: Option<str>,
+}
+
+@derive(Copy, Eq)
+pub enum Landing {
+    Connect
+    Print
+    /// One element of `ls --json`'s `hosts`.
+    PrintJson
+}
+
+@derive(Copy, Eq)
+pub enum Format {
+    /// A table on a terminal, else tab-separated rows.
+    Auto
+    Tsv
+    Json
+}
+
+pub enum Command {
+    Pick { query: str, landing: Landing }
+    List { query: str, format: Format, recent: bool }
+    Inspect { query: str, json: bool }
+    Doctor { json: bool }
+    /// The name of a command, or `.None` for keyway itself.
+    Help { topic: Option<str> }
+    Version
+}
+
+pub fn is_command(word: str) -> bool { keyway.spec.command(word).is_some() }
+
+/// Options are accepted anywhere before a bare `--`. The first positional selects a command when it
+/// names one; otherwise every positional is `pick`'s query. Everything after `--` is query text.
+/// `--help` beats every other error, and `--version` beats everything but `--help`.
+pub fn parse(argv: Vec<str>) -> Args {
+    let given: Vec<str> = []
+    let scoped: Vec<str> = []
+    let words: Vec<str> = []
+    let unknown = ""
+    let after_dashes = argv.len()
+    for i in 0..argv.len() {
+        let arg = argv[i].clone()
+        if arg == "--" {
+            after_dashes = i + 1
+            break
+        }
+        if !arg.starts_with("-") || arg.len() == 1 {
+            words.push(arg)
+            continue
+        }
+        if keyway.spec.global_option(arg) is .Some(name) {
+            given.push(name)
+        } else if keyway.spec.command_option(arg) is .Some(name) {
+            scoped.push(name)
+        } else if unknown.is_empty() {
+            unknown = arg
+        }
+    }
+    let named = if words.is_empty() { Option<keyway.spec.CommandSpec>.None } else { keyway.spec.command(words[0]) }
+    let typed: Option<str> = .None
+    if named.is_some() { typed = words.try_remove(0) }
+    for i in after_dashes..argv.len() { words.push(argv[i].clone()) }
+
+    // With no command word the command is `pick`, and its options need no `pick` in front. `-l`
+    // turns that into `list`, which takes neither.
+    let listing = given.contains("list")
+    let accepted: Vec<str> = if named.is_none() && listing { [] } else { own_options(named) }
+    let chosen: Vec<str> = []
+    for name in scoped {
+        if accepted.contains(name) {
+            chosen.push(name.clone())
+        } else if unknown.is_empty() {
+            unknown = "--$name"
+        }
+    }
+    let command: Result<Command, Failure> = if given.contains("help") {
+        .Ok(.Help(name_of(named)))
+    } else if given.contains("version") {
+        .Ok(.Version)
+    } else if !unknown.is_empty() {
+        .Err(unknown_option(unknown, name_of(named)))
+    } else {
+        route(named, words, listing, chosen)
+    }
+    Args {
+        no_color: given.contains("no-color"),
+        non_interactive: given.contains("non-interactive"),
+        json: scoped.contains("json"),
+        command: move command,
+        typed: move typed,
+    }
+}
+
+priv fn route(named: Option<keyway.spec.CommandSpec>, words: Vec<str>, listing: bool, chosen: Vec<str>) -> Result<Command, Failure> {
+    let name = "pick"
+    if named is .Some(spec) {
+        name = spec.name.clone()
+        let most = match spec.argument {
+            .Some(argument) => if argument.multiple { words.len() } else { 1 },
+            .None => 0,
+        }
+        if words.len() > most {
+            return .Err(Failure {
+                reason: "usage",
+                message: "unexpected argument \"${words[most]}\" for keyway $name",
+                fix: .Some(accepted_options(words[most], .Some(name))),
+            })
+        }
+    }
+    if name == "help" {
+        if words.is_empty() { return .Ok(.Help(.None)) }
+        if keyway.spec.command(words[0]) is .Some(topic) { return .Ok(.Help(.Some(topic.name.clone()))) }
+        let fix = match closest(words[0], command_words()) {
+            .Some(command) =>
+                "did you mean `keyway help $command`? See all commands with `keyway --help`.",
+            .None => "see all commands with `keyway --help`.",
+        }
+        return .Err(Failure {
+            reason: "usage",
+            message: "unknown command \"${words[0]}\"",
+            fix: .Some(move fix),
+        })
+    }
+
+    let query = std.text.join(words, " ")
+    let json = chosen.contains("json")
+    if name == "doctor" { return .Ok(.Doctor(json)) }
+    if name == "inspect" {
+        if words.is_empty() {
+            return .Err(Failure {
+                reason: "usage",
+                message: "keyway inspect needs a query",
+                fix: .Some("name a host, as in `keyway inspect stg-consul1`, or list them with `keyway ls`."),
+            })
+        }
+        return .Ok(.Inspect { query, json })
+    }
+    let print = chosen.contains("print")
+    if name == "list" || listing {
+        if print { return .Err(unknown_option("--print", .Some("list"))) }
+        let format: Format = if json { .Json } else if listing { .Tsv } else { .Auto }
+        return .Ok(.List { query, format, recent: chosen.contains("recent") })
+    }
+    if json && !print {
+        return .Err(Failure {
+            reason: "usage",
+            message: "keyway pick takes --json only with --print",
+            fix: .Some("print the picked host as JSON with `keyway --print --json`, or list hosts with `keyway ls --json`."),
+        })
+    }
+    let landing: Landing = if json { .PrintJson } else if print { .Print } else { .Connect }
+    .Ok(.Pick { query, landing })
+}
+
+priv fn name_of(named: Option<keyway.spec.CommandSpec>) -> Option<str> {
+    match named {
+        .Some(spec) => .Some(spec.name.clone()),
+        .None => .None,
+    }
+}
+
+priv fn own_options(named: Option<keyway.spec.CommandSpec>) -> Vec<str> {
+    let out: Vec<str> = []
+    let spec = match named {
+        .Some(spec) => spec.clone(),
+        .None => keyway.spec.pick(),
+    }
+    for option in spec.options { out.push(option.long.clone()) }
+    out
+}
+
+priv fn unknown_option(option: str, command: Option<str>) -> Failure {
+    Failure {
+        reason: "usage",
+        message: "unknown option \"$option\"",
+        fix: .Some(accepted_options(option, command)),
+    }
+}
+
+priv fn accepted_options(given: str, command: Option<str>) -> str {
+    let named = keyway.spec.command(command.clone() ?? "")
+    let visible: Vec<str> = []
+    for option in keyway.spec.global() { if !option.hidden { visible.push("--${option.long}") } }
+    for option in own_options(named) { visible.push("--$option") }
+    visible.sort()
+    let who = if command is .Some(name) { "keyway $name" } else { "keyway" }
+    let fix = "$who accepts ${std.text.join(visible, ", ")}."
+    let candidates: Vec<Spelling> = []
+    for option in visible { candidates.push(Spelling { word: option.clone(), answer: option.clone() }) }
+    if closest(given, candidates) is .Some(meant) { fix.push(" Did you mean $meant?") }
+    fix
+}
+
+pub struct Spelling {
+    word: str,
+    answer: str,
+}
+
+priv fn command_words() -> Vec<Spelling> {
+    let out: Vec<Spelling> = []
+    for spec in keyway.spec.commands() {
+        if spec.alias is .Some(alias) {
+            out.push(Spelling { word: alias.clone(), answer: spec.name.clone() })
+        }
+        out.push(Spelling { word: spec.name.clone(), answer: spec.name.clone() })
+    }
+    out
+}
+
+pub fn did_you_mean(query: str) -> Option<str> {
+    let space = query.find(" ") ?? query.len()
+    let command = closest(query[0..space].clone(), command_words())?
+    let rest = if command == "doctor" || space == query.len() { "" } else { query[space + 1..query.len()].clone() }
+    .Some(with_query(command, rest))
+}
+
+pub fn closest(input: str, candidates: Vec<Spelling>) -> Option<str> {
+    let given = bare(input)
+    if given.len() < 3 { return .None }
+    let found: Option<str> = .None
+    for candidate in candidates {
+        let word = bare(candidate.word)
+        if word == given { return .None }
+        if !keyway.typo.one_edit_apart(given, word) { continue }
+        if found is .Some(other) && other != candidate.answer { return .None }
+        found = .Some(candidate.answer.clone())
+    }
+    found
+}
+
+priv fn bare(word: str) -> Vec<u32> {
+    keyway.text.scalars(word[word.skip_bytes(0, { b => b == '-' })..word.len()].clone())
+}

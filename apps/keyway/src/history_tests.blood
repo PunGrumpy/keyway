@@ -1,0 +1,234 @@
+/// The history file on a real disk. history_processes.py runs several real processes on one.
+namespace keyway.history
+
+const NOW: u64 = 1_794_556_800
+
+/// A new directory. The test runner removes it.
+priv fn scratch() -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    std.test.TempDir.new()?.keep()
+}
+
+priv fn fifo(path: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let _ = std.sys.Process.run(std.sys.Command { args: [path.clone()], ..std.sys.command("mkfifo") })?
+}
+
+priv fn named(names: Vec<str>) -> keyway.config.Entry fails { std.sys.IoError, keyway.config.LoadError } {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Fs.make_dir_all("/h/.ssh")?
+        std.sys.Fs.write("/h/.ssh/config", std.bytes.of_str("Host ${std.text.join(names, " ")}\n"))?
+        keyway.config.load("/h")?.entries[0].clone()
+    }
+}
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+priv fn text_of(path: str) -> str needs { std.sys.Fs } { std.text.from_utf8_lossy(std.sys.Fs.read(path) ?? []) }
+
+priv fn known(dir: str) -> str needs { std.sys.Fs } {
+    let recents = read(dir, NOW)
+    let names: Vec<str> = []
+    for (name, _) in recents.last.entries() { names.push(name.clone()) }
+    names.sort_by { a, b => std.text.cmp(a, b) }
+    std.text.join(names, " ")
+}
+
+test "the directory follows XDG_STATE_HOME" {
+    provide { std.sys.Env.Test } {
+        assert directory("/home/me") == "/home/me/.local/state/keyway"
+        for (value, want) in [
+            ("/var/state", "/var/state/keyway"),
+            ("", "/home/me/.local/state/keyway"),
+            ("state", "/home/me/.local/state/keyway"),
+        ] {
+            std.sys.Env.Test.set("XDG_STATE_HOME", value)
+            assert directory("/home/me") == want
+        }
+    }
+}
+
+test "a connection appends one whole line and reads back" {
+    provide { std.os.Libc, std.sys.Env.Snapshot, std.sys.SystemFs } {
+        let home = scratch()?
+        let dir = "$home/state/keyway"
+        record(dir, "lab-a", NOW - 3600)?
+        record(dir, "lab-b", NOW)?
+        assert text_of("$dir/history") == "${NOW - 3600}\tlab-a\n$NOW\tlab-b\n"
+        assert std.sys.Fs.stat(dir)?.mode & 0o777 == 0o700
+        assert std.sys.Fs.stat("$dir/history")?.mode & 0o777 == 0o600
+        let recents = read(dir, NOW)
+        assert recents.last.lookup("lab-a") == .Some(NOW - 3600) && recents.last.lookup("lab-b") == .Some(NOW)
+    }
+}
+
+test "a line that is not whole is skipped" {
+    for line in ["", "\n\n", "lab-a\n", "12x\tlab-a\n", "-5\tlab-a\n", "+5\tlab-a\n", "\tlab-a\n",
+        "5\t\n", "99999999999999999999999\tlab-a\n", "5 \tlab-a\n"] {
+        let recents = Recents { now: NOW, last: Map.new() }
+        collect(mut recents, "5\tgood-a\n$line\n7\tgood-b\n9\tcut")
+        assert recents.last.len() == 2
+        assert recents.last.lookup("good-a") == .Some(5) && recents.last.lookup("good-b") == .Some(7)
+    }
+}
+
+test "the latest time wins whatever the order, and a second tab ends the name" {
+    let recents = Recents { now: NOW, last: Map.new() }
+    collect(mut recents, "5\ta\n9\ta\textra\tmore\n7\ta\n1\tb\n")
+    assert recents.last.lookup("a") == .Some(9) && recents.last.lookup("b") == .Some(1)
+}
+
+test "a host is last used when any of its names was, and never in the future" {
+    let recents = Recents { now: NOW, last: Map.new() }
+    collect(mut recents, "${NOW - 7200}\tweb\n${NOW - 60}\tweb.corp\n${NOW + 500}\tlater\n")
+    let last = recents.last(named(["web2", "web", "web.corp"])?) ?? Last { at: 0, ago: "" }
+    assert last.at == NOW - 60 && last.ago == "1m"
+    assert recents.last(named(["web"])?) is .Some(web) && web.ago == "2h"
+    let later = recents.last(named(["later"])?) ?? Last { at: 0, ago: "" }
+    assert later.at == NOW && later.ago == "now"
+    assert recents.last(named(["db"])?) is .None
+}
+
+test "an age is at most three cells" {
+    let cases: Vec<(u64, str)> = [
+        (0, "now"), (59, "now"), (60, "1m"), (3599, "59m"), (3600, "1h"), (86_399, "23h"),
+        (86_400, "1d"), (14 * 86_400 - 1, "13d"), (14 * 86_400, "2w"), (364 * 86_400, "52w"),
+        (365 * 86_400, "1y"), (18_446_744_073_709_551_615, "99y"),
+    ]
+    for (seconds, want) in cases { assert ago(seconds) == want }
+}
+
+test "past the limit the file becomes the old one and both are read" {
+    provide { std.os.Libc, std.sys.Env.Snapshot, std.sys.SystemFs } {
+        let home = scratch()?
+        let dir = home.clone()
+        put("$dir/history", "1\told\n".repeat(LIMIT / 6 + 1))?
+        record(dir, "new", NOW)?
+        assert !std.sys.Fs.exists("$dir/history")? && std.sys.Fs.exists("$dir/history.old")?
+        assert known(dir) == "new old"
+        record(dir, "fresh", NOW)?
+        assert known(dir) == "fresh new old"
+        put("$dir/history", "1\tmid\n".repeat(LIMIT / 6 + 1))?
+        record(dir, "last", NOW)?
+        assert known(dir) == "last mid"
+    }
+}
+
+test "a log that is not the open file any more is not renamed" {
+    provide { std.os.Libc, std.sys.Env.Snapshot, std.sys.SystemFs } {
+        let home = scratch()?
+        let (path, old) = ("$home/history", "$home/history.old")
+        put(path, "1\tfull\n".repeat(LIMIT / 7 + 1))?
+        let file = open_append(path)?
+        defer { std.sys.close_quiet(move file) }
+        std.sys.Fs.rename(path, old)?
+        put(path, "1\tnew\n")?
+        rotate(file, path, old)?
+        assert text_of(path) == "1\tnew\n"
+        std.sys.Fs.rename(old, path)?
+        std.sys.Fs.lock(file, .Unlock)?
+        let other = open_append(path)?
+        defer { std.sys.close_quiet(move other) }
+        std.sys.Fs.lock(other, .SharedNonBlocking)?
+        rotate(file, path, old)?
+        assert std.sys.Fs.exists(path)?
+        std.sys.Fs.lock(other, .Unlock)?
+        rotate(file, path, old)?
+        assert !std.sys.Fs.exists(path)? && std.sys.Fs.exists(old)?
+    }
+}
+
+test "a bloated file is read from its end" {
+    provide { std.sys.Env.Snapshot, std.sys.SystemFs } {
+        let home = scratch()?
+        let dir = home.clone()
+        put("$dir/history", "1\tcut\n${"1\tancient\n".repeat(READ / 10)}9\trecent\n")?
+        assert known(dir) == "ancient recent"
+    }
+}
+
+test "a line cut short costs only itself" {
+    provide { std.os.Libc, std.sys.Env.Snapshot, std.sys.SystemFs } {
+        let home = scratch()?
+        let dir = home.clone()
+        let cut = "3\tweb-1"
+        for kept in 0..cut.len() + 1 {
+            put("$dir/history", "2\twhole\n${cut[0..kept]}")?
+            record(dir, "next", 4)?
+            // Of the cut line, all that can be left is a name with a space, which no host has.
+            let recents = read(dir, NOW)
+            assert recents.last.lookup("whole") == .Some(2) && recents.last.lookup("next") == .Some(4)
+            for name in ["w", "we", "web", "web-", "web-1"] { assert recents.last.lookup(name) is .None }
+        }
+    }
+}
+
+/// On Linux a reader can see the first half of an append. The writer has the lock then.
+test "an unfinished line whose writer has the lock is not cut short" {
+    provide { std.os.Libc, std.sys.Env.Snapshot, std.sys.SystemFs } {
+        let home = scratch()?
+        let path = "$home/history"
+        put(path, "2\twhole\n3\tha")?
+        let writer = open_append(path)?
+        defer { std.sys.close_quiet(move writer) }
+        let other = open_append(path)?
+        defer { std.sys.close_quiet(move other) }
+        std.sys.Fs.lock(writer, .SharedNonBlocking)?
+        assert !is_cut_short(other, path)
+        std.sys.Fs.lock(writer, .Unlock)?
+        assert is_cut_short(other, path)
+        std.sys.Fs.lock(other, .Unlock)?
+        std.sys.Fs.write_all(writer, "lf\n")?
+        assert !is_cut_short(other, path)
+    }
+}
+
+test "a history linked to /dev/null keeps nothing and never rotates" {
+    provide { std.os.Libc, std.sys.Env.Snapshot, std.sys.SystemFs } {
+        let home = scratch()?
+        let dir = home.clone()
+        std.sys.Fs.symlink("/dev/null", "$dir/history")?
+        for _i in 0..3u64 { record(dir, "lab-a", NOW)? }
+        assert known(dir) == "" && !std.sys.Fs.exists("$dir/history.old")?
+    }
+}
+
+@timeout(ms: 20000)
+test "a history that is a fifo is no history, a save says so, and neither waits" {
+    provide { std.os.Libc, std.sys.SystemProcess, std.sys.Env.Snapshot, std.sys.SystemFs } {
+        let home = scratch()?
+        let dir = home.clone()
+        fifo("$dir/history")?
+        put("$dir/history.old", "5\tlab-a\n")?
+        assert known(dir) == "lab-a"
+        // With nobody at the other end, the open itself is refused.
+        let refused = try record(dir, "lab-b", NOW)
+        assert refused is .Err(e) && e.message() == "cannot save recent hosts to $dir/history: ${keyway.text.os_error(.Other(6))}"
+        // With a reader there, it opens, and what is written could fill it up.
+        let reader = std.sys.Fs.open("$dir/history", .ReadNonBlock)?
+        defer { std.sys.close_quiet(move reader) }
+        let wrong = try record(dir, "lab-b", NOW)
+        assert wrong is .Err(e) && e.message() == "cannot save recent hosts to $dir/history: not a regular file"
+        let got = std.bytes.Bytes.new()
+        assert std.sys.Fs.read_some(reader, mut got)? == 0
+        std.sys.Fs.remove("$dir/history.old")?
+        fifo("$dir/history.old")?
+        assert known(dir) == ""
+    }
+}
+
+test "a save that fails names the path, and a read that fails is no history" {
+    provide { std.os.Libc, std.sys.Env.Snapshot, std.sys.SystemFs } {
+        let home = scratch()?
+        put("$home/file", "in the way")?
+        let dir = "$home/file"
+        let blocked = try record(dir, "lab-a", NOW)
+        assert blocked is .Err(e) && e.message() == "cannot save recent hosts to $dir: File exists (os error 17)"
+        assert known(dir) == ""
+        let nested = "$home/state"
+        std.sys.Fs.make_dir_all("$nested/history")?
+        let wrong = try record(nested, "lab-a", NOW)
+        assert wrong is .Err(e) && e.message() == "cannot save recent hosts to $nested/history: Is a directory (os error 21)"
+        assert known(nested) == ""
+    }
+}

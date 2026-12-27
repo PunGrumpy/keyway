@@ -1,0 +1,45 @@
+keyway "ssh -p 22 deploy@web uptime"
+80x24
+
+  1|  ╭──────────────────────────────────────────────────────────────────────────╮
+  2|  │  ssh -p 22 deploy@web uptime                                      2 / 3  │
+  3|  │  Ignoring -p 22, user deploy, command uptime from the ssh command        │
+  4|  │  web                                                                     │
+  5|  │  web-2                                                                   │
+  6|  │                                                                          │
+  7|  │                                                                          │
+  8|  │                                                                          │
+  9|  │                                                                          │
+ 10|  │                                                                          │
+ 11|  │                                                                          │
+ 12|  │                                                                          │
+ 13|  │                                                                          │
+ 14|  │                                                                          │
+ 15|  │                                                                          │
+ 16|  │                                                                          │
+ 17|  │                                                                          │
+ 18|  │                                                                          │
+ 19|  │                                                                          │
+ 20|  ├──────────────────────────────────────────────────────────────────────────┤
+ 21|  │  192.0.2.7:2222                                    Keys f1    Connect ↵  │
+ 22|  ╰──────────────────────────────────────────────────────────────────────────╯
+  1: 2-77 245 dim
+  2: 2 245 dim, 4 on 236, 5-67 255 on 236, 68-69 on 236, 70-74 245 on 236, 75 on 236, 77 245 dim
+  3: 2 245 dim, 77 245 dim
+  4: 2 245 dim, 4 blue reverse, 5-7 blue bold reverse, 8-75 blue reverse, 77 245 dim
+  5: 2 245 dim, 5-7 bold, 77 245 dim
+  6-19: 2 245 dim, 77 245 dim
+  20: 2-77 245 dim
+  21: 2 245 dim, 5-18 245, 55-58 245, 59-62 250 on 236, 66-72 245, 73-75 250 on 236, 77 245 dim
+  22: 2-77 245 dim
+cursor 32,2
+
+> enter
+exit code 5
+the shell's screen
+  0|> ssh -- web
+  1|terminal: echo icanon icrnl isig opost
+  2|ssh -- web
+  0: 0 245
+history
+  |now web

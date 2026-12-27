@@ -1,0 +1,10 @@
+Package {
+    name: "keyway"
+    entry: "keyway.main"
+    toolchain: "0.0.24"
+    // `execve`, to become ssh. std's own exec takes the service that holds it.
+    // The other three find the home directory when `HOME` is not set.
+    ffi: .Some { value: Ffi { symbols: ["execve", "kill", "getpwuid_r", "getuid", "strncpy"] } }
+    caps: [.Clock, .Env, .Fs, .Process, .Stdio, .Tty]
+    test_deps: [Dep { name: "verify", source: .Blood }]
+}

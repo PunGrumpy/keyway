@@ -1,0 +1,48 @@
+keyway
+120x24
+
+  1|     ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  2|     │  Search host, ENV or what                                                                         5 hosts  │
+  3|     │                                                                                                            │
+  4|     │  lab-a           LAB — personal VMs                                                                   LAB  │
+  5|     │  lab-b           build box                                                                            LAB  │
+  6|     │  newstg-consul1  consul server 1 — mgmt                                                       NEW STAGING  │
+  7|     │  newstg-consul2                                                                               NEW STAGING  │
+  8|     │  newstg-bastion  bastion                                                                      NEW STAGING  │
+  9|     │                                                                                                            │
+ 10|     │                                                                                                            │
+ 11|     │                                                                                                            │
+ 12|     │                                                                                                            │
+ 13|     │                                                                                                            │
+ 14|     │                                                                                                            │
+ 15|     │                                                                                                            │
+ 16|     │                                                                                                            │
+ 17|     │                                                                                                            │
+ 18|     │                                                                                                            │
+ 19|     │                                                                                                            │
+ 20|     ├────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+ 21|     │  ops@lab-a.example:22 via gate,two runs tmux attach -t x                  Keys ?    Quit esc    Connect ↵  │
+ 22|     ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  1: 5-114 245 dim
+  2: 5 245 dim, 7 on 236, 8-31 245 on 236, 32-104 on 236, 105-111 245 on 236, 112 on 236, 114 245 dim
+  3: 5 245 dim, 114 245 dim
+  4: 5 245 dim, 7-112 blue reverse, 114 245 dim
+  5: 5 245 dim, 24-32 245, 109-111 245, 114 245 dim
+  6: 5 245 dim, 24-45 245, 101-111 245, 114 245 dim
+  7: 5 245 dim, 101-111 245, 114 245 dim
+  8: 5 245 dim, 24-30 245, 101-111 245, 114 245 dim
+  9-19: 5 245 dim, 114 245 dim
+  20: 5-114 245 dim
+  21: 5 245 dim, 8-62 245, 81-84 245, 85-87 250 on 236, 91-94 245, 95-99 250 on 236, 103-109 245, 110-112 250 on 236, 114 245 dim
+  22: 5-114 245 dim
+cursor 8,2
+
+> enter
+exit code 5
+the shell's screen
+  0|> ssh -- lab-a
+  1|terminal: echo icanon icrnl isig opost
+  2|ssh -- lab-a
+  0: 0 245
+history
+  |now lab-a

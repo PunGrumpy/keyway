@@ -67,7 +67,6 @@ local function candidates(name)
   local home = os.getenv("HOME") or ""
   local list = {
     home .. "/.local/bin/" .. name,
-    home .. "/.cargo/bin/" .. name,
     "/opt/homebrew/bin/" .. name,
     "/usr/local/bin/" .. name,
   }

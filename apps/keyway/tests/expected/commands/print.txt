@@ -1,0 +1,132 @@
+=== the host and nothing else
+$ keyway --print --non-interactive -- stg-consul1   (inspect)
+exit 0
+out| stg-consul1
+$ keyway --print --non-interactive -- consul1.stg   (inspect)
+exit 0
+out| stg-consul1
+$ keyway pick --print --non-interactive stg-consul1   (inspect)
+exit 0
+out| stg-consul1
+$ keyway --non-interactive stg-consul1 --print   (inspect)
+exit 0
+out| stg-consul1
+
+=== in JSON
+$ keyway --print --json --non-interactive -- consul1.stg   (inspect)
+exit 0
+out| {
+out|   "host": "stg-consul1",
+out|   "env": "STAGING",
+out|   "what": "consul server 1",
+out|   "names": [
+out|     "stg-consul1",
+out|     "consul1.stg"
+out|   ]
+out| }
+
+=== a warning is left out of the JSON
+$ keyway --print --json --non-interactive warm-a   (warns)
+exit 0
+out| {
+out|   "host": "warm-a",
+out|   "env": "",
+out|   "what": "",
+out|   "names": [
+out|     "warm-a"
+out|   ]
+out| }
+$ keyway --print --non-interactive warm-a   (warns)
+exit 0
+out| warm-a
+err| ! <home>/.ssh/config: skipped, include cycle
+
+=== a loose match
+$ keyway --print db-pr   (names)
+exit 0
+out| db-prod
+$ keyway --print --json --non-interactive db-pr   (names)
+exit 1
+err| {"status":"action_required","reason":"no_match","message":"no host is named \"db-pr\"; \"db-prod\" matches loosely","fix":"connect with `keyway --non-interactive db-prod`, or list candidates with `keyway ls db-pr`."}
+
+=== exits as pick does
+$ keyway --print --json --non-interactive zzz   (names)
+exit 1
+err| {"status":"action_required","reason":"no_match","message":"no host matches \"zzz\"","fix":"list every host with `keyway ls`."}
+$ keyway --print --json zzz   (names)
+exit 1
+err| {"status":"action_required","reason":"no_match","message":"no host matches \"zzz\"","fix":"list every host with `keyway ls`."}
+$ keyway --print --json --non-interactive web   (names)
+exit 0
+out| {
+out|   "host": "web",
+out|   "env": "",
+out|   "what": "",
+out|   "names": [
+out|     "web"
+out|   ]
+out| }
+$ keyway --print --json --non-interactive   (names)
+exit 2
+err| {"status":"action_required","reason":"several_matches","message":"3 hosts to choose from, and --non-interactive never opens the picker","fix":"narrow the query to one host, or list them with `keyway ls`.","candidates":["web","web-2","db-prod"]}
+$ keyway --print --json   (names)
+exit 2
+err| {"status":"action_required","reason":"several_matches","message":"3 hosts to choose from, and the picker needs an interactive terminal","fix":"narrow the query to one host, or list them with `keyway ls`.","candidates":["web","web-2","db-prod"]}
+
+=== two hosts with one name
+$ keyway --non-interactive --print bastion   (repeated)
+exit 0
+out| bastion
+$ keyway --non-interactive --print shared   (repeated)
+exit 2
+err| Error: 2 hosts match "shared", and --non-interactive never opens the picker
+err| Fix: narrow the query to one host, or list them with `keyway ls shared`.
+
+=== a config error
+$ keyway --print --json --non-interactive x   (empty)
+exit 2
+err| {"status":"error","reason":"no_hosts","message":"no hosts found in ~/.ssh/config or the files it Includes","fix":"add `Host` lines; ENV and WHAT come from comments."}
+
+=== --json without --print
+$ keyway --json   (names)
+exit 2
+err| {"status":"action_required","reason":"usage","message":"keyway pick takes --json only with --print","fix":"print the picked host as JSON with `keyway --print --json`, or list hosts with `keyway ls --json`."}
+$ keyway pick --json web   (names)
+exit 2
+err| {"status":"action_required","reason":"usage","message":"keyway pick takes --json only with --print","fix":"print the picked host as JSON with `keyway --print --json`, or list hosts with `keyway ls --json`."}
+
+=== in $(...) at a terminal the host is saved
+$ keyway --print lab-a   (ui, terminal 80 wide, stdout is a pipe)
+exit 0
+out| lab-a
+file| .local: new, 0700 directory
+file| .local/state: new, 0700 directory
+file| .local/state/keyway: new, 0700 directory
+file| .local/state/keyway/history: new, 0600 "<now>\tlab-a\n"
+$ keyway --print --json lab-b   (ui, terminal 80 wide, stdout is a pipe)
+exit 0
+out| {
+out|   "host": "lab-b",
+out|   "env": "LAB",
+out|   "what": "build box",
+out|   "names": [
+out|     "lab-b"
+out|   ]
+out| }
+file| .local/state/keyway/history: written, 0600 "<now>\tlab-a\n<now>\tlab-b\n"
+
+=== a history that cannot be saved
+$ keyway --print --json lab-a   (terminal 80 wide, stdout is a pipe)
+exit 0
+out| {
+out|   "host": "lab-a",
+out|   "env": "LAB",
+out|   "what": "LAB — personal VMs",
+out|   "names": [
+out|     "lab-a"
+out|   ]
+out| }
+$ keyway --print lab-a   (terminal 80 wide, stdout is a pipe)
+exit 0
+out| lab-a
+err| \x1b[33m!\x1b[39m cannot save recent hosts to <home>/.local/state/keyway: File exists (os error 17)

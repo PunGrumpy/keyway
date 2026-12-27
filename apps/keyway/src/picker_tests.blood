@@ -1,0 +1,639 @@
+namespace keyway.picker.tests
+
+const CONFIG: str = "Host ab\nHost a\nHost b\nHost ab-b\nHost c\n"
+
+priv fn entries() -> Vec<keyway.config.Entry> fails { std.sys.IoError } {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Fs.make_dir_all("/h/.ssh")?
+        std.sys.Fs.write("/h/.ssh/config", std.bytes.of_str(CONFIG))?
+        try { keyway.config.load("/h")?.entries.clone() } catch { keyway.config.LoadError { .. } => [] }
+    }
+}
+
+priv fn open(query: str) -> keyway.picker.Picker fails { std.sys.IoError } {
+    keyway.picker.Picker.new(entries()?, query, keyway.history.Recents.none())
+}
+
+priv fn host(picker: keyway.picker.Picker) -> str {
+    match picker.selected() {
+        .Some(item) => picker.entry(item).host.clone(),
+        .None => "",
+    }
+}
+
+test "the arrows wrap and the page keys stop" {
+    let picker = open("")?
+    picker.follow(2)
+    let _ = picker.handle(.Up)
+    assert host(picker) == "c"
+    let _ = picker.handle(.Down)
+    assert host(picker) == "ab"
+    for _ in 0..9 { let _ = picker.handle(.PageDown) }
+    assert host(picker) == "c"
+    for _ in 0..9 { let _ = picker.handle(.PageUp) }
+    assert host(picker) == "ab" && picker.scroll == 0
+}
+
+test "an edit goes back to the best match" {
+    let picker = open("")?
+    let _ = picker.handle(.End)
+    let _ = picker.handle(.Char('b'))
+    assert picker.cursor == 0 && picker.query == "b" && host(picker) == "b"
+}
+
+test "enter picks the selected host, or says nothing matches" {
+    let picker = open("c")?
+    assert picker.handle(.Enter) is .Some(.Pick(_))
+    let _ = picker.handle(.Char('z'))
+    assert picker.handle(.Enter) is .Some(.NoMatch)
+}
+
+test "a paste cannot connect" {
+    let picker = open("")?
+    picker.paste("a\nb\n")
+    assert picker.query == "a b"
+}
+
+test "escape closes the help first, and ? is text once there is a query" {
+    let picker = open("")?
+    picker.help_room = 20
+    let _ = picker.handle(.Char('?'))
+    assert picker.help == .Some(0)
+    assert picker.handle(.Esc) is .None
+    assert picker.help is .None
+    let _ = picker.handle(.Char('a'))
+    let _ = picker.handle(.Char('?'))
+    assert picker.query == "a?"
+    assert picker.handle(.Esc) is .Some(.Cancel)
+}
+
+priv fn dozen(query: str) -> keyway.picker.Picker {
+    let lines: Vec<str> = []
+    for n in 0..12 { lines.push(if n < 10 { "h0$n" } else { "h$n" }) }
+    keyway.picker.Picker.new(keyway.fallback.tests.hosts(lines), query, keyway.history.Recents.none())
+}
+
+/// The first and the last host a frame of `room` lines shows, and the line of the bar.
+priv fn frame(mut picker: keyway.picker.Picker, room: u64) -> str {
+    picker.follow(room)
+    let rows = picker.view(room).rows
+    if rows.is_empty() { return "nothing" }
+    let bar = rows.view_of().find_index { row => row.selected } ?? 99
+    "${text_of(rows[0].host)}-${text_of(rows[rows.len() - 1].host)} $bar"
+}
+
+priv fn text_of(runs: Vec<keyway.Run>) -> str {
+    let out = ""
+    for run in runs { out.push(run.text) }
+    out
+}
+
+test "page keys move a page and jump keys to either end" {
+    let cases: Vec<(str, u64, u64, Vec<keyway.picker.Key>, str)> = [
+        ("", 5, 0, [.PageDown], "h05"),
+        ("", 5, 0, [.PageDown, .PageDown], "h10"),
+        ("", 5, 9, [.PageDown], "h11"),
+        ("", 5, 11, [.PageDown], "h11"),
+        ("", 5, 7, [.PageUp], "h02"),
+        ("", 5, 3, [.PageUp], "h00"),
+        ("", 5, 0, [.PageUp], "h00"),
+        ("", 0, 0, [.PageDown], "h01"),
+        ("", 5, 4, [.End], "h11"),
+        ("", 5, 4, [.Home], "h00"),
+        ("", 5, 0, [.End, .Down], "h00"),
+        ("", 5, 0, [.F(1), .End], "h11"),
+        ("h1", 5, 0, [.End], "h11"),
+        ("h1", 5, 0, [.PageDown], "h11"),
+        ("h1", 5, 1, [.PageUp], "h10"),
+        ("zz", 5, 0, [.PageDown, .PageUp, .Home, .End], ""),
+    ]
+    for (query, page, start, keys, want) in cases {
+        let picker = dozen(query)
+        picker.follow(page)
+        for _ in 0..start { let _ = picker.handle(.Down) }
+        for key in keys { assert picker.handle(key) is .None }
+        std.test.assert_eq_str("$query from $start", host(picker), want)
+    }
+}
+
+test "a page key moves the window with the selection" {
+    let picker = dozen("")
+    let _ = picker.handle(.Down)
+    assert frame(mut picker, 5) == "h00-h04 1"
+    let _ = picker.handle(.PageDown)
+    assert frame(mut picker, 5) == "h05-h09 1"
+    let _ = picker.handle(.PageDown)
+    assert frame(mut picker, 5) == "h07-h11 4"
+    let _ = picker.handle(.PageUp)
+    assert frame(mut picker, 5) == "h02-h06 4"
+    let _ = picker.handle(.Home)
+    assert frame(mut picker, 5) == "h00-h04 0"
+}
+
+test "rows taken and given back leave the window where it was" {
+    for room in [3u64, 0, 12] {
+        let picker = dozen("")
+        for _ in 0..4 { let _ = picker.handle(.Down) }
+        assert frame(mut picker, 5) == "h00-h04 4"
+        picker.follow(room)
+        assert frame(mut picker, 5) == "h00-h04 4"
+        picker.follow(3)
+        let _ = picker.handle(.Down)
+        assert frame(mut picker, 3) == "h03-h05 2"
+    }
+}
+
+test "an edit starts again at the best match" {
+    let picker = dozen("")
+    for _ in 0..9 { let _ = picker.handle(.Down) }
+    assert frame(mut picker, 5) == "h05-h09 4"
+    keyway.fallback.tests.type_text(mut picker, "h1")
+    assert frame(mut picker, 5) == "h10-h11 0"
+    keyway.fallback.tests.type_text(mut picker, "zz")
+    assert frame(mut picker, 5) == "nothing"
+}
+
+test "a paste is text" {
+    for (text, want) in [
+        ("a\tb\r\nc", "a b  c"), ("", ""), ("\n\r\n", ""), (" web \n", " web"), ("a\u{1b}[31mb", "a [31mb"),
+        ("web\u{202e}1", "web 1"),
+    ] {
+        let picker = open("")?
+        picker.paste(text)
+        std.test.assert_eq_str("pasted", picker.query(), want)
+    }
+}
+
+test "the editing keys" {
+    let picker = open("")?
+    keyway.fallback.tests.type_text(mut picker, "ab cd")
+    let steps: Vec<(keyway.picker.Key, str)> = [
+        (.Backspace, "ab c"), (.Ctrl('w'), "ab "), (.Ctrl('w'), ""), (.Char('x'), "x"), (.Char('\u{9b}'), "x"),
+        (.Char('é'), "xé"), (.Ctrl('h'), "x"), (.Ctrl('u'), ""), (.Ctrl('u'), ""),
+    ]
+    for (key, want) in steps {
+        assert picker.handle(key) is .None
+        assert picker.query() == want
+    }
+}
+
+test "an edit that changes nothing keeps the cursor" {
+    let picker = open("")?
+    let _ = picker.handle(.Down)
+    let keys: Vec<keyway.picker.Key> = [.Backspace, .Ctrl('u'), .Ctrl('w'), .Ctrl('h')]
+    for key in keys { let _ = picker.handle(key) }
+    assert picker.cursor == 1
+}
+
+test "resolve settles a query without the picker" {
+    let cases: Vec<(Vec<str>, str, str)> = [
+        (["a"], "", "one a"),
+        (["a", "b"], "", "many 2"),
+        (["a", "b"], "b", "one b"),
+        (["a", "b"], "zz", "none"),
+        (["web", "web-2", "db"], "web", "one web"),
+        (["web1", "web2", "db"], "web", "many 2"),
+        (["stg-consul1 consul1.stg", "other"], "consul1.stg", "one stg-consul1"),
+        (["db-prod # Postgres primary", "web"], "postgres", "loose db-prod"),
+        (["^web", "web-2"], "^web", "one ^web"),
+        (["db$$", "db-2"], "db$$", "one db$$"),
+        (["a\\b", "ab"], "a\\b", "one a\\b"),
+        (["x ^web", "web-2"], "^web", "one x"),
+        (["app1 shared bastion", "app2 shared", "bastion"], "bastion", "one bastion"),
+        (["app1 shared", "app2 shared"], "shared", "many 2"),
+    ]
+    for (lines, query, want) in cases {
+        let picker = keyway.picker.Picker.new(keyway.fallback.tests.hosts(lines), query, keyway.history.Recents.none())
+        std.test.assert_eq_str(query, keyway.fallback.tests.settles(picker), want)
+        let _ = picker.handle(.Down)
+        std.test.assert_eq_str(query, keyway.fallback.tests.settles(picker), want)
+    }
+}
+
+test "the rows say when a host was used, and history never settles anything" {
+    let lines: Vec<str> = ["web", "web-2", "db-prod"]
+    let recents = keyway.fallback.tests.used([("web-2", 7_200), ("db-prod", 259_200)])
+    let picker = keyway.picker.Picker.new(keyway.fallback.tests.hosts(lines), "", recents)
+    let ages: Vec<str> = []
+    for row in picker.view(99).rows { ages.push("${text_of(row.host)}:${row.last}") }
+    assert std.text.join(ages, " ") == "web-2:2h db-prod:3d web:"
+    assert host(picker) == "web-2"
+    keyway.fallback.tests.type_text(mut picker, "web")
+    assert picker.view(5).recents && !dozen("").view(5).recents
+    for query in ["", "web", "web-2", "db", "zz"] {
+        let with_uses = keyway.picker.Picker.new(keyway.fallback.tests.hosts(lines), query, recents)
+        let without = keyway.picker.Picker.new(keyway.fallback.tests.hosts(lines), query, keyway.history.Recents.none())
+        assert keyway.fallback.tests.settles(with_uses) == keyway.fallback.tests.settles(without)
+    }
+}
+
+test "ages are at most three cells" {
+    let cases: Vec<(u64, str)> = [
+        (0, "now"), (59, "now"), (60, "1m"), (3_599, "59m"), (3_600, "1h"), (86_399, "23h"), (86_400, "1d"),
+        (1_209_599, "13d"), (1_209_600, "2w"), (31_535_999, "52w"), (31_536_000, "1y"), (4_000_000_000, "99y"),
+    ]
+    for (ago, want) in cases {
+        let recents = keyway.history.Recents { now: 5_000_000_000, last: Map.new() }
+        recents.last.insert("a", 5_000_000_000 - ago)
+        let got = match recents.last(keyway.fallback.tests.hosts(["a"])[0]) { .Some(last) => last.ago, .None => "" }
+        std.test.assert_eq_str("$ago", got, want)
+    }
+}
+
+priv fn help_page(picker: keyway.picker.Picker) -> str {
+    match picker.view(1).help_page {
+        .Some(page) => "${page.page} of ${page.pages}, from ${page.from}",
+        .None => if picker.help_open() { "no room" } else { "closed" },
+    }
+}
+
+test "on a short terminal f1 turns the pages of the help, then closes it" {
+    let picker = open("")?
+    picker.fit_help(8)
+    let turns: Vec<keyway.picker.Key> = [.F(1), .Char('?')]
+    for key in turns {
+        for want in ["1 of 3, from 0", "2 of 3, from 5", "3 of 3, from 10", "closed"] {
+            let _ = picker.handle(key)
+            std.test.assert_eq_str("help", help_page(picker), want)
+        }
+    }
+    assert picker.query() == ""
+    // On a query `?` is typed, and the page stays.
+    let _ = picker.handle(.F(1))
+    keyway.fallback.tests.type_text(mut picker, "a?")
+    assert picker.query() == "a?" && help_page(picker) == "1 of 3, from 0"
+}
+
+test "a resize shows the page that holds the first key of the page it was on" {
+    let picker = open("")?
+    picker.fit_help(8)
+    let _ = picker.handle(.F(1))
+    let _ = picker.handle(.F(1))
+    picker.fit_help(6)
+    assert help_page(picker) == "2 of 4, from 3"
+    let _ = picker.handle(.F(1))
+    assert help_page(picker) == "3 of 4, from 6"
+    picker.fit_help(16)
+    assert help_page(picker) == "1 of 1, from 0"
+    picker.fit_help(2)
+    assert help_page(picker) == "no room"
+    let _ = picker.handle(.F(1))
+    assert help_page(picker) == "closed"
+}
+
+test "a suggestion shows while the first query matches nothing" {
+    let picker = open("lsx")?
+    picker.suggest("keyway list")
+    let _ = picker.handle(.Down)
+    let _ = picker.handle(.F(1))
+    assert picker.view(5).suggestion == .Some("keyway list")
+    let _ = picker.handle(.Char('z'))
+    let _ = picker.handle(.Backspace)
+    assert picker.query() == "lsx" && picker.view(5).suggestion is .None
+    let matched = open("ab")?
+    matched.suggest("keyway list")
+    assert matched.view(5).suggestion is .None
+}
+
+/// The picker reads every key that is waiting before it draws.
+const MOST_KEYS: u8 = 2
+/// Page keys between frames that have no row move `scroll` and `rest` without end, and the next frame
+/// with one brings the window back. Past this many lines, more is the same.
+const MOST_SCROLL: u64 = 8
+
+/// What a frame put on the screen: the query it was for, the host under the bar, which the prompt
+/// names even with no room for the list, and then the listed ones.
+@derive(Eq, Hash)
+pub struct Glass {
+    query: str,
+    hosts: Vec<str>,
+}
+
+priv fn Glass.of(picker: keyway.picker.Picker, room: u64) -> Glass {
+    let hosts: Vec<str> = [keyway.fallback.tests.selected(picker)]
+    for row in picker.view(room).rows {
+        let name = ""
+        for run in row.host { name.push(run.text) }
+        hosts.push(move name)
+    }
+    Glass { query: picker.query.clone(), hosts }
+}
+
+@derive(Eq, Hash)
+pub struct State {
+    query: str,
+    cursor: u64,
+    scroll: u64,
+    rest: u64,
+    /// `page` and `help_room`: a frame sets both.
+    room: u64,
+    help: Option<u64>,
+    seen: bool,
+    shown: Option<keyway.picker.Shown>,
+    glass: Option<Glass>,
+    /// Keys since the last frame that had rows.
+    keys: u8,
+}
+
+@derive(Copy, Eq, Hash)
+pub enum Step {
+    Press { key: u8 }
+    /// One of `PASTES`.
+    Paste { which: u8 }
+    /// The window changed, and nothing is drawn yet.
+    Resize { room: u64 }
+    Frame { room: u64 }
+}
+
+@derive(Copy, Eq)
+pub enum Fault {
+    None
+    TakesHiddenRows
+    KeepsCursor
+    EscapeTurns
+    NeverScrolls
+    TrustsGuesses
+    SeenForever
+    ForgetsFrames
+    /// The window scrolls from where the last frame left it, not from where the last key did.
+    LosesRest
+    /// A command connects at once although keyway would leave some of it out.
+    DropsOptions
+    /// A command that names a host lets Enter take any row.
+    TakesAnyRow
+}
+
+/// The real `handle`, `paste`, `follow` and `drawn` over a few hosts. The first state has no frame
+/// yet: its list has 0 rows.
+pub struct Small {
+    entries: Vec<keyway.config.Entry>,
+    starts: Vec<str>,
+    keys: Vec<u8>,
+    pastes: Vec<u8>,
+    rooms: Vec<u64>,
+    /// Queries of at most this many letters are typed, and one letter more on a pasted one.
+    letters: u64,
+    /// Fallbacks are in reach, so what the frames showed is part of the state.
+    guesses: bool,
+    fault: Fault,
+}
+
+/// A near name of one host, a near name of two, a command that is a host, one that says more, one
+/// with a part of a name and one with a near name.
+const PASTES: [str; 6] = ["wbe", "we-3", "ssh web", "ssh -v web", "ssh b", "ssh wbe"]
+
+priv fn key_of(key: u8) -> keyway.picker.Key {
+    match key {
+        0 => .Up, 1 => .Down, 2 => .PageUp, 3 => .PageDown, 4 => .Home, 5 => .End, 6 => .Backspace,
+        7 => .F(1), 8 => .Esc, 9 => .Char('?'), 10 => .Char('a'), 11 => .Char('b'), 12 => .Char('z'),
+        13 => .Ctrl('w'), 14 => .Ctrl('u'), _ => .Ctrl('d'),
+    }
+}
+
+priv fn Small.picker(m: Small, s: State) -> keyway.picker.Picker {
+    let picker = m.open(s.query)
+    picker.cursor = s.cursor
+    picker.scroll = s.scroll
+    picker.rest = s.rest
+    picker.page = s.room
+    picker.help = s.help
+    picker.help_room = s.room
+    picker.seen = s.seen
+    picker.shown = s.shown.clone()
+    picker
+}
+
+priv fn Small.open(m: Small, query: str) -> keyway.picker.Picker {
+    keyway.picker.Picker.with_fallbacks(m.entries.clone(), query, keyway.history.Recents.none())
+}
+
+priv fn Small.state_of(m: Small, picker: keyway.picker.Picker, glass: Option<Glass>, keys: u8) -> State {
+    let state = State {
+        query: picker.query.clone(), cursor: picker.cursor, scroll: picker.scroll, rest: picker.rest,
+        room: picker.page, help: picker.help, seen: false, shown: .None, glass: .None, keys,
+    }
+    if m.guesses {
+        state.seen = picker.seen
+        state.shown = picker.shown.clone()
+        state.glass = glass.clone()
+    }
+    state
+}
+
+priv fn Small.press(m: Small, mut picker: keyway.picker.Picker, key: keyway.picker.Key) -> Option<keyway.picker.Outcome> {
+    let cursor = picker.cursor
+    let seen = picker.seen
+    if m.fault == .EscapeTurns && key is .Esc && picker.help is .Some(_) { return picker.handle(.F(1)) }
+    let trusts = m.fault == .TrustsGuesses || (m.fault == .DropsOptions && picker.reading is .Pasted(_))
+    if trusts && key is .Enter && picker.selected() is .Some(item) { return .Some(.Pick(item)) }
+    if m.fault == .TakesHiddenRows && key is .Enter && picker.shown is .Some(shown) {
+        picker.shown = .Some(keyway.picker.Shown { cursor, ..shown.clone() })
+    }
+    if m.fault == .TakesAnyRow && key is .Enter && picker.resolve() is .One(_) { return .Some(.Pick(picker.matches[cursor])) }
+    let ended = picker.handle(key)
+    if m.fault == .KeepsCursor && key is .Char(_) { picker.cursor = cursor }
+    if m.fault == .SeenForever && seen {
+        picker.seen = true
+        picker.shown = .Some(keyway.picker.Shown { query: picker.query.clone(), cursor: picker.cursor, from: 0, to: 0 })
+    }
+    ended
+}
+
+priv fn Small.names(m: Small, query: str, item: u64) -> bool {
+    query == m.entries[item].host || query == "ssh ${m.entries[item].host}"
+}
+
+priv fn Small.check_enter(m: Small, s: State, given: keyway.picker.Picker, mut broken: Vec<verify.FailureId>) {
+    let picker = given.clone()
+    let guess = m.guesses && !picker.matches.is_empty()
+        && keyway.picker.Picker.new(m.entries.clone(), s.query, keyway.history.Recents.none()).matches.is_empty()
+    let on = picker.selected()
+    let host = keyway.fallback.tests.selected(picker)
+    let on_screen = s.glass is .Some(glass) && glass.query == s.query && glass.hosts.contains(host)
+    let under_bar = on_screen && s.glass is .Some(glass) && glass.hosts[0] == host
+    match m.press(mut picker, .Enter) {
+        .Some(.Pick(item)) => {
+            if on != .Some(item) { broken.push(verify.FailureId.invariant("enter", .Custom("another host"))) }
+            if guess && !on_screen && !m.names(s.query, item) {
+                broken.push(verify.FailureId.invariant("unseen", .Custom("connected to a guess no frame showed")))
+            }
+        }
+        .Some(.NoMatch) => if on.is_some() { broken.push(verify.FailureId.invariant("enter", .Custom("lost the host"))) },
+        .Some(.Cancel) => broken.push(verify.FailureId.invariant("enter", .Custom("cancelled"))),
+        .None => {
+            if !guess || under_bar { broken.push(verify.FailureId.invariant("leave", .Custom("soft lock"))) }
+            if picker.query != s.query || picker.selected() != on {
+                broken.push(verify.FailureId.invariant("enter", .Custom("changed the picker")))
+            }
+            if m.fault != .ForgetsFrames { picker.drawn() }
+            if m.press(mut picker, .Enter) is .None {
+                broken.push(verify.FailureId.invariant("leave", .Custom("soft lock")))
+            }
+        }
+    }
+}
+
+impl verify.Model<State, Step> for Small {
+    fn init(m: Self, mut out: Vec<State>) {
+        for query in m.starts { out.push(m.state_of(m.open(query), .None, 0)) }
+    }
+    fn actions(m: Self, s: State, mut out: Vec<Step>) {
+        let pasted = false
+        for paste in PASTES { if paste == s.query { pasted = true } }
+        if s.keys < MOST_KEYS {
+            for key in m.keys {
+                if key >= 9 && key <= 12 && s.query.len() >= m.letters && !pasted { continue }
+                out.push(.Press(key))
+            }
+            if s.query.is_empty() { for which in m.pastes { out.push(.Paste(which)) } }
+        }
+        for room in m.rooms {
+            out.push(.Frame(room))
+            if m.guesses && room != s.room { out.push(.Resize(room)) }
+        }
+    }
+    fn step(m: Self, s: State, a: Step) -> Option<State> {
+        let picker = m.picker(s)
+        match a {
+            .Press(key) => {
+                if m.press(mut picker, key_of(key)) is .Some(_) || picker.scroll > MOST_SCROLL { return .None }
+                .Some(m.state_of(picker, s.glass, s.keys + 1))
+            }
+            .Paste(which) => {
+                picker.paste(PASTES[which.to_u64()])
+                .Some(m.state_of(picker, s.glass, s.keys + 1))
+            }
+            .Resize(room) => {
+                m.fit(mut picker, room)
+                .Some(m.state_of(picker, s.glass, s.keys))
+            }
+            .Frame(room) => {
+                m.fit(mut picker, room)
+                if m.fault != .ForgetsFrames { picker.drawn() }
+                .Some(m.state_of(picker, .Some(Glass.of(picker, room)), if room == 0 { s.keys } else { 0 }))
+            }
+        }
+    }
+    fn check(m: Self, s: State, mut broken: Vec<verify.FailureId>) {
+        let picker = m.picker(s)
+        let listed = match picker.selected() {
+            .Some(item) => picker.matches.contains(item) && item < m.entries.len(),
+            .None => picker.matches.is_empty(),
+        }
+        if !listed { broken.push(verify.FailureId.invariant("selection", .Custom("not listed"))) }
+        let shown = picker.cursor >= picker.scroll && picker.cursor < picker.scroll + s.room
+        if s.keys == 0 && s.room > 0 && !picker.matches.is_empty() && !shown {
+            broken.push(verify.FailureId.invariant("frame", .Custom("selection hidden")))
+        }
+        // Rows taken by a resize or the help and given back show the same hosts.
+        if s.keys == 0 && s.room > 0 {
+            for room in m.rooms {
+                let resized = picker.clone()
+                m.fit(mut resized, room)
+                m.fit(mut resized, s.room)
+                if resized.scroll != s.scroll {
+                    broken.push(verify.FailureId.invariant("resize", .Custom("the window moved")))
+                }
+            }
+        }
+        // No soft lock: two escapes leave from anywhere, and so does ctrl+c at once.
+        let again = picker.clone()
+        if m.press(mut again, .Ctrl('c')) is .None {
+            broken.push(verify.FailureId.invariant("leave", .Custom("soft lock")))
+        }
+        m.check_enter(s, picker, mut broken)
+        let first = m.press(mut picker, .Esc)
+        if first is .None && m.press(mut picker, .Esc) is .None {
+            broken.push(verify.FailureId.invariant("escape", .Custom("soft lock")))
+        }
+    }
+}
+
+priv fn Small.fit(m: Small, mut picker: keyway.picker.Picker, room: u64) {
+    let scroll = picker.scroll
+    if m.fault == .LosesRest { picker.rest = scroll }
+    picker.fit_help(room)
+    picker.follow(room)
+    if m.fault == .NeverScrolls { picker.scroll = scroll }
+}
+
+impl verify.Named<Step> for Small {
+    fn action_name(_m: Self, a: Step) -> str {
+        match a {
+            .Press(key) => "key $key",
+            .Paste(which) => "paste ${PASTES[which.to_u64()]}",
+            .Resize(room) => "resize to $room",
+            .Frame(room) => "frame of $room",
+        }
+    }
+}
+
+/// Every key that moves or edits, over five hosts, queries that match five, three, one and none, and
+/// lists of 0, 1, 2 and 8 rows: none, one, too few for the hosts, and enough for them.
+priv fn moving(fault: Fault) -> Small fails { std.sys.IoError } {
+    let keys: Vec<u8> = [0, 1, 2, 3, 4, 5, 6, 10, 11, 12, 13, 14, 15]
+    Small { entries: entries()?, starts: ["", "ab-"], keys, pastes: [], rooms: [0, 1, 2, 8], letters: 2, guesses: false, fault }
+}
+
+/// The keys of the help beside a few that leave it open. Eight rows are too few for all of it.
+priv fn helping(fault: Fault) -> Small fails { std.sys.IoError } {
+    Small { keys: [1, 3, 6, 7, 8, 9, 10], ..moving(fault)? }
+}
+
+priv fn guessing(fault: Fault) -> Small {
+    let starts: Vec<str> = [""]
+    for paste in PASTES { starts.push(paste.clone()) }
+    Small {
+        entries: keyway.fallback.tests.hosts(["web", "web-2", "db", "ab"]),
+        starts, keys: [1, 6, 11, 12, 13, 14], pastes: [0, 1, 2, 3, 4, 5], rooms: [0, 1, 8], letters: 2, guesses: true, fault,
+    }
+}
+
+test "every state of a small picker selects a listed host, shows it and can be left" {
+    let explored = verify.spec<Small, State, Step>(moving(.None)?).try_explore(.{ name: "picker" })
+    explored.verdict.assert_proved()
+    assert explored.verdict is .Proved { stats: .Graph { states, .. } } && states > 1000
+}
+
+test "every state of the open help keeps the list in sight and can be left" {
+    let explored = verify.spec<Small, State, Step>(helping(.None)?).try_explore(.{ name: "help" })
+    explored.verdict.assert_proved()
+    assert explored.verdict is .Proved { stats: .Graph { states, .. } } && states > 1000
+}
+
+test "enter never connects to a guess no frame showed, and is never dead after the frame" {
+    let explored = verify.spec<Small, State, Step>(guessing(.None)).try_explore(.{ name: "fallbacks" })
+    explored.verdict.assert_proved()
+    assert explored.verdict is .Proved { stats: .Graph { states, .. } } && states > 1000
+}
+
+test "the model catches a cursor left behind, a hidden selection, a moved window and a soft lock" {
+    let caught: Vec<verify.BreakVerdict> = []
+    for (name, fault, op) in [
+        ("keeps the cursor", Fault.KeepsCursor, "selection"),
+        ("never scrolls", Fault.NeverScrolls, "frame"),
+        ("escape turns the page", Fault.EscapeTurns, "escape"),
+        ("loses the rest", Fault.LosesRest, "resize"),
+    ] {
+        let model = if op == "escape" { helping(fault)? } else { moving(fault)? }
+        let spec = verify.spec<Small, State, Step>(model)
+        caught.push(verify.breaks(name.clone(), spec.try_explore(.{ name: "picker" }).verdict, op: .Some(op.clone())))
+    }
+    verify.assert_all_break(caught)
+}
+
+test "the model catches every way to connect to a guess" {
+    let caught: Vec<verify.BreakVerdict> = []
+    for (name, fault, op) in [
+        ("trusts guesses", Fault.TrustsGuesses, "unseen"),
+        ("seen forever", Fault.SeenForever, "unseen"),
+        ("drops options", Fault.DropsOptions, "unseen"),
+        ("takes hidden rows", Fault.TakesHiddenRows, "unseen"),
+        ("takes any row", Fault.TakesAnyRow, "unseen"),
+        ("forgets frames", Fault.ForgetsFrames, "leave"),
+    ] {
+        let spec = verify.spec<Small, State, Step>(guessing(fault))
+        caught.push(verify.breaks(name.clone(), spec.try_explore(.{ name: "fallbacks" }).verdict, op: .Some(op.clone())))
+    }
+    verify.assert_all_break(caught)
+}

@@ -1,6 +1,0 @@
----
-source: crates/keyway/tests/fallback_test.rs
-expression: stderr(&out)
----
-Error: no host matches "newstg-consul9"
-Fix: did you mean `keyway newstg-consul1` or `keyway newstg-consul2`?

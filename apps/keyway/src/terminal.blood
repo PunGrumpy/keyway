@@ -1,0 +1,141 @@
+/// The terminal while the picker has it: raw mode, the alternate screen and pastes marked as such.
+///
+/// std remembers how the terminal was and what undoes the modes. It puts them back when a signal
+/// ends or stops the process and when the code traps, and takes the terminal again after a stop.
+/// `Terminal.leave` is the way out that is not one of those.
+namespace keyway.tui
+
+const ENTER: str = "\u{1b}[?1049h\u{1b}[?2004h"
+/// Ends a frame cut short, resets the attributes, shows the cursor, stops marking pastes and leaves
+/// the alternate screen.
+const RESTORE: str = "\u{1b}[?2026l\u{1b}[0m\u{1b}[?25h\u{1b}[?2004l\u{1b}[?1049l"
+const STDIN: i32 = 0
+/// The most that is read at once.
+const READ: u64 = 1024
+
+/// Hands std's own terminal calls to std's own wait and entry, which ask for them as a service.
+priv layer TermBridge: std.os.TermExitBridge, std.os.TermWaitBridge needs { std.os.Libc } {
+    fn enter_raw(input: i32, output: i32) -> i32 { std.os.term_exit_enter_raw(input, output) }
+    fn abort_enter() -> i32 { std.os.term_exit_abort_enter() }
+    fn write_owned_once(fd: i32, buf: [u8]) -> (i64, i32) { std.os.term_exit_write_owned_once(fd, buf) }
+    fn read_owned_once(fd: i32, mut buf: [u8]) -> (i64, i32) { std.os.term_exit_read_owned_once(fd, mut buf) }
+    fn take_resumed() -> i32 { std.os.term_exit_take_resumed() }
+    fn resume_err_for(fd: i32) -> i32 { std.os.term_exit_resume_err_for(fd) }
+    fn resume_err_for_wait(fd: i32, extra_fd: i32) -> i32 { std.os.term_exit_resume_err_for_wait(fd, extra_fd) }
+    fn wait_watch_tty(fd: i32, extra_fd: i32, owner_in: i32, owner_out: i32) -> i32 {
+        std.os.term_exit_wait_watch_tty(fd, extra_fd, owner_in, owner_out)
+    }
+}
+
+/// Keys come from stdin; `output` is what the picker draws on.
+@derive(Copy)
+pub struct Terminal { output: i32 }
+
+@derive(Copy)
+pub struct Woken {
+    input: bool,
+    /// The window has a new size, or the picker is back after a stop: what is on the screen is not
+    /// the last frame.
+    resized: bool,
+}
+
+/// A failure's own code, for a call that answers with a negative one.
+priv fn code_of(result: i64) -> std.os.Errno { std.os.Errno { code: (-result).to_i32() } }
+
+pub fn Terminal.enter(surface: keyway.interaction.Surface) -> Terminal
+needs { std.os.Libc, std.sys.Fs, std.sys.ProcSys } fails { std.os.Errno } {
+    if !std.os.linux() { forget_the_parents_flags() }
+    let output = match surface {
+        .Stdout => 1,
+        .Tty => dev_tty()?,
+    }
+    let entered = provide { TermBridge } { std.os.term_enter(STDIN, output) }
+    if entered < 0 { fail code_of(entered.to_i64()) }
+    let modes = std.os.term_exit_step_for(output, 1, std.bytes.of_str(ENTER).view_of(), std.bytes.of_str(RESTORE).view_of())
+    if modes != 0 {
+        provide { TermBridge } { let _ = std.os.term_abort() }
+        fail std.os.Errno { code: modes }
+    }
+    Terminal { output }
+}
+
+/// macOS keeps the flags of a signal that the parent caught through `exec`. std reads `SA_SIGINFO` as
+/// a handler of someone else's, and would leave the terminal as it is when that signal comes.
+priv fn forget_the_parents_flags() needs { std.sys.ProcSys } {
+    for signal in [std.os.SIGHUP, std.os.SIGINT, std.os.SIGQUIT, std.os.SIGTERM, std.os.SIGTSTP] {
+        let plain = std.os.DarwinSigaction { handler: std.os.SIG_DFL, mask: 0, flags: 0 }
+        let now = plain
+        let asked = try std.sys.ProcSys.darwin_sigaction(signal, .None, mut now)
+        if asked is .Ok(_) && now.handler == std.os.SIG_DFL {
+            let _ = try std.sys.ProcSys.darwin_sigaction(signal, .Some(plain), mut now)
+        }
+    }
+}
+
+priv fn dev_tty() -> i32 needs { std.sys.Fs } fails { std.os.Errno } {
+    try { std.os.into_raw(std.sys.Fs.open("/dev/tty", .ReadWrite)?) } catch {
+        std.sys.IoError { kind, .. } => fail std.os.Errno { code: keyway.text.os_code(kind) },
+    }
+}
+
+/// Gives the terminal back as it was. What was typed ahead stays for the program that comes next.
+pub fn Terminal.leave(terminal: Terminal) needs { std.os.Libc } fails { std.os.Errno } {
+    let left = std.os.term_exit_finish_for(terminal.output, 1)
+    let _ = std.os.term_leave(-1)
+    if left != 0 { fail std.os.Errno { code: left } }
+}
+
+/// `TIOCGWINSZ`: the terminal is never asked with an escape sequence.
+pub fn Terminal.space(terminal: Terminal) -> Space needs { std.os.Libc } {
+    try {
+        let size = std.os.term_winsize(terminal.output)?
+        Space.reported(size.cols.to_u64(), size.rows.to_u64())
+    } catch {
+        std.os.Errno { .. } => Space.reported(0, 0),
+    }
+}
+
+/// Waits for input or a new size, at most `ns` when it is not negative.
+pub fn Terminal.wait(terminal: Terminal, ns: i64) -> Woken needs { std.os.Libc } fails { std.os.Errno } {
+    let bits = provide { TermBridge } { std.os.term_wait_for(STDIN, STDIN, terminal.output, ns) }
+    if bits == -std.os.EINTR { return Woken { input: false, resized: false } }
+    if bits < 0 { fail code_of(bits.to_i64()) }
+    Woken { input: bits & 1 != 0, resized: bits & ~1 != 0 }
+}
+
+pub fn Terminal.read(terminal: Terminal, mut decoder: Decoder) -> Vec<Event> needs { std.os.Libc } fails { std.os.Errno } {
+    let events: Vec<Event> = []
+    let bytes: Vec<u8> = Vec.filled(READ, 0)
+    loop {
+        let got = provide { TermBridge } { std.os.term_read_once(STDIN, mut bytes.slice_mut(0, READ)) }
+        if got == 0 { fail std.os.Errno { code: std.os.EIO } }
+        if got < 0 {
+            let error = code_of(got)
+            if error.code != std.os.EINTR && error.code != std.os.EAGAIN { fail error }
+        } else {
+            let n = got.to_u64()
+            decoder.feed(bytes.view_of()[0..n], n == READ, mut events)
+        }
+        // One poll, so a read never waits for a key.
+        if std.os.term_poll(STDIN, std.os.POLLIN, 0) <= 0 { break }
+    }
+    events
+}
+
+pub fn Terminal.write(terminal: Terminal, text: str) needs { std.os.Libc } fails { std.os.Errno } {
+    let bytes = std.bytes.of_str(text)
+    let at: u64 = 0
+    while at < bytes.len() {
+        let wrote = provide { TermBridge } { std.os.term_write_once(terminal.output, bytes.view_of()[at..]) }
+        if wrote >= 0 {
+            at += wrote.to_u64()
+        } else {
+            let error = code_of(wrote)
+            if error.code == std.os.EAGAIN {
+                let _ = std.os.term_poll(terminal.output, std.os.POLLOUT, -1)
+            } else if error.code != std.os.EINTR {
+                fail error
+            }
+        }
+    }
+}

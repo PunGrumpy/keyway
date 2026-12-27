@@ -2,8 +2,7 @@
   "name": "keyway-monorepo",
   "private": true,
   "workspaces": [
-    "apps/*",
-    "crates/keyway"
+    "apps/*"
   ],
   "type": "module",
   "scripts": {

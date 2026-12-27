@@ -1,0 +1,103 @@
+=== a pasted command that is only a host
+keyway 'ssh lab-a'   (ui)   exit 0   out| ssh -- lab-a
+keyway --non-interactive 'ssh lab-a'   (ui)   exit 0   out| ssh -- lab-a
+keyway --print 'ssh lab-a'   (ui)   exit 0   out| lab-a
+keyway --print --json 'ssh lab-a'   (ui)   exit 0   out| {"host": "lab-a", "env": "LAB", "what": "LAB — personal VMs", "names": ["lab-a"]}
+keyway 'ssh -- lab-a'   (ui)   exit 0   out| ssh -- lab-a
+keyway --non-interactive 'ssh -- lab-a'   (ui)   exit 0   out| ssh -- lab-a
+keyway --print 'ssh -- lab-a'   (ui)   exit 0   out| lab-a
+keyway --print --json 'ssh -- lab-a'   (ui)   exit 0   out| {"host": "lab-a", "env": "LAB", "what": "LAB — personal VMs", "names": ["lab-a"]}
+keyway 'ssh ssh://lab-a'   (ui)   exit 0   out| ssh -- lab-a
+keyway --non-interactive 'ssh ssh://lab-a'   (ui)   exit 0   out| ssh -- lab-a
+keyway --print 'ssh ssh://lab-a'   (ui)   exit 0   out| lab-a
+keyway --print --json 'ssh ssh://lab-a'   (ui)   exit 0   out| {"host": "lab-a", "env": "LAB", "what": "LAB — personal VMs", "names": ["lab-a"]}
+keyway 'ssh web'   (names)   exit 0   out| ssh -- web
+keyway --non-interactive 'ssh web'   (names)   exit 0   out| ssh -- web
+keyway --print 'ssh web'   (names)   exit 0   out| web
+keyway --print --json 'ssh web'   (names)   exit 0   out| {"host": "web", "env": "", "what": "", "names": ["web"]}
+keyway 'ssh pg-primary'   (names)   exit 0   out| ssh -- db-prod
+keyway --non-interactive 'ssh pg-primary'   (names)   exit 0   out| ssh -- db-prod
+keyway --print 'ssh pg-primary'   (names)   exit 0   out| db-prod
+keyway --print --json 'ssh pg-primary'   (names)   exit 0   out| {"host": "db-prod", "env": "", "what": "Postgres primary", "names": ["db-prod", "pg-primary"]}
+
+=== a pasted command with more in it
+keyway 'ssh lab-a -p 22'   (ui)   exit 2   err| Error: 1 host matches "lab-a" in the ssh command, keyway would ignore -p 22, and the picker needs an interactive terminal
+keyway --non-interactive 'ssh lab-a -p 22'   (ui)   exit 2   err| Error: 1 host matches "lab-a" in the ssh command, keyway would ignore -p 22, and --non-interactive never opens the picker
+keyway --print 'ssh lab-a -p 22'   (ui)   exit 2   err| Error: 1 host matches "lab-a" in the ssh command, keyway would ignore -p 22, and the picker needs an interactive terminal
+keyway --print --json 'ssh lab-a -p 22'   (ui)   exit 2   err| {"status":"action_required","reason":"several_matches","message":"1 host matches \"lab-a\" in the ssh command, keyway would ignore -p 22, and the picker needs an interactive terminal","fix":"connect with `keyway lab-a`, or list candidates with `keyway ls lab-a`.","candidates":["lab-a"]}
+keyway 'ssh -p 22 deploy@lab-a'   (ui)   exit 2   err| Error: 1 host matches "lab-a" in the ssh command, keyway would ignore -p 22, user deploy, and the picker needs an interactive terminal
+keyway --non-interactive 'ssh -p 22 deploy@lab-a'   (ui)   exit 2   err| Error: 1 host matches "lab-a" in the ssh command, keyway would ignore -p 22, user deploy, and --non-interactive never opens the picker
+keyway --print 'ssh -p 22 deploy@lab-a'   (ui)   exit 2   err| Error: 1 host matches "lab-a" in the ssh command, keyway would ignore -p 22, user deploy, and the picker needs an interactive terminal
+keyway --print --json 'ssh -p 22 deploy@lab-a'   (ui)   exit 2   err| {"status":"action_required","reason":"several_matches","message":"1 host matches \"lab-a\" in the ssh command, keyway would ignore -p 22, user deploy, and the picker needs an interactive terminal","fix":"connect with `keyway lab-a`, or list candidates with `keyway ls lab-a`.","candidates":["lab-a"]}
+keyway 'ssh deploy@lab-a'   (ui)   exit 2   err| Error: 1 host matches "lab-a" in the ssh command, keyway would ignore user deploy, and the picker needs an interactive terminal
+keyway --non-interactive 'ssh deploy@lab-a'   (ui)   exit 2   err| Error: 1 host matches "lab-a" in the ssh command, keyway would ignore user deploy, and --non-interactive never opens the picker
+keyway --print 'ssh deploy@lab-a'   (ui)   exit 2   err| Error: 1 host matches "lab-a" in the ssh command, keyway would ignore user deploy, and the picker needs an interactive terminal
+keyway --print --json 'ssh deploy@lab-a'   (ui)   exit 2   err| {"status":"action_required","reason":"several_matches","message":"1 host matches \"lab-a\" in the ssh command, keyway would ignore user deploy, and the picker needs an interactive terminal","fix":"connect with `keyway lab-a`, or list candidates with `keyway ls lab-a`.","candidates":["lab-a"]}
+keyway 'ssh -J a,b lab-a uptime'   (ui)   exit 2   err| Error: 1 host matches "lab-a" in the ssh command, keyway would ignore -J a,b, command uptime, and the picker needs an interactive terminal
+keyway --non-interactive 'ssh -J a,b lab-a uptime'   (ui)   exit 2   err| Error: 1 host matches "lab-a" in the ssh command, keyway would ignore -J a,b, command uptime, and --non-interactive never opens the picker
+keyway --print 'ssh -J a,b lab-a uptime'   (ui)   exit 2   err| Error: 1 host matches "lab-a" in the ssh command, keyway would ignore -J a,b, command uptime, and the picker needs an interactive terminal
+keyway --print --json 'ssh -J a,b lab-a uptime'   (ui)   exit 2   err| {"status":"action_required","reason":"several_matches","message":"1 host matches \"lab-a\" in the ssh command, keyway would ignore -J a,b, command uptime, and the picker needs an interactive terminal","fix":"connect with `keyway lab-a`, or list candidates with `keyway ls lab-a`.","candidates":["lab-a"]}
+keyway 'ssh ssh://lab-a:2200'   (ui)   exit 2   err| Error: 1 host matches "lab-a" in the ssh command, keyway would ignore port 2200, and the picker needs an interactive terminal
+keyway --non-interactive 'ssh ssh://lab-a:2200'   (ui)   exit 2   err| Error: 1 host matches "lab-a" in the ssh command, keyway would ignore port 2200, and --non-interactive never opens the picker
+keyway --print 'ssh ssh://lab-a:2200'   (ui)   exit 2   err| Error: 1 host matches "lab-a" in the ssh command, keyway would ignore port 2200, and the picker needs an interactive terminal
+keyway --print --json 'ssh ssh://lab-a:2200'   (ui)   exit 2   err| {"status":"action_required","reason":"several_matches","message":"1 host matches \"lab-a\" in the ssh command, keyway would ignore port 2200, and the picker needs an interactive terminal","fix":"connect with `keyway lab-a`, or list candidates with `keyway ls lab-a`.","candidates":["lab-a"]}
+keyway 'ssh -v lab-a'   (ui)   exit 2   err| Error: 1 host matches "lab-a" in the ssh command, keyway would ignore -v, and the picker needs an interactive terminal
+keyway --non-interactive 'ssh -v lab-a'   (ui)   exit 2   err| Error: 1 host matches "lab-a" in the ssh command, keyway would ignore -v, and --non-interactive never opens the picker
+keyway --print 'ssh -v lab-a'   (ui)   exit 2   err| Error: 1 host matches "lab-a" in the ssh command, keyway would ignore -v, and the picker needs an interactive terminal
+keyway --print --json 'ssh -v lab-a'   (ui)   exit 2   err| {"status":"action_required","reason":"several_matches","message":"1 host matches \"lab-a\" in the ssh command, keyway would ignore -v, and the picker needs an interactive terminal","fix":"connect with `keyway lab-a`, or list candidates with `keyway ls lab-a`.","candidates":["lab-a"]}
+
+=== a pasted command that names no host exactly
+$ keyway 'ssh postgres'   (names)
+exit 2
+err| Error: 1 host matches "postgres" in the ssh command, and the picker needs an interactive terminal
+err| Fix: connect with `keyway db-prod`, or list candidates with `keyway ls postgres`.
+$ keyway 'ssh -v lab'   (ui)
+exit 2
+err| Error: 2 hosts match "lab" in the ssh command, keyway would ignore -v, and the picker needs an interactive terminal
+err| Fix: narrow the query to one host, or list them with `keyway ls lab`.
+$ keyway 'ssh -p 22 deploy@lab-a uptime'   (ui)
+exit 2
+err| Error: 1 host matches "lab-a" in the ssh command, keyway would ignore -p 22, user deploy, command uptime, and the picker needs an interactive terminal
+err| Fix: connect with `keyway lab-a`, or list candidates with `keyway ls lab-a`.
+$ keyway --print --json 'ssh -p 22 deploy@lab-a uptime'   (ui)
+exit 2
+err| {"status":"action_required","reason":"several_matches","message":"1 host matches \"lab-a\" in the ssh command, keyway would ignore -p 22, user deploy, command uptime, and the picker needs an interactive terminal","fix":"connect with `keyway lab-a`, or list candidates with `keyway ls lab-a`.","candidates":["lab-a"]}
+
+=== a near name
+keyway newstg-consl1   (ui)   exit 1   err| Error: no host matches "newstg-consl1"
+keyway --non-interactive newstg-consl1   (ui)   exit 1   err| Error: no host matches "newstg-consl1"
+keyway --print newstg-consl1   (ui)   exit 1   err| Error: no host matches "newstg-consl1"
+keyway --print --json newstg-consl1   (ui)   exit 1   err| {"status":"action_required","reason":"no_match","message":"no host matches \"newstg-consl1\"","fix":"did you mean `keyway newstg-consul1`?"}
+keyway newstg-consul9   (ui)   exit 1   err| Error: no host matches "newstg-consul9"
+keyway --non-interactive newstg-consul9   (ui)   exit 1   err| Error: no host matches "newstg-consul9"
+keyway --print newstg-consul9   (ui)   exit 1   err| Error: no host matches "newstg-consul9"
+keyway --print --json newstg-consul9   (ui)   exit 1   err| {"status":"action_required","reason":"no_match","message":"no host matches \"newstg-consul9\"","fix":"did you mean `keyway newstg-consul1` or `keyway newstg-consul2`?"}
+keyway 'ssh newstg-consl1'   (ui)   exit 1   err| Error: no host matches "ssh newstg-consl1"
+keyway --non-interactive 'ssh newstg-consl1'   (ui)   exit 1   err| Error: no host matches "ssh newstg-consl1"
+keyway --print 'ssh newstg-consl1'   (ui)   exit 1   err| Error: no host matches "ssh newstg-consl1"
+keyway --print --json 'ssh newstg-consl1'   (ui)   exit 1   err| {"status":"action_required","reason":"no_match","message":"no host matches \"ssh newstg-consl1\"","fix":"did you mean `keyway newstg-consul1`?"}
+keyway deploy@newstg-consl1   (ui)   exit 1   err| Error: no host matches "deploy@newstg-consl1"
+keyway --non-interactive deploy@newstg-consl1   (ui)   exit 1   err| Error: no host matches "deploy@newstg-consl1"
+keyway --print deploy@newstg-consl1   (ui)   exit 1   err| Error: no host matches "deploy@newstg-consl1"
+keyway --print --json deploy@newstg-consl1   (ui)   exit 1   err| {"status":"action_required","reason":"no_match","message":"no host matches \"deploy@newstg-consl1\"","fix":"did you mean `keyway newstg-consul1`?"}
+keyway ls newstg-consl1   (ui)   exit 1
+keyway inspect newstg-consl1   (ui)   exit 1   err| Error: no host matches "newstg-consl1"
+keyway ls newstg-consul9   (ui)   exit 1
+keyway inspect newstg-consul9   (ui)   exit 1   err| Error: no host matches "newstg-consul9"
+keyway ls 'ssh newstg-consl1'   (ui)   exit 1
+keyway inspect 'ssh newstg-consl1'   (ui)   exit 1   err| Error: no host matches "ssh newstg-consl1"
+keyway ls deploy@newstg-consl1   (ui)   exit 1
+keyway inspect deploy@newstg-consl1   (ui)   exit 1   err| Error: no host matches "deploy@newstg-consl1"
+
+=== the near names
+$ keyway newstg-consul9   (ui)
+exit 1
+err| Error: no host matches "newstg-consul9"
+err| Fix: did you mean `keyway newstg-consul1` or `keyway newstg-consul2`?
+$ keyway --print --json newstg-consl1   (ui)
+exit 1
+err| {"status":"action_required","reason":"no_match","message":"no host matches \"newstg-consl1\"","fix":"did you mean `keyway newstg-consul1`?"}
+$ keyway host-1x   (many)
+exit 1
+err| Error: no host matches "host-1x"
+err| Fix: did you mean `keyway host-10`, `keyway host-11`, `keyway host-12`, `keyway host-13`, `keyway host-14` or one of 5 more near names?

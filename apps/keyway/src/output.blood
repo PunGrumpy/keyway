@@ -1,0 +1,278 @@
+/// What is written where: results on stdout, everything for a person on stderr.
+namespace keyway
+
+@derive(Copy, Eq)
+pub struct Colors {
+    color: bool,
+    /// Bold and dim. They stay on a terminal with no hue, except under `TERM=dumb`.
+    attributes: bool,
+    reason: Reason = Reason.Pipe,
+}
+
+@derive(Copy, Eq)
+pub enum Reason {
+    NoColorFlag
+    NoColorEnv
+    Forced
+    Dumb
+    Terminal
+    Pipe
+}
+
+pub fn Reason.words(reason: Reason) -> str {
+    match reason {
+        .NoColorFlag => "--no-color",
+        .NoColorEnv => "NO_COLOR is set",
+        .Forced => "CLICOLOR_FORCE is set",
+        .Dumb => "TERM=dumb",
+        .Terminal => "stdout is a terminal",
+        .Pipe => "stdout is not a terminal",
+    }
+}
+
+/// `--no-color` or a non-empty `NO_COLOR` means no hue. `CLICOLOR_FORCE`, set, not empty and not
+/// `0`, means colour even in a pipe. `TERM=dumb` means none. Else colour is for a terminal.
+pub fn Colors.of(is_terminal: bool, no_color: bool) -> Colors needs { std.sys.Env } {
+    let forced = lossy_var("CLICOLOR_FORCE") ?? "0"
+    let force = !forced.is_empty() && forced != "0"
+    let no_hue_env = !(lossy_var("NO_COLOR") ?? "").is_empty()
+    let on_terminal = is_terminal && !dumb()
+    let color = !no_color && !no_hue_env && (force || on_terminal)
+    let reason: Reason = if no_color {
+        .NoColorFlag
+    } else if no_hue_env {
+        .NoColorEnv
+    } else if force {
+        .Forced
+    } else if dumb() {
+        .Dumb
+    } else if is_terminal {
+        .Terminal
+    } else {
+        .Pipe
+    }
+    Colors { color, attributes: color || on_terminal, reason }
+}
+
+pub fn lossy_var(name: str) -> Option<str> needs { std.sys.Env } {
+    match std.sys.Env.var_bytes(name) {
+        .Some(value) => .Some(std.text.from_utf8_lossy(value)),
+        .None => .None,
+    }
+}
+
+pub fn dumb() -> bool needs { std.sys.Env } { (std.sys.Env.var("TERM") ?? "") == "dumb" }
+
+pub fn Colors.paint(colors: Colors, code: str, text: str) -> str {
+    if colors.color && !text.is_empty() { "\u{1b}[${code}m$text\u{1b}[39m" } else { text.clone() }
+}
+
+pub fn Colors.command(colors: Colors, text: str) -> str { colors.paint("36", text) }
+
+pub fn Colors.red(colors: Colors, text: str) -> str { colors.paint("31", text) }
+
+pub fn Colors.yellow(colors: Colors, text: str) -> str { colors.paint("33", text) }
+
+pub fn Colors.bold(colors: Colors, text: str) -> str { attribute(colors, "1", text) }
+
+pub fn Colors.dim(colors: Colors, text: str) -> str { attribute(colors, "2", text) }
+
+pub fn Colors.muted(colors: Colors, text: str) -> str {
+    if colors.color { colors.paint("38;5;245", text) } else { colors.dim(text) }
+}
+
+priv fn attribute(colors: Colors, code: str, text: str) -> str {
+    if colors.attributes && !text.is_empty() { "\u{1b}[${code}m$text\u{1b}[22m" } else { text.clone() }
+}
+
+@derive(Copy)
+pub struct Output {
+    human: bool,
+    stdout: Colors,
+    stderr: Colors,
+    /// Stderr is for a failure only.
+    json: bool,
+    no_color: bool = false,
+}
+
+pub fn Output.of(no_color: bool, json: bool) -> Output needs { std.sys.Env, std.sys.Stdio } {
+    let human = std.sys.Stdio.is_tty(1)
+    Output {
+        human,
+        stdout: Colors.of(human, no_color),
+        stderr: Colors.of(std.sys.Stdio.is_tty(2), no_color),
+        json,
+        no_color,
+    }
+}
+
+pub fn Output.picker_colors(output: Output, surface: keyway.interaction.Surface) -> Colors
+needs { std.sys.Env } {
+    match surface {
+        .Stdout => output.stdout,
+        .Tty => Colors.of(true, output.no_color),
+    }
+}
+
+/// A result. A reader that hangs up is not an error.
+pub fn Output.result(_output: Output, text: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    try { std.sys.Stdio.write_out_no_sigpipe(text)? } catch {
+        std.sys.IoError { kind, .. } if kind is .BrokenPipe => return,
+        // A stdout that was closed before keyway started is a sink too.
+        std.sys.IoError { kind, .. } if kind is .Other(code) && code == std.os.EBADF => return,
+        std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+    }
+}
+
+/// Stderr is best effort: a reader that hung up is not a reason to fail the command.
+pub fn say(text: str) needs { std.sys.Stdio } {
+    let _ = try std.sys.Stdio.write_err_bytes_no_sigpipe(text)
+}
+
+pub fn Output.log(output: Output, text: str) needs { std.sys.Stdio } {
+    if output.human { say("${output.stderr.muted(">")} $text\n") }
+}
+
+pub fn Output.warn(output: Output, text: str) needs { std.sys.Stdio } {
+    if !output.json {
+        say("${output.stderr.yellow("!")} ${keyway.text.printable(text)}\n")
+    }
+}
+
+pub fn Output.columns(output: Output) -> u64 needs { std.sys.Env, std.sys.Fs, std.sys.Tty } {
+    let cells = if output.human { (window() ?? (0, 0)).0 } else { 0 }
+    if cells > 0 { return cells }
+    let given = keyway.text.trim(std.sys.Env.var("COLUMNS") ?? "").to_owned()
+    if given.starts_with("+") { given = given[1..given.len()].clone() }
+    cells = std.num.parse_u64(given) ?? 0
+    if cells > 0 { cells } else { 80 }
+}
+
+pub fn Output.size(output: Output) -> Option<(u64, u64)> needs { std.sys.Fs, std.sys.Tty } {
+    if !output.human { return .None }
+    let (columns, rows) = window() ?? (0, 0)
+    if columns > 0 && rows > 0 { .Some((columns, rows)) } else { .None }
+}
+
+priv fn window() -> (u64, u64) needs { std.sys.Fs, std.sys.Tty } fails { std.sys.IoError } {
+    let tty = std.sys.Fs.open("/dev/tty", .Read)?
+    let size = try std.sys.Tty.winsize(tty)
+    std.sys.Fs.close(move tty)?
+    let size = size?
+    (size.cols.to_u64(), size.rows.to_u64())
+}
+
+pub fn wrap(text: str, width: u64) -> Vec<str> {
+    let lines: Vec<str> = []
+    let rest = text.clone()
+    while keyway.unicode.columns(rest) > width {
+        let used: u64 = 0
+        let space: Option<u64> = .None
+        let cut = rest.len()
+        for (at, c) in rest.char_indices() {
+            let cells = keyway.unicode.columns(std.text.from_scalar(c))
+            if c == ' ' && at > 0 { space = .Some(at) }
+            if used + cells > width {
+                cut = at
+                break
+            }
+            used += cells
+        }
+        if space is .Some(at) { cut = at }
+        if cut == 0 { cut = keyway.text.scalar_len(std.text.scalar_at(rest, 0)) }
+        let end = cut
+        while end > 0 && rest.byte(end - 1) == ' ' { end -= 1 }
+        lines.push(rest[0..end].clone())
+        rest = keyway.text.trim_spaces(rest[cut..rest.len()].clone()).to_owned()
+    }
+    if !rest.is_empty() || lines.is_empty() { lines.push(move rest) }
+    lines
+}
+
+/// `lines` are one text already wrapped, so a backticked span can end on a later line.
+pub fn typed_lines(colors: Colors, lines: Vec<str>) -> Vec<str> {
+    if std.text.count(std.text.join(lines, ""), "`") % 2 == 1 { return lines.clone() }
+    let out: Vec<str> = []
+    let inside = false
+    for line in lines {
+        let painted = ""
+        let parts = line.split("`")
+        for i in 0..parts.len() {
+            if i > 0 {
+                painted.push("`")
+                inside = !inside
+            }
+            painted.push(if inside { colors.command(parts[i]) } else { parts[i].clone() })
+        }
+        out.push(move painted)
+    }
+    out
+}
+
+@derive(Eq)
+pub struct Run {
+    text: str,
+    matched: bool,
+}
+
+pub fn runs(text: str, hits: Vec<keyway.rank.Range>) -> Vec<Run> {
+    let out: Vec<Run> = []
+    let at: u64 = 0
+    for hit in hits {
+        if hit.from > at { out.push(Run { text: text[at..hit.from].clone(), matched: false }) }
+        out.push(Run { text: text[hit.from..hit.to].clone(), matched: true })
+        at = hit.to
+    }
+    if at < text.len() { out.push(Run { text: text[at..text.len()].clone(), matched: false }) }
+    out
+}
+
+priv fn cell(runs: Vec<Run>, muted: bool, colors: Colors) -> str {
+    let out = ""
+    for run in runs {
+        let text = if run.matched { colors.bold(run.text) } else { run.text.clone() }
+        out.push(if muted && (colors.color || !run.matched) { colors.muted(text) } else { text })
+    }
+    out
+}
+
+pub struct Row {
+    env: Vec<Run>,
+    host: Vec<Run>,
+    what: Vec<Run>,
+}
+
+pub fn table(rows: Vec<Row>, width: u64, colors: Colors) -> str {
+    let env: u64 = 0
+    let host: u64 = 4
+    for row in rows {
+        env = std.num.max(env, keyway.text.run_columns(row.env))
+        host = std.num.max(host, keyway.text.run_columns(row.host))
+    }
+    if env > 0 { env = std.num.max(env, 3) }
+    let taken = 4 + host + (if env > 0 { env + 2 } else { 0 })
+    let room = if width > taken { width - taken } else { 0 }
+    let out = ""
+    let header = Row { env: title("ENV"), host: title("HOST"), what: title("WHAT") }
+    push_line(mut out, header, env, host, header.what, true, colors)
+    for row in rows { push_line(mut out, row, env, host, keyway.text.fit(row.what, room), false, colors) }
+    out
+}
+
+priv fn title(text: str) -> Vec<Run> { [Run { text: text.clone(), matched: false }] }
+
+priv fn push_line(
+    mut out: str, row: Row, env: u64, host: u64, what: Vec<Run>, muted_host: bool, colors: Colors,
+) {
+    out.push("  ")
+    if env > 0 {
+        out.push(cell(row.env, true, colors))
+        out.push(" ".repeat(env - keyway.text.run_columns(row.env) + 2))
+    }
+    out.push(cell(row.host, muted_host, colors))
+    if !what.is_empty() {
+        out.push(" ".repeat(host - keyway.text.run_columns(row.host) + 2))
+        out.push(cell(what, true, colors))
+    }
+    out.push("\n")
+}

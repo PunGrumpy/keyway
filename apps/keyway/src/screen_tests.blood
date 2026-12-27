@@ -1,0 +1,711 @@
+namespace keyway.tui.tests
+
+const UI: str = "ui"
+const FLAT: str = "flat"
+const WHAT: str = "what"
+
+pub struct Shot {
+    home: str = "ui",
+    query: str = "",
+    recents: Vec<(str, u64)> = [],
+    /// Pressed one by one, each on a frame drawn before it.
+    keys: Vec<keyway.picker.Key> = [],
+    says: Option<str> = .Some("user ubuntu\nhostname 10.11.212.191\nport 22\nproxyjump newstg-bastion\n"),
+    color: bool = false,
+    cols: u64 = 80,
+    rows: u64 = 24,
+}
+
+priv fn files(home: str) -> Vec<(str, str)> {
+    if home == FLAT { return [("config", "# reachable from anywhere\nHost root-a\nHost root-b\n")] }
+    if home == WHAT { return [("config", "# db\nHost aaa\n# cache\nHost bbb\n")] }
+    [
+        ("lab", "# LAB — personal VMs\nHost lab-a\n# build box\nHost lab-b\n"),
+        ("new", "# NEW STAGING (STG)\n# consul server 1 — mgmt\nHost newstg-consul1\nHost newstg-consul2\n# bastion\nHost newstg-bastion\n"),
+        ("config", "Include lab\nInclude new\n"),
+    ]
+}
+
+priv fn used() -> Vec<(str, u64)> {
+    [("newstg-consul1", 7200), ("lab-b", 3 * 86_400), ("newstg-consul2", 14 * 86_400)]
+}
+
+pub fn opened(shot: Shot) -> (keyway.tui.Screen, keyway.picker.Picker) {
+    let picker = keyway.picker.Picker.with_fallbacks(entries(files(shot.home)), shot.query, recents(shot.recents))
+    (keyway.tui.Screen.new(picker.ranker.items, shot.color), picker)
+}
+
+pub fn draw(shot: Shot) -> keyway.tui.Grid {
+    let (screen, picker) = opened(shot)
+    let slot: keyway.preview.Slot = match shot.says {
+        .Some(text) => .Ready(keyway.ssh.Preview.parse(text)),
+        .None => .Waiting,
+    }
+    for key in shot.keys {
+        let _ = frame(screen, mut picker, slot, shot.cols, shot.rows)
+        let _ = picker.handle(key)
+    }
+    frame(screen, mut picker, slot, shot.cols, shot.rows)
+}
+
+pub fn frame(screen: keyway.tui.Screen, mut picker: keyway.picker.Picker, slot: keyway.preview.Slot, cols: u64, rows: u64) -> keyway.tui.Grid {
+    let route: Option<(str, keyway.tui.Role)> = if picker.selected() is .Some(_) { keyway.tui.route_text(slot) } else { .None }
+    screen.draw(mut picker, route, keyway.tui.Space { cols, rows })
+}
+
+/// The runs of cells with a look of their own, by row: `y4 REV[4..75]`.
+priv fn looks(grid: keyway.tui.Grid) -> str {
+    let out: Vec<str> = []
+    let cols = grid.space.cols
+    for y in 0..grid.space.rows {
+        let runs: Vec<(u64, str)> = []
+        for name in ["REV", "BOLD", "DIM", "FG1", "FG4", "FG245", "FG250", "FG255", "BG236"] {
+            let start: Option<u64> = .None
+            for x in 0..cols + 1 {
+                let on = x < cols && has(grid.cells[y * cols + x].look, name)
+                match start {
+                    .None => if on { start = .Some(x) },
+                    .Some(from) => if !on {
+                        let at = runs.len()
+                        while at > 0 && runs[at - 1].0 > from { at -= 1 }
+                        let _ = try runs.insert(at, (from, "$name[$from..${x - 1}]"))
+                        start = .None
+                    },
+                }
+            }
+        }
+        if runs.is_empty() { continue }
+        let line = if y < 10 { "y$y " } else { "y$y" }
+        for run in runs {
+            line.push(" ")
+            line.push(run.1)
+        }
+        out.push(move line)
+    }
+    std.text.join(out, "\n")
+}
+
+priv fn has(look: keyway.tui.Look, name: str) -> bool {
+    match name {
+        "REV" => look.reverse,
+        "BOLD" => look.bold,
+        "DIM" => look.dim,
+        _ => {
+            let color = if name.starts_with("FG") { look.fg } else { look.bg }
+            color is .Some(n) && name.ends_with("G$n")
+        }
+    }
+}
+
+pub fn same(name: str, got: str, want: str) -> bool needs { std.test.Asserts } {
+    // A picture is written down to its last row that is not blank.
+    std.test.assert_eq_str(name, keyway.text.trim_end(got).to_owned(), keyway.text.trim_end(want).to_owned())
+    true
+}
+
+test "the reference screens are drawn cell for cell" {
+    assert same("empty_80x24", picture(draw(Shot {  })), """
+
+          ╭──────────────────────────────────────────────────────────────────────────╮
+          │  Search host, ENV or what                                       5 hosts  │
+          │                                                                          │
+          │  lab-a           LAB — personal VMs                                 LAB  │
+          │  lab-b           build box                                          LAB  │
+          │  newstg-consul1  consul server 1 — mgmt                     NEW STAGING  │
+          │  newstg-consul2                                             NEW STAGING  │
+          │  newstg-bastion  bastion                                    NEW STAGING  │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          ├──────────────────────────────────────────────────────────────────────────┤
+          │  ubuntu@10.11.212.191:22 via newstg-bastion         Keys ?    Connect ↵  │
+          ╰──────────────────────────────────────────────────────────────────────────╯
+        """)
+    assert same("empty_80x24_styles", looks(draw(Shot {  })), """
+        y1  DIM[2..77]
+        y2  DIM[2..2] DIM[5..28] DIM[68..74] DIM[77..77]
+        y3  DIM[2..2] DIM[77..77]
+        y4  DIM[2..2] REV[4..75] DIM[77..77]
+        y5  DIM[2..2] DIM[21..29] DIM[72..74] DIM[77..77]
+        y6  DIM[2..2] DIM[21..42] DIM[64..74] DIM[77..77]
+        y7  DIM[2..2] DIM[64..74] DIM[77..77]
+        y8  DIM[2..2] DIM[21..27] DIM[64..74] DIM[77..77]
+        y9  DIM[2..2] DIM[77..77]
+        y10 DIM[2..2] DIM[77..77]
+        y11 DIM[2..2] DIM[77..77]
+        y12 DIM[2..2] DIM[77..77]
+        y13 DIM[2..2] DIM[77..77]
+        y14 DIM[2..2] DIM[77..77]
+        y15 DIM[2..2] DIM[77..77]
+        y16 DIM[2..2] DIM[77..77]
+        y17 DIM[2..2] DIM[77..77]
+        y18 DIM[2..2] DIM[77..77]
+        y19 DIM[2..2] DIM[77..77]
+        y20 DIM[2..77]
+        y21 DIM[2..2] DIM[5..46] DIM[56..59] BOLD[60..62] DIM[66..72] BOLD[73..75] DIM[77..77]
+        y22 DIM[2..77]
+        """)
+    assert same("con_80x24", picture(draw(Shot { query: "con" })), """
+
+          ╭──────────────────────────────────────────────────────────────────────────╮
+          │  con                                                              2 / 5  │
+          │                                                                          │
+          │  newstg-consul1  consul server 1 — mgmt                     NEW STAGING  │
+          │  newstg-consul2                                             NEW STAGING  │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          ├──────────────────────────────────────────────────────────────────────────┤
+          │  ubuntu@10.11.212.191:22 via newstg-bastion        Keys f1    Connect ↵  │
+          ╰──────────────────────────────────────────────────────────────────────────╯
+        """)
+    assert same("con_80x24_styles", looks(draw(Shot { query: "con" })), """
+        y1  DIM[2..77]
+        y2  DIM[2..2] DIM[70..74] DIM[77..77]
+        y3  DIM[2..2] DIM[77..77]
+        y4  DIM[2..2] REV[4..75] BOLD[12..14] BOLD[21..23] DIM[77..77]
+        y5  DIM[2..2] BOLD[12..14] DIM[64..74] DIM[77..77]
+        y6  DIM[2..2] DIM[77..77]
+        y7  DIM[2..2] DIM[77..77]
+        y8  DIM[2..2] DIM[77..77]
+        y9  DIM[2..2] DIM[77..77]
+        y10 DIM[2..2] DIM[77..77]
+        y11 DIM[2..2] DIM[77..77]
+        y12 DIM[2..2] DIM[77..77]
+        y13 DIM[2..2] DIM[77..77]
+        y14 DIM[2..2] DIM[77..77]
+        y15 DIM[2..2] DIM[77..77]
+        y16 DIM[2..2] DIM[77..77]
+        y17 DIM[2..2] DIM[77..77]
+        y18 DIM[2..2] DIM[77..77]
+        y19 DIM[2..2] DIM[77..77]
+        y20 DIM[2..77]
+        y21 DIM[2..2] DIM[5..46] DIM[55..58] BOLD[59..62] DIM[66..72] BOLD[73..75] DIM[77..77]
+        y22 DIM[2..77]
+        """)
+}
+
+test "a wide terminal draws the same panel wider" {
+    assert same("wide_120x30", picture(draw(Shot { cols: 120, rows: 30 })), """
+
+             ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+             │  Search host, ENV or what                                                                         5 hosts  │
+             │                                                                                                            │
+             │  lab-a           LAB — personal VMs                                                                   LAB  │
+             │  lab-b           build box                                                                            LAB  │
+             │  newstg-consul1  consul server 1 — mgmt                                                       NEW STAGING  │
+             │  newstg-consul2                                                                               NEW STAGING  │
+             │  newstg-bastion  bastion                                                                      NEW STAGING  │
+             │                                                                                                            │
+             │                                                                                                            │
+             │                                                                                                            │
+             │                                                                                                            │
+             │                                                                                                            │
+             │                                                                                                            │
+             │                                                                                                            │
+             │                                                                                                            │
+             │                                                                                                            │
+             │                                                                                                            │
+             │                                                                                                            │
+             │                                                                                                            │
+             │                                                                                                            │
+             │                                                                                                            │
+             │                                                                                                            │
+             │                                                                                                            │
+             │                                                                                                            │
+             ├────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+             │  ubuntu@10.11.212.191:22 via newstg-bastion                               Keys ?    Quit esc    Connect ↵  │
+             ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+        """)
+    assert same("wide_120x30_styles", looks(draw(Shot { cols: 120, rows: 30 })), """
+        y1  DIM[5..114]
+        y2  DIM[5..5] DIM[8..31] DIM[105..111] DIM[114..114]
+        y3  DIM[5..5] DIM[114..114]
+        y4  DIM[5..5] REV[7..112] DIM[114..114]
+        y5  DIM[5..5] DIM[24..32] DIM[109..111] DIM[114..114]
+        y6  DIM[5..5] DIM[24..45] DIM[101..111] DIM[114..114]
+        y7  DIM[5..5] DIM[101..111] DIM[114..114]
+        y8  DIM[5..5] DIM[24..30] DIM[101..111] DIM[114..114]
+        y9  DIM[5..5] DIM[114..114]
+        y10 DIM[5..5] DIM[114..114]
+        y11 DIM[5..5] DIM[114..114]
+        y12 DIM[5..5] DIM[114..114]
+        y13 DIM[5..5] DIM[114..114]
+        y14 DIM[5..5] DIM[114..114]
+        y15 DIM[5..5] DIM[114..114]
+        y16 DIM[5..5] DIM[114..114]
+        y17 DIM[5..5] DIM[114..114]
+        y18 DIM[5..5] DIM[114..114]
+        y19 DIM[5..5] DIM[114..114]
+        y20 DIM[5..5] DIM[114..114]
+        y21 DIM[5..5] DIM[114..114]
+        y22 DIM[5..5] DIM[114..114]
+        y23 DIM[5..5] DIM[114..114]
+        y24 DIM[5..5] DIM[114..114]
+        y25 DIM[5..5] DIM[114..114]
+        y26 DIM[5..114]
+        y27 DIM[5..5] DIM[8..49] DIM[81..84] BOLD[85..87] DIM[91..94] BOLD[95..99] DIM[103..109] BOLD[110..112] DIM[114..114]
+        y28 DIM[5..114]
+        """)
+    assert same("wide_100x24_consul", picture(draw(Shot { query: "consul", cols: 100 })), """
+
+          ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+          │  consul                                                                               2 / 5  │
+          │                                                                                              │
+          │  newstg-consul1  consul server 1 — mgmt                                         NEW STAGING  │
+          │  newstg-consul2                                                                 NEW STAGING  │
+          │                                                                                              │
+          │                                                                                              │
+          │                                                                                              │
+          │                                                                                              │
+          │                                                                                              │
+          │                                                                                              │
+          │                                                                                              │
+          │                                                                                              │
+          │                                                                                              │
+          │                                                                                              │
+          │                                                                                              │
+          │                                                                                              │
+          │                                                                                              │
+          │                                                                                              │
+          ├──────────────────────────────────────────────────────────────────────────────────────────────┤
+          │  ubuntu@10.11.212.191:22 via newstg-bastion                Keys f1    Quit esc    Connect ↵  │
+          ╰──────────────────────────────────────────────────────────────────────────────────────────────╯
+        """)
+}
+
+test "a small terminal draws what fits" {
+    assert same("short_80x12", picture(draw(Shot { rows: 12 })), """
+
+          ╭──────────────────────────────────────────────────────────────────────────╮
+          │  Search host, ENV or what                                       5 hosts  │
+          │                                                                          │
+          │  lab-a           LAB — personal VMs                                 LAB  │
+          │  lab-b           build box                                          LAB  │
+          │  newstg-consul1  consul server 1 — mgmt                     NEW STAGING  │
+          │  newstg-consul2                                             NEW STAGING  │
+          ├──────────────────────────────────────────────────────────────────────────┤
+          │  ubuntu@10.11.212.191:22 via newstg-bastion         Keys ?    Connect ↵  │
+          ╰──────────────────────────────────────────────────────────────────────────╯
+        """)
+    assert same("con_50x14", picture(draw(Shot { query: "con", cols: 50, rows: 14 })), """
+          con                                      2 / 5
+
+          newstg-consul1  consul server 1 …  NEW STAGING
+          newstg-consul2                     NEW STAGING
+
+
+
+
+
+
+
+
+
+          ubuntu@10.11.212.191:22…  Keys f1    Connect ↵
+        """)
+    assert same("flat_40x14", picture(draw(Shot { home: FLAT, says: .None, cols: 40, rows: 14 })), """
+          Search host, ENV or what     2 hosts
+
+          root-a  reachable from anywhere
+          root-b
+
+
+
+
+
+
+
+
+
+          resolving…                   ?     ↵
+        """)
+    assert same("narrowed_60x20", picture(draw(Shot { query: "'lab-b", says: .None, cols: 60, rows: 20 })), """
+
+          ╭──────────────────────────────────────────────────────╮
+          │  'lab-b                                       1 / 5  │
+          │                                                      │
+          │  lab-b           build box                      LAB  │
+          │                                                      │
+          │                                                      │
+          │                                                      │
+          │                                                      │
+          │                                                      │
+          │                                                      │
+          │                                                      │
+          │                                                      │
+          │                                                      │
+          │                                                      │
+          │                                                      │
+          ├──────────────────────────────────────────────────────┤
+          │  resolving…                    Keys f1    Connect ↵  │
+          ╰──────────────────────────────────────────────────────╯
+        """)
+    assert same("scroll_top_70x8", picture(draw(Shot { says: .None, cols: 70, rows: 8 })), """
+          Search host, ENV or what                                   5 hosts
+
+          lab-a           LAB — personal VMs                             LAB
+          lab-b           build box                                      LAB
+          newstg-consul1  consul server 1 — mgmt                 NEW STAGING
+          newstg-consul2                                         NEW STAGING
+          newstg-bastion  bastion                                NEW STAGING
+          resolving…                                     Keys ?    Connect ↵
+        """)
+    assert same("scroll_end_70x8", picture(draw(Shot { keys: [.Down, .Down, .Down, .Down], says: .None, cols: 70, rows: 8 })), """
+          Search host, ENV or what                                   5 hosts
+
+          lab-a           LAB — personal VMs                             LAB
+          lab-b           build box                                      LAB
+          newstg-consul1  consul server 1 — mgmt                 NEW STAGING
+          newstg-consul2                                         NEW STAGING
+          newstg-bastion  bastion                                NEW STAGING
+          resolving…                                     Keys ?    Connect ↵
+        """)
+}
+
+test "recent hosts come first with LAST before ENV on the same line" {
+    assert same("recent_80x24", picture(draw(Shot { recents: used() })), """
+
+          ╭──────────────────────────────────────────────────────────────────────────╮
+          │  Search host, ENV or what                                       5 hosts  │
+          │                                                                          │
+          │  newstg-consul1  consul server 1 — mgmt                 2h  NEW STAGING  │
+          │  lab-b           build box                              3d          LAB  │
+          │  newstg-consul2                                         2w  NEW STAGING  │
+          │  lab-a           LAB — personal VMs                                 LAB  │
+          │  newstg-bastion  bastion                                    NEW STAGING  │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          ├──────────────────────────────────────────────────────────────────────────┤
+          │  ubuntu@10.11.212.191:22 via newstg-bastion         Keys ?    Connect ↵  │
+          ╰──────────────────────────────────────────────────────────────────────────╯
+        """)
+    assert same("recent_consul_100x12", picture(draw(Shot { query: "consul", recents: used(), cols: 100, rows: 12 })), """
+
+          ╭──────────────────────────────────────────────────────────────────────────────────────────────╮
+          │  consul                                                                               2 / 5  │
+          │                                                                                              │
+          │  newstg-consul1  consul server 1 — mgmt                                     2h  NEW STAGING  │
+          │  newstg-consul2                                                             2w  NEW STAGING  │
+          │                                                                                              │
+          │                                                                                              │
+          ├──────────────────────────────────────────────────────────────────────────────────────────────┤
+          │  ubuntu@10.11.212.191:22 via newstg-bastion                Keys f1    Quit esc    Connect ↵  │
+          ╰──────────────────────────────────────────────────────────────────────────────────────────────╯
+        """)
+}
+
+test "the help is a section of the same panel and pages when it is short" {
+    assert same("help_80x24", picture(draw(Shot { keys: [.F(1)] })), """
+
+          ╭──────────────────────────────────────────────────────────────────────────╮
+          │  Search host, ENV or what                                       5 hosts  │
+          │                                                                          │
+          │  lab-a           LAB — personal VMs                                 LAB  │
+          │  lab-b           build box                                          LAB  │
+          │  newstg-consul1  consul server 1 — mgmt                     NEW STAGING  │
+          │                                                                          │
+          │  enter                        ssh to the selected host                   │
+          │  esc, ctrl+c, ctrl+g, ctrl+q  quit (exit 130); esc closes the help first │
+          │  up, ctrl+p, ctrl+k           previous host; wraps to the last           │
+          │  down, ctrl+n, ctrl+j         next host; wraps to the first              │
+          │  pgup, pgdn                   previous or next page; stops at the ends   │
+          │  home, end                    first or last host                         │
+          │  type                         filter; 'exact ^prefix suffix$$ !not        │
+          │  backspace, ctrl+h            delete the last character                  │
+          │  ctrl+u                       clear the filter                           │
+          │  ctrl+w                       delete the last word                       │
+          │  ctrl+d                       quit when the filter is empty              │
+          │  ?, f1                        toggle help; ? only on an empty filter     │
+          ├──────────────────────────────────────────────────────────────────────────┤
+          │  ubuntu@10.11.212.191:22 via newstg-bastion      Close esc    Connect ↵  │
+          ╰──────────────────────────────────────────────────────────────────────────╯
+        """)
+    assert same("help_80x16", picture(draw(Shot { keys: [.F(1)], rows: 16 })), """
+
+          ╭──────────────────────────────────────────────────────────────────────────╮
+          │  Search host, ENV or what                                       5 hosts  │
+          │                                                                          │
+          │  lab-a           LAB — personal VMs                                 LAB  │
+          │                                                                          │
+          │  enter                        ssh to the selected host                   │
+          │  esc, ctrl+c, ctrl+g, ctrl+q  quit (exit 130); esc closes the help first │
+          │  up, ctrl+p, ctrl+k           previous host; wraps to the last           │
+          │  down, ctrl+n, ctrl+j         next host; wraps to the first              │
+          │  pgup, pgdn                   previous or next page; stops at the ends   │
+          │  1/3 · f1 next                                                           │
+          ├──────────────────────────────────────────────────────────────────────────┤
+          │  ubuntu@10.11.212.191:22 via newstg-bastion      Close esc    Connect ↵  │
+          ╰──────────────────────────────────────────────────────────────────────────╯
+        """)
+    assert same("help_80x16_page_2", picture(draw(Shot { keys: [.F(1), .F(1)], rows: 16 })), """
+
+          ╭──────────────────────────────────────────────────────────────────────────╮
+          │  Search host, ENV or what                                       5 hosts  │
+          │                                                                          │
+          │  lab-a           LAB — personal VMs                                 LAB  │
+          │                                                                          │
+          │  home, end                    first or last host                         │
+          │  type                         filter; 'exact ^prefix suffix$$ !not        │
+          │  backspace, ctrl+h            delete the last character                  │
+          │  ctrl+u                       clear the filter                           │
+          │  ctrl+w                       delete the last word                       │
+          │  2/3 · f1 next                                                           │
+          ├──────────────────────────────────────────────────────────────────────────┤
+          │  ubuntu@10.11.212.191:22 via newstg-bastion      Close esc    Connect ↵  │
+          ╰──────────────────────────────────────────────────────────────────────────╯
+        """)
+    assert same("help_80x12", picture(draw(Shot { keys: [.F(1)], rows: 12 })), """
+
+          ╭──────────────────────────────────────────────────────────────────────────╮
+          │  Search host, ENV or what                                       5 hosts  │
+          │                                                                          │
+          │  lab-a           LAB — personal VMs                                 LAB  │
+          │                                                                          │
+          │  enter                        ssh to the selected host                   │
+          │  1/12 · f1 next                                                          │
+          ├──────────────────────────────────────────────────────────────────────────┤
+          │  ubuntu@10.11.212.191:22 via newstg-bastion      Close esc    Connect ↵  │
+          ╰──────────────────────────────────────────────────────────────────────────╯
+        """)
+    assert same("help_60x14", picture(draw(Shot { keys: [.F(1)], cols: 60, rows: 14 })), """
+
+          ╭──────────────────────────────────────────────────────╮
+          │  Search host, ENV or what                   5 hosts  │
+          │                                                      │
+          │  lab-a           LAB — personal VMs             LAB  │
+          │                                                      │
+          │  enter                        ssh to the selected h… │
+          │  esc, ctrl+c, ctrl+g, ctrl+q  quit (exit 130); esc … │
+          │  up, ctrl+p, ctrl+k           previous host; wraps … │
+          │  1/4 · f1 next                                       │
+          ├──────────────────────────────────────────────────────┤
+          │  ubuntu@10.11.212.191:22 v…  Close esc    Connect ↵  │
+          ╰──────────────────────────────────────────────────────╯
+        """)
+    assert same("help_120x30", picture(draw(Shot { query: "consul", keys: [.F(1)], cols: 120, rows: 30 })), """
+
+             ╭────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+             │  consul                                                                                             2 / 5  │
+             │                                                                                                            │
+             │  newstg-consul1  consul server 1 — mgmt                                                       NEW STAGING  │
+             │  newstg-consul2                                                                               NEW STAGING  │
+             │                                                                                                            │
+             │                                                                                                            │
+             │                                                                                                            │
+             │                                                                                                            │
+             │                                                                                                            │
+             │                                                                                                            │
+             │                                                                                                            │
+             │                                                                                                            │
+             │  enter                        ssh to the selected host                                                     │
+             │  esc, ctrl+c, ctrl+g, ctrl+q  quit (exit 130); esc closes the help first                                   │
+             │  up, ctrl+p, ctrl+k           previous host; wraps to the last                                             │
+             │  down, ctrl+n, ctrl+j         next host; wraps to the first                                                │
+             │  pgup, pgdn                   previous or next page; stops at the ends                                     │
+             │  home, end                    first or last host                                                           │
+             │  type                         filter; 'exact ^prefix suffix$$ !not                                          │
+             │  backspace, ctrl+h            delete the last character                                                    │
+             │  ctrl+u                       clear the filter                                                             │
+             │  ctrl+w                       delete the last word                                                         │
+             │  ctrl+d                       quit when the filter is empty                                                │
+             │  ?, f1                        toggle help; ? only on an empty filter                                       │
+             ├────────────────────────────────────────────────────────────────────────────────────────────────────────────┤
+             │  ubuntu@10.11.212.191:22 via newstg-bastion                                        Close esc    Connect ↵  │
+             ╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+        """)
+}
+
+priv fn row_of(grid: keyway.tui.Grid, start: str) -> str {
+    for line in lines_of(grid) {
+        let line = line.replace("│", "")
+        if keyway.text.trim(line).to_owned().starts_with(start) { return keyway.text.trim(line).to_owned() }
+    }
+    ""
+}
+
+test "WHAT is cut before LAST is left out" {
+    let cases: Vec<(u64, bool, bool)> = [
+        (80, true, true),
+        (67, true, true),
+        (62, false, true),
+        (47, false, true),
+        (46, false, false),
+        (41, false, false),
+        (40, false, false),
+    ]
+    for (cols, what, last) in cases {
+        let row = row_of(draw(Shot { recents: used(), cols, rows: 12 }), "newstg-consul1")
+        std.test.assert_eq("WHAT at $cols", row.contains("consul server 1 — mgmt"), what)
+        std.test.assert_eq("LAST at $cols", row.contains(" 2h "), last)
+        assert row.ends_with("NEW STAGING")
+    }
+    let short = draw(Shot { home: WHAT, recents: [("aaa", 60), ("bbb", 60)], says: .None, cols: 22, rows: 6 })
+    let row = row_of(short, "bbb")
+    assert row.contains("cache") && row.ends_with("  1m")
+}
+
+test "HOST keeps eight columns beside a long ENV" {
+    let cases: Vec<(u64, str)> = [
+        (30, "  newstg-consu…  NEW STAGING"),
+        (26, "  newstg-c…  NEW STAGING"),
+        (20, "  newstg-…  NEW S…"),
+        (14, "  newstg-co…"),
+        (12, "  newstg-…"),
+    ]
+    for (cols, want) in cases {
+        let lines = lines_of(draw(Shot { query: "consul", cols, rows: 4 }))
+        std.test.assert_eq_str("$cols columns", lines[1], want)
+    }
+}
+
+test "a shorter terminal gets fewer rows of the same panel" {
+    let cases: Vec<(u64, u64, str)> = [
+        (80, 24, ">_LLLLL___________-K"),
+        (40, 13, ">_LLLLL_____K"),
+        (60, 12, ">_LLLL-K"),
+        (60, 9, ">_LLLLL_K"),
+        (60, 6, ">_LLLK"),
+        (100, 5, ">LLLK"),
+        (80, 4, ">LLK"),
+        (80, 3, ">LK"),
+        (80, 2, ">L"),
+        (80, 1, ">"),
+    ]
+    for (cols, rows, want) in cases {
+        let grid = draw(Shot { cols, rows })
+        let got = ""
+        for line in lines_of(grid) {
+            let inside = line.replace("│", "")
+            if line.contains("╰") { break }
+            if line.contains("╭") || (got.is_empty() && line.is_empty()) { continue }
+            got.push(if got.is_empty() {
+                ">"
+            } else if keyway.text.trim(inside).is_empty() {
+                "_"
+            } else if line.contains("├") {
+                "-"
+            } else if line.contains("↵") {
+                "K"
+            } else {
+                "L"
+            })
+        }
+        std.test.assert_eq_str("${cols}x$rows", keyway.text.trim_end(got).to_owned(), want)
+    }
+}
+
+test "a panel with no room for a host says it on the prompt row" {
+    let line = lines_of(draw(Shot { cols: 60, rows: 1 }))[0].clone()
+    std.test.assert_eq_str("one row", line, "  Search host, ENV or what                           lab-a")
+    let line = lines_of(draw(Shot { cols: 60, rows: 1, keys: [.Down] }))[0].clone()
+    assert line.ends_with("lab-b")
+    let line = lines_of(draw(Shot { cols: 60, rows: 1, query: "zzzz" }))[0].clone()
+    std.test.assert_eq_str("no match", line, "  zzzz                                               0 / 5")
+}
+
+test "no match says so and offers no connect" {
+    let grid = draw(Shot { query: "zzzz", cols: 99, rows: 20 })
+    let lines = lines_of(grid)
+    std.test.assert_eq_str("the list", row_of(grid, "No host"), "No host matches \"zzzz\"")
+    assert lines[17].contains("Keys f1    Quit esc  │")
+    assert !picture(grid).contains("↵")
+}
+
+priv fn footer(slot: keyway.preview.Slot, color: bool) -> (str, keyway.tui.Look) {
+    let (screen, picker) = opened(Shot { color })
+    let grid = frame(screen, mut picker, slot, 80, 24)
+    (text_of(grid, 5, 75, 21), grid.cells[21 * 80 + 5].look)
+}
+
+priv fn answer(text: str) -> keyway.preview.Slot { .Ready(keyway.ssh.Preview.parse(text)) }
+
+test "the footer says where the host goes, that it waits, or why ssh failed" {
+    let muted = keyway.tui.Look { fg: .Some(245) }
+    let fail = keyway.tui.Look { fg: .Some(1) }
+    let (text, look) = footer(answer("remotecommand sudo -i\nproxyjump a,b\nport 2222\nhostname h\nuser ops\n"), true)
+    assert text.starts_with("ops@h:2222 via a,b runs sudo -i  ")
+    assert look == muted
+    let (text, _) = footer(answer("hostname h\n"), true)
+    assert text.starts_with("h  ")
+    let (text, _) = footer(answer("user ubuntu\nport 22\n"), true)
+    assert keyway.text.trim(text).to_owned().starts_with("Keys ?")
+    let (text, look) = footer(.Waiting, true)
+    assert text.starts_with("resolving…  ")
+    assert look == muted
+    let error = "~/.ssh/config line 3: Bad option\n~/.ssh/config: terminating, 1 bad configuration options"
+    let (text, look) = footer(.Failed(.Ssh { code: .Some(255), stderr: error }), true)
+    assert text.starts_with("ssh -G failed: ~/.ssh/config line 3: Bad option  ")
+    assert look == fail
+    let (text, look) = footer(.Failed(.Timeout), false)
+    assert text.starts_with("ssh -G gave no answer within 2 s  ")
+    assert look == keyway.tui.Look {}
+}
+
+test "control characters in what ssh printed never reach the screen" {
+    let hostile = keyway.ssh.Preview.parse("user a\u{7}b\nhostname c\u{1b}[31md\nproxyjump e\tf\n")
+    let (text, _) = footer(.Ready(hostile), false)
+    assert text.starts_with("a b@c [31md")
+    let (text, _) = footer(.Failed(.Ssh { code: .Some(255), stderr: "bad \u{1b}[31moption\u{7}" }), false)
+    assert text.starts_with("ssh -G failed: bad  [31moption")
+}
+
+test "a short terminal says why ssh failed" {
+    let (screen, picker) = opened(Shot {})
+    assert same("small_60x14_failed", picture(frame(screen, mut picker, .Failed(.Timeout), 60, 14)), """
+
+          ╭──────────────────────────────────────────────────────╮
+          │  Search host, ENV or what                   5 hosts  │
+          │                                                      │
+          │  lab-a           LAB — personal VMs             LAB  │
+          │  lab-b           build box                      LAB  │
+          │  newstg-consul1  consul server 1 — mg…  NEW STAGING  │
+          │  newstg-consul2                         NEW STAGING  │
+          │  newstg-bastion  bastion                NEW STAGING  │
+          │                                                      │
+          ├──────────────────────────────────────────────────────┤
+          │  ssh -G gave no answer within…  Keys ?    Connect ↵  │
+          ╰──────────────────────────────────────────────────────╯
+        """)
+}
+
+test "no size traps, and the prompt always draws" {
+    for cols in 0..61 {
+        for rows in 0..15 {
+            for help in [false, true] {
+                let keys: Vec<keyway.picker.Key> = if help { [.F(1)] } else { [] }
+                let grid = draw(Shot { query: "consul", cols, rows, keys })
+                let row: u64 = if cols >= 60 && rows >= 10 { 2 } else { 0 }
+                assert cols < 10 || rows < 2 || text_of(grid, 0, cols, row).contains("  consul")
+            }
+        }
+    }
+}

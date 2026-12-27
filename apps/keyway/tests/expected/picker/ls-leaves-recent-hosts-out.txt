@@ -1,0 +1,22 @@
+keyway ls
+80x24
+
+exit code 0
+the shell's screen
+  0|> 5 hosts
+  1|  ENV          HOST            WHAT
+  2|  LAB          lab-a           LAB — personal VMs
+  3|  LAB          lab-b           build box
+  4|  NEW STAGING  newstg-consul1  consul server 1 — mgmt
+  5|  NEW STAGING  newstg-consul2
+  6|  NEW STAGING  newstg-bastion  bastion
+  0: 0 245
+  1: 2-4 245, 15-18 245, 31-34 245
+  2: 2-4 245, 31-48 245
+  3: 2-4 245, 31-39 245
+  4: 2-12 245, 31-52 245
+  5: 2-12 245
+  6: 2-12 245, 31-37 245
+history
+  |before newstg-consul2
+  |before lab-b

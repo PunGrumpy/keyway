@@ -1,0 +1,23 @@
+namespace keyway.keymap
+
+pub struct Binding {
+    keys: str,
+    does: str,
+}
+
+pub const KEYS: u64 = 12
+
+pub const BINDINGS: [Binding; 12] = [
+    Binding { keys: "enter", does: "ssh to the selected host" },
+    Binding { keys: "esc, ctrl+c, ctrl+g, ctrl+q", does: "quit (exit 130); esc closes the help first" },
+    Binding { keys: "up, ctrl+p, ctrl+k", does: "previous host; wraps to the last" },
+    Binding { keys: "down, ctrl+n, ctrl+j", does: "next host; wraps to the first" },
+    Binding { keys: "pgup, pgdn", does: "previous or next page; stops at the ends" },
+    Binding { keys: "home, end", does: "first or last host" },
+    Binding { keys: "type", does: "filter; 'exact ^prefix suffix$ !not" },
+    Binding { keys: "backspace, ctrl+h", does: "delete the last character" },
+    Binding { keys: "ctrl+u", does: "clear the filter" },
+    Binding { keys: "ctrl+w", does: "delete the last word" },
+    Binding { keys: "ctrl+d", does: "quit when the filter is empty" },
+    Binding { keys: "?, f1", does: "toggle help; ? only on an empty filter" },
+]

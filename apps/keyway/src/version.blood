@@ -1,0 +1,5 @@
+/// The version a release has. `scripts/sync-version.ts` writes the line below from
+/// `package.json`, and nothing else in this package says a version.
+namespace keyway
+
+pub const VERSION: str = "0.0.0"

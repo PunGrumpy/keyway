@@ -1,0 +1,54 @@
+namespace keyway.tui
+
+pub struct Span {
+    text: str,
+    look: Look,
+}
+
+@derive(Copy, Eq)
+pub enum Side {
+    Left
+    Right
+}
+
+priv struct Letter {
+    text: str,
+    look: Look,
+}
+
+/// A mark goes in the cell of its letter, and marks before the first letter go with it.
+pub fn write(mut grid: Grid, area: Area, line: Vec<Span>, side: Side) {
+    let seen = area.within(grid.area())
+    if seen.cols == 0 || seen.rows == 0 { return }
+    let letters: Vec<Letter> = []
+    let joins = false
+    for span in line {
+        for cluster in keyway.text.clusters(span.text) {
+            let text: view str = span.text[cluster.from..cluster.to]
+            let mark = cluster.cells == 0
+            let n = letters.len()
+            if n > 0 && (mark || joins) {
+                letters[n - 1].text.push(text)
+            } else {
+                letters.push(Letter { text: text.to_owned(), look: span.look })
+            }
+            joins = mark && (joins || letters.len() == 1 && keyway.text.letter_columns(letters[0].text) == 0)
+        }
+    }
+    let x = seen.left
+    if side == .Right {
+        let cells: u64 = 0
+        for letter in letters { cells += keyway.text.letter_columns(letter.text) }
+        x += seen.cols.saturating_sub(cells)
+    }
+    for letter in letters {
+        let cells = std.num.max(keyway.text.letter_columns(letter.text), 1)
+        if x + cells > seen.right() { break }
+        grid.put(x, seen.top, letter.text, cells, letter.look)
+        x += cells
+    }
+}
+
+pub fn write_text(mut grid: Grid, area: Area, text: str, look: Look) {
+    write(mut grid, area, [Span { text: text.clone(), look }], .Left)
+}

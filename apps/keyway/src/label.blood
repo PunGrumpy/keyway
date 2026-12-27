@@ -1,0 +1,29 @@
+namespace keyway.label
+
+/// The comment on its first line, up to a dash, a colon or a parenthesis; else its name.
+pub fn env_label(path: str, first_line: str) -> str {
+    from_comment(first_line) ?? from_stem(keyway.path.stem(path))
+}
+
+priv fn from_comment(raw: str) -> Option<str> {
+    let line = keyway.text.trim(raw).to_owned()
+    if !line.starts_with("#") { return .None }
+    let label = keyway.text.trim_spaces(line[1..line.len()]).to_owned()
+    label = before_first(label, [" — ", " - ", ": "])
+    label = keyway.text.trim_end(before_first(label, [" ("])).to_owned()
+    if label.is_empty() { .None } else { .Some(move label) }
+}
+
+priv fn before_first(text: str, separators: Vec<str>) -> str {
+    let end = text.len()
+    for separator in separators { end = std.num.min(end, text.find(separator) ?? end) }
+    text[0..end].clone()
+}
+
+/// `10-staging` is `staging`: a number at the start only orders the files.
+priv fn from_stem(stem: str) -> str {
+    let digits = stem.skip_bytes(0, { b => std.text.is_ascii_digit(b) })
+    let numbered = digits > 0 && digits + 1 < stem.len()
+        && (stem.byte(digits) == '-' || stem.byte(digits) == '_')
+    if numbered { stem[digits + 1..stem.len()].clone() } else { stem.clone() }
+}

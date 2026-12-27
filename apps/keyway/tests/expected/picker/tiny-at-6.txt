@@ -1,0 +1,39 @@
+keyway
+6x3
+
+  0|  Sea
+  1|  w…
+  2|   ↵
+  0: 1 on 236, 2-4 245 on 236
+  1: 1-4 blue reverse
+  2: 2-4 250 on 236
+cursor 2,0
+
+> type "w"
+  0|  w
+  1|  w…
+  0: 1 on 236, 2-4 255 on 236
+  1: 1 blue reverse, 2 blue bold reverse, 3-4 blue reverse
+cursor 3,0
+
+> type "x"
+  0|  wx
+  1|  N…
+  2|  f1
+  0: 1 on 236, 2-4 255 on 236
+  1: 2-3 245
+  2: 1-4 250 on 236
+cursor 4,0
+
+> ctrl+u
+  0|  Sea
+  1|  w…
+  2|   ↵
+  0: 1 on 236, 2-4 245 on 236
+  1: 1-4 blue reverse
+  2: 2-4 250 on 236
+cursor 2,0
+
+> type "?"
+the same rows
+cursor 2,0

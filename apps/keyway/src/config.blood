@@ -1,0 +1,583 @@
+/// `~/.ssh/config` and every file it includes, as rows of ENV, HOST and WHAT.
+namespace keyway.config
+
+/// ssh's include limit; the root file is depth 0.
+const MAX_DEPTH: u64 = 16
+
+/// One row. `host` is a literal `Host` token: what `is_literal` lets through. `priv` keeps other
+/// files from building one, so free text such as the query can never reach ssh.
+pub struct Entry {
+    /// The label of the included file the host is in, or `""` for one in `~/.ssh/config` itself.
+    pub env: str,
+    pub host: str,
+    /// The `#` comment that belongs to the `Host` line, else `""`.
+    pub what: str,
+    pub aliases: Vec<str>,
+    /// The first `HostName`, `User` and `RemoteCommand` hop written in this row's own block.
+    pub hostname: Option<str>,
+    pub user: Option<str>,
+    pub hop: Option<str>,
+    priv from_config: (),
+}
+
+pub struct Loaded {
+    /// Rows in ssh's read order. No two have the same name.
+    pub entries: Vec<Entry>,
+    pub warnings: Vec<Warning>,
+    /// How many files an `Include` led to and were read; the root file is not counted.
+    pub included: u64,
+}
+
+pub enum Warning {
+    Unreadable { path: str, kind: std.sys.IoKind }
+    TooDeep { path: str }
+    Cycle { path: str }
+    BadInclude { arg: str, reason: str }
+    /// A name ssh does not use as written. Its row stays, and it is still what `ssh` is given.
+    BadHost { name: str, reason: str, fix: str }
+}
+
+pub struct LoadError {
+    pub path: str,
+    pub kind: std.sys.IoKind,
+}
+
+pub fn LoadError.message(e: LoadError) -> str {
+    "cannot read ${keyway.text.printable(e.path)}: ${keyway.text.os_error(e.kind)}"
+}
+
+pub fn Warning.message(w: Warning) -> str {
+    match w {
+        .Unreadable { path, kind } =>
+            "${keyway.text.printable(path)}: skipped, ${keyway.text.os_error(kind)}",
+        .TooDeep(path) =>
+            "${keyway.text.printable(path)}: skipped, Include nested deeper than $MAX_DEPTH levels",
+        .Cycle(path) => "${keyway.text.printable(path)}: skipped, include cycle",
+        .BadInclude { arg, reason } =>
+            "Include ${keyway.text.printable(arg)}: skipped, ${keyway.text.printable(reason)}",
+        .BadHost { name, reason, fix } => "Host $name: $reason; $fix",
+    }
+}
+
+pub fn config_path(home: str) -> str {
+    keyway.path.join(keyway.path.join(home, ".ssh"), "config")
+}
+
+pub fn Entry.names(e: Entry) -> Vec<str> {
+    let names: Vec<str> = [e.host.clone()]
+    for alias in e.aliases { names.push(alias.clone()) }
+    names
+}
+
+/// An `Include` inside a `Host` block. ssh applies the files it names only to the hosts that block
+/// matches.
+priv struct Scope {
+    block: Vec<str>,
+    include: str,
+    warned: bool = false,
+}
+
+priv struct Walk {
+    home: str,
+    /// Every literal any `Host` line listed, and the names rows already have.
+    seen: Set<str>,
+    rows: Set<str>,
+    bad: Set<str>,
+    /// The files being read, outermost first.
+    chain: Vec<str>,
+    /// Files whose Includes lead back to an open file or too deep. ssh refuses such a config
+    /// whole, so each is read once: files that all include each other have factorially many paths.
+    looping: Set<str>,
+    scopes: Vec<Scope>,
+    out: Loaded,
+}
+
+priv fn Walk.new(home: str) -> Walk {
+    Walk {
+        home: home.clone(),
+        seen: Set.new(),
+        rows: Set.new(),
+        bad: Set.new(),
+        chain: [],
+        looping: Set.new(),
+        scopes: [],
+        out: Loaded { entries: [], warnings: [], included: 0 },
+    }
+}
+
+pub fn load(home: str) -> Loaded needs { std.sys.Fs, std.sys.Env } fails { LoadError } {
+    let path = config_path(home)
+    let text = try { read(path)? } catch {
+        std.sys.IoError { kind, .. } => fail LoadError { path: path.clone(), kind },
+    }
+    let walk = Walk.new(home)
+    lines(mut walk, path, text, "", 0)
+    walk.out
+}
+
+priv fn read(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let text = std.text.from_utf8_lossy(std.sys.Fs.read(path)?)
+    if text.starts_with("\u{feff}") { text[3..text.len()].clone() } else { move text }
+}
+
+priv fn included(mut walk: Walk, path: str, depth: u64) needs { std.sys.Fs, std.sys.Env } {
+    let same = keyway.path.components(path)
+    let deep = depth > MAX_DEPTH
+    if deep || walk.chain.contains(same) {
+        for open in walk.chain { let _ = walk.looping.insert(open.clone()) }
+        walk.out.warnings.push(if deep { .TooDeep(path.clone()) } else { .Cycle(path.clone()) })
+        return
+    }
+    if walk.looping.contains(same) { return }
+    let text = try { read(path)? } catch {
+        std.sys.IoError { kind, .. } => {
+            walk.out.warnings.push(.Unreadable { path: path.clone(), kind })
+            return
+        }
+    }
+    walk.out.included += 1
+    let first = text[0..text.find("\n") ?? text.len()].clone()
+    let env = keyway.text.printable(keyway.label.env_label(path, first))
+    lines(mut walk, path, text, env, depth)
+}
+
+priv fn lines(mut walk: Walk, path: str, text: str, env: str, depth: u64) needs { std.sys.Fs, std.sys.Env } {
+    walk.chain.push(keyway.path.components(path))
+    let what = ""
+    // The first line of a comment block that follows a blank line heads the hosts after it that
+    // have no comment of their own. It stops at a blank line, or at a host whose own comment is
+    // not part of that block, so a comment meant for one host stays with it.
+    let heading = ""
+    let after_blank = false
+    let in_heading_block = false
+    let row: Option<u64> = .None
+    // The tokens of that block's `Host` line. `.None` before the first block and in a `Match`
+    // block, whose condition keyway does not judge.
+    let block: Option<Vec<str>> = .None
+    for line in text.lines() {
+        if keyway.text.trim(line).is_empty() {
+            what = ""
+            heading = ""
+            after_blank = true
+            continue
+        }
+        let starts_block = after_blank
+        after_blank = false
+        match classify(line) {
+            .Comment(comment) => {
+                if starts_block { heading = comment.clone() }
+                if what.is_empty() { in_heading_block = starts_block }
+                what = comment
+                continue
+            }
+            .Include(args) => {
+                if block is .Some(tokens) {
+                    walk.scopes.push(Scope { block: tokens.clone(), include: std.text.join(args, " ") })
+                }
+                for arg in args {
+                    for file in expand(mut walk, arg) { included(mut walk, file, depth + 1) }
+                }
+                if block is .Some(_) { let _ = walk.scopes.try_pop() }
+            }
+            .Host(tokens) => {
+                if what.is_empty() {
+                    what = heading.clone()
+                } else if !in_heading_block {
+                    heading = ""
+                }
+                row = host(mut walk, tokens, what, env)
+                block = .Some(tokens)
+            }
+            .Match => {
+                row = .None
+                block = .None
+            }
+            .HostName(value) => if row is .Some(at) && walk.out.entries[at].hostname.is_none() {
+                walk.out.entries[at].hostname = .Some(value)
+            },
+            .User(value) => if row is .Some(at) && walk.out.entries[at].user.is_none() {
+                walk.out.entries[at].user = .Some(value)
+            },
+            .RemoteCommand(hop) => if row is .Some(at) && walk.out.entries[at].hop.is_none() {
+                walk.out.entries[at].hop = hop
+            },
+            .Other => {}
+        }
+        what = ""
+    }
+    let _ = walk.chain.try_pop()
+}
+
+/// The files an `Include` argument names. ssh sorts whole paths, so `a-b/x` comes before `a/x`; glob
+/// sorts one directory at a time.
+priv fn expand(mut walk: Walk, arg: str) -> Vec<str> needs { std.sys.Fs, std.sys.Env } {
+    let files: Vec<str> = []
+    try {
+        let wanted = pattern(walk.home, arg)?
+        for found in keyway.glob.paths(wanted)? {
+            match found {
+                .Path(path) => {
+                    let is_file = (try std.sys.Fs.stat(path)) is .Ok(stat) && stat.kind == .File
+                    if is_file && !is_hidden(wanted, path) {
+                        files.push(path.clone())
+                    }
+                }
+                .Failed { path, kind } =>
+                    walk.out.warnings.push(.Unreadable { path: path.clone(), kind }),
+            }
+        }
+    } catch {
+        Refused { why } => walk.out.warnings.push(.BadInclude { arg: arg.clone(), reason: why }),
+        keyway.glob.BadPattern { at, why } => {
+            let reason = (keyway.glob.BadPattern { at, why }).message()
+            walk.out.warnings.push(.BadInclude { arg: arg.clone(), reason: move reason })
+        }
+    }
+    files.sort_by { a, b => std.text.cmp(a, b) }
+    files
+}
+
+/// Whether a wildcard in `pattern` matched a leading dot, which ssh asks to be written out.
+priv fn is_hidden(pattern: str, path: str) -> bool {
+    let wanted = keyway.path.parts(pattern)
+    let found = keyway.path.parts(path)
+    for i in 0..std.num.min(wanted.len(), found.len()) {
+        if found[i].starts_with(".") && !wanted[i].starts_with(".") { return true }
+    }
+    false
+}
+
+priv struct Refused { why: str }
+
+/// ssh resolves a relative `Include` against `~/.ssh`, never the including file's directory.
+priv fn pattern(home_path: str, arg: str) -> str needs { std.sys.Env } fails { Refused } {
+    let home = keyway.glob.escape(home_path)
+    let out = ""
+    let at: u64 = 0
+    if arg == "~" || arg.starts_with("~/") {
+        out.push(home)
+        at = 1
+    }
+    while at < arg.len() {
+        if arg.matches_at(at, "%%") {
+            out.push("%")
+            at += 2
+        } else if arg.matches_at(at, "%d") {
+            out.push(home)
+            at += 2
+        } else if arg.matches_at(at, "%") {
+            if at + 1 == arg.len() { fail Refused { why: "a lone % at the end" } }
+            let token = std.text.from_scalar(std.text.scalar_at(arg, at + 1))
+            fail Refused { why: "%$token is not supported" }
+        } else if arg.matches_at(at, "$${") {
+            let close = arg.find_from("}", at) catch {
+                NotFound { .. } => fail Refused { why: "unterminated $${" },
+            }
+            let name = arg[at + 2..close].clone()
+            let .Some(value) = env_var(name) else {
+                fail Refused { why: "$${$name} is not set" }
+            }
+            out.push(value)
+            at = close + 1
+        } else if arg.matches_at(at, "\\") && at + 1 < arg.len() {
+            let escaped = std.text.scalar_at(arg, at + 1)
+            out.push(keyway.glob.escape(std.text.from_scalar(escaped)))
+            at += 1 + keyway.text.scalar_len(escaped)
+        } else {
+            let c = std.text.scalar_at(arg, at)
+            out.push_scalar(c)
+            at += keyway.text.scalar_len(c)
+        }
+    }
+    // To ssh `**` is `*`; to glob it crosses directories, or is an error.
+    while out.contains("**") { out = out.replace("**", "*") }
+    if out.starts_with("/") { out } else { "$home/.ssh/$out" }
+}
+
+priv fn env_var(name: str) -> Option<str> needs { std.sys.Env } {
+    if name.is_empty() || name.contains("=") { return .None }
+    match std.sys.Env.var_bytes(name) {
+        .Some(value) => .Some(std.text.from_utf8_lossy(value)),
+        .None => .None,
+    }
+}
+
+/// The first name each scope turns away is a warning, because the hosts of a whole file are
+/// missing.
+priv fn in_scope(mut walk: Walk, name: str) -> bool {
+    let .Some(at) = walk.scopes.find_index({ scope => !applies(scope.block, name) }) else {
+        return true
+    }
+    if !walk.scopes[at].warned {
+        walk.scopes[at].warned = true
+        walk.out.warnings.push(.BadInclude {
+            arg: walk.scopes[at].include.clone(),
+            reason: "ssh reads it only for the Host line above it, so $name never matches; move it above the first Host",
+        })
+    }
+    false
+}
+
+priv fn judge(mut walk: Walk, name: str, tokens: Vec<str>) {
+    let reason = "ssh finds no host to connect to in it"
+    let fix = "give it another name"
+    if looked_up(name) is .Some(host) {
+        if refused(host) is .Some(why) {
+            reason = why
+        } else {
+            if host == name { return }
+            if applies(tokens, host) && walk.scopes.all({ scope => applies(scope.block, host) }) { return }
+            reason = "ssh looks up $host instead, so the settings under this name are not used"
+            fix = "name it $host, and set User and Port under it"
+        }
+    }
+    if walk.bad.insert(name.clone()) {
+        walk.out.warnings.push(.BadHost { name: name.clone(), reason: move reason, fix: move fix })
+    }
+}
+
+/// The index of the row this `Host` line adds. The row is named after the line's first literal no
+/// earlier line used, or else its first literal if no row has that name yet, so a name an earlier
+/// line kept only as an alias still gets its own row. `.None` when neither holds.
+priv fn host(mut walk: Walk, tokens: Vec<str>, what: str, env: str) -> Option<u64> {
+    let literals: Vec<str> = []
+    for token in tokens {
+        if is_literal(token) && applies(tokens, token) && in_scope(mut walk, token) {
+            literals.push(token.clone())
+        }
+    }
+    if literals.is_empty() { return .None }
+    for name in literals { judge(mut walk, name, tokens) }
+    let name = match literals.find_index({ literal => !walk.seen.contains(literal) }) {
+        .Some(at) => literals[at].clone(),
+        .None => {
+            if walk.rows.contains(literals[0]) { return .None }
+            literals[0].clone()
+        }
+    }
+    let _ = walk.rows.insert(name.clone())
+    let aliases: Vec<str> = []
+    for literal in literals {
+        let _ = walk.seen.insert(literal.clone())
+        if literal != name && !aliases.contains(literal) { aliases.push(literal.clone()) }
+    }
+    walk.out.entries.push(Entry {
+        env: env.clone(),
+        host: move name,
+        what: keyway.text.printable(what),
+        aliases: move aliases,
+        hostname: .None,
+        user: .None,
+        hop: .None,
+        from_config: (),
+    })
+    .Some(walk.out.entries.len() - 1)
+}
+
+/// U+FFFD stands for bytes that were not UTF-8.
+pub fn is_literal(token: str) -> bool {
+    if token.is_empty() || token.starts_with("!") { return false }
+    for c in token.chars() {
+        if c == '*' || c == '?' || c == 0xfffd { return false }
+        if keyway.unicode.is_whitespace(c) || keyway.text.hides(c) { return false }
+    }
+    true
+}
+
+/// The host name ssh takes from its destination argument, which is what it compares with `Host`
+/// lines: the part after the last `@`, or the host of an `ssh://` URI. `.None` when there is none.
+/// A port that is not a number may be the name of a service, so it is let through.
+priv fn looked_up(name: str) -> Option<str> {
+    let host = ""
+    if name.starts_with("ssh://") {
+        let address = name[6..name.len()].clone()
+        if (try address.find("@")) is .Ok(at) {
+            if at == 0 || address.starts_with(";") { return .None }
+            address = address[at + 1..address.len()].clone()
+        }
+        let end = address.skip_bytes(0, { b => b != ':' && b != '/' })
+        host = address[0..end].clone()
+        let rest = address[end..address.len()].clone()
+        let slash = rest.find("/") ?? rest.len()
+        let port = if rest.starts_with(":") { rest[1..slash].clone() } else { "" }
+        // `a2port` turns an empty port away only when a slash follows it.
+        if rest.starts_with(":/") { port = "0" }
+        let has_path = slash + 1 < rest.len()
+        if is_no_port(port) || has_path || !is_domain(host) { return .None }
+        if host.ends_with(".") { host = host[0..host.len() - 1].clone() }
+    } else {
+        host = name.clone()
+        if (try name.rfind("@")) is .Ok(at) {
+            if at == 0 { return .None }
+            host = name[at + 1..name.len()].clone()
+        }
+    }
+    if host.is_empty() { .None } else { .Some(move host) }
+}
+
+priv fn is_no_port(port: str) -> bool {
+    if port.is_empty() || port.skip_bytes(0, { b => std.text.is_ascii_digit(b) }) < port.len() {
+        return false
+    }
+    let number = std.num.parse_u64(port) ?? 0
+    number == 0 || number > 65_535
+}
+
+/// OpenSSH's `valid_domain`, which only the host of a URI has to pass.
+priv fn is_domain(host: str) -> bool {
+    !host.is_empty() && is_word(host.byte(0)) && !host.contains("..")
+        && host.skip_bytes(0, { b => is_word(b) || b == '.' || b == '-' }) == host.len()
+}
+
+priv fn is_word(b: u8) -> bool { std.text.is_ascii_alnum(b) || b == '_' }
+
+/// Why ssh refuses `host`, by OpenSSH's `valid_hostname`. 9.6 brought the check, and 10.0 added the
+/// comma. It also refuses spaces and control characters, which no literal has.
+priv fn refused(host: str) -> Option<str> {
+    if host.starts_with("-") {
+        return .Some("OpenSSH 9.6 and later refuse a host name that starts with -")
+    }
+    let since = "9.6"
+    let at = host.skip_bytes(0, { b => !"'`\"$$\\;&<>|(){}".contains(std.text.from_scalar(b.to_u32())) })
+    if at == host.len() {
+        since = "10.0"
+        at = host.find(",") catch { NotFound { .. } => return .None }
+    }
+    .Some("OpenSSH $since and later refuse a host name with ${host[at..at + 1]} in it")
+}
+
+/// Whether a `Host` line with these tokens applies to `name`: one matches and no negated one does.
+priv fn applies(tokens: Vec<str>, name: str) -> bool {
+    let out = false
+    for token in tokens {
+        if token.starts_with("!") {
+            if matches(token[1..token.len()], name) { return false }
+        } else if matches(token, name) {
+            out = true
+        }
+    }
+    out
+}
+
+/// ssh's pattern match, byte by byte: `*` is any run, `?` any one byte.
+priv fn matches(pattern: str, name: str) -> bool {
+    let p: u64 = 0
+    let n: u64 = 0
+    // Where to go back to: after the last `*`, and the name from where it stopped eating.
+    let star: Option<(u64, u64)> = .None
+    while n < name.len() {
+        if p < pattern.len() && pattern.byte(p) == '*' {
+            p += 1
+            star = .Some((p, n))
+        } else if p < pattern.len() && (pattern.byte(p) == '?' || pattern.byte(p) == name.byte(n)) {
+            p += 1
+            n += 1
+        } else {
+            let .Some((after, from)) = star else { return false }
+            star = .Some((after, from + 1))
+            p = after
+            n = from + 1
+        }
+    }
+    pattern.skip_bytes(p, { b => b == '*' }) == pattern.len()
+}
+
+priv enum Line {
+    Comment { text: str }
+    Include { args: Vec<str> }
+    Host { tokens: Vec<str> }
+    Match
+    HostName { value: str }
+    User { value: str }
+    RemoteCommand { hop: Option<str> }
+    Other
+}
+
+/// What separates words to ssh. Other Unicode spaces are part of a word.
+priv fn is_blank(b: u8) -> bool { b == ' ' || b == '\t' || b == '\r' }
+
+priv fn skip_blank(s: str) -> view str { s[s.skip_bytes(0, { b => is_blank(b) })..s.len()] }
+
+priv fn classify(raw: str) -> Line {
+    let trimmed = keyway.text.trim(raw).to_owned()
+    if trimmed.starts_with("#") {
+        return .Comment(keyway.text.trim_spaces(trimmed[1..trimmed.len()]).to_owned())
+    }
+    let end = raw.len()
+    while end > 0 && (is_blank(raw.byte(end - 1)) || raw.byte(end - 1) == 0x0c) { end -= 1 }
+    let line = skip_blank(raw[0..end]).to_owned()
+    let keyword = ""
+    let rest = ""
+    let quoted = if line.starts_with("\"") { line.find_from("\"", 1) ?? 0 } else { 0 }
+    if quoted > 0 {
+        keyword = line[1..quoted].clone()
+        rest = line[quoted + 1..line.len()].clone()
+    } else {
+        let at = line.skip_bytes(0, { b => !is_blank(b) && b != '=' })
+        keyword = line[0..at].clone()
+        rest = skip_blank(line[at..line.len()]).to_owned()
+        if rest.starts_with("=") { rest = rest[1..rest.len()].clone() }
+    }
+    keyword = std.text.ascii_lower_str(keyword)
+    rest = skip_blank(rest).to_owned()
+    if keyword == "host" { return .Host(arguments(rest)) }
+    if keyword == "include" { return .Include(arguments(rest)) }
+    if keyword == "match" { return .Match }
+    if keyword == "remotecommand" { return .RemoteCommand(hop_of(rest)) }
+    if keyword == "hostname" || keyword == "user" {
+        let args = arguments(rest)
+        if args.is_empty() { return .Other }
+        let value = args[0].clone()
+        return if keyword == "user" { .User(move value) } else { .HostName(move value) }
+    }
+    .Other
+}
+
+/// Where a `RemoteCommand` hops next: the part after `@` of its first `user@target` word, as in
+/// `sudo ssh -t root@10.0.0.5` on a bastion.
+priv fn hop_of(command: str) -> Option<str> {
+    for word in keyway.text.words(command) {
+        let after = (word.rfind("@") catch { NotFound { .. } => continue }) + 1
+        if after < word.len() { return .Some(word[after..word.len()].clone()) }
+    }
+    .None
+}
+
+/// The words of a config line, split as ssh does: `"` and `'` group, `\` escapes a quote, a backslash
+/// or, outside quotes, a space, and `#` starts a comment only where a word would.
+priv fn arguments(text: str) -> Vec<str> {
+    let args: Vec<str> = []
+    let token = ""
+    let begun = false
+    let quote: Option<u32> = .None
+    let chars = keyway.text.scalars(text)
+    let i: u64 = 0
+    while i < chars.len() {
+        let c = chars[i]
+        i += 1
+        if c == '#' && !begun { break }
+        if (c == ' ' || c == '\t') && quote is .None {
+            if begun { args.push(token.clone()) }
+            token = ""
+            begun = false
+            continue
+        }
+        begun = true
+        if quote is .Some(open) && open == c {
+            quote = .None
+        } else if (c == '"' || c == '\'') && quote is .None {
+            quote = .Some(c)
+        } else if c == '\\' && i < chars.len() && escapes(chars[i], quote is .Some(_)) {
+            token.push_scalar(chars[i])
+            i += 1
+        } else {
+            token.push_scalar(c)
+        }
+    }
+    if begun { args.push(move token) }
+    args
+}
+
+priv fn escapes(c: u32, quoted: bool) -> bool {
+    c == '"' || c == '\'' || c == '\\' || (c == ' ' && !quoted)
+}

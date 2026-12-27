@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 
-import manifest from "../../../crates/keyway/package.json";
+import manifest from "../../keyway/package.json";
 
 const repoRoot = path.resolve(process.cwd(), "../..");
 const read = (file: string) => readFileSync(path.join(repoRoot, file), "utf-8");
@@ -25,14 +25,7 @@ const expectMatch = (
   return match;
 };
 
-export const { version } = manifest;
-
-export const license = () =>
-  expectMatch(
-    "Cargo.toml",
-    "license",
-    /(?<=^license = ")[^"]+(?="$)/mu.exec(read("Cargo.toml"))
-  )[0];
+export const { version, license } = manifest;
 
 const paragraphAfter = (text: string, marker: string, file: string) => {
   const at = text.indexOf(marker);
@@ -66,13 +59,11 @@ export const readme = () => {
     .split(" and ")
     .join(", ");
 
-  const [installLine] = expectMatch(
+  const [install] = expectMatch(
     file,
     "the install command",
-    /^cargo install .*--tag v\S+ keyway$/mu.exec(text)
+    /(?<=^ *)curl \S+ \S+install\.sh \| sh$/mu.exec(text)
   );
-
-  const install = installLine.replace(/--tag v\S+/u, `--tag v${version}`);
 
   const [block] = expectMatch(
     file,
@@ -147,7 +138,7 @@ export const docSource = (slug: string) =>
  * instead of leaving the site showing hosts the tests no longer use.
  */
 export const assertFixtureHosts = (names: string[]) => {
-  const dir = "crates/keyway/tests/fixtures/ui/.ssh/config.d";
+  const dir = "apps/keyway/tests/fixtures/ui/.ssh/config.d";
 
   const declared = new Set(
     readdirSync(path.join(repoRoot, dir)).flatMap((name) =>

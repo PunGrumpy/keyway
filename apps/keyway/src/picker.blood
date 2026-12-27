@@ -1,0 +1,393 @@
+/// The picker as a value: which hosts match, which one is selected, and what a key does. Nothing
+/// here draws or reads a key.
+namespace keyway.picker
+
+pub struct Picker {
+    pub ranker: keyway.rank.Ranker,
+    pub query: str,
+    fallbacks: bool,
+    pub reading: Reading,
+    /// Indices into `ranker.items`, best first.
+    pub matches: Vec<u64>,
+    /// The selected match. Only meaningful, and always in range, while there is one.
+    pub cursor: u64,
+    /// A frame showed these matches.
+    pub seen: bool,
+    pub shown: Option<Shown>,
+    /// The first match the last frame drew.
+    pub scroll: u64,
+    /// The scroll before the frames since the selection last moved. Each frame scrolls from here, so
+    /// a list that loses rows to a resize or the help and gets them back shows the same hosts.
+    pub rest: u64,
+    /// The list's rows, as the last frame had them: how far a page key moves.
+    pub page: u64,
+    /// While the help is open, the first key of the page `f1` turned to.
+    pub help: Option<u64>,
+    /// The rows the list and the help share, as the last frame had them.
+    pub help_room: u64,
+    suggestion: Option<str>,
+}
+
+@derive(Eq, Hash)
+pub struct Shown {
+    query: str,
+    cursor: u64,
+    /// The matches `from..to` had a row.
+    from: u64,
+    to: u64,
+}
+
+/// How the query found the hosts it lists: the first of these, in this order, that finds any.
+@derive(Eq)
+pub enum Reading {
+    /// The query as typed. Also when nothing is found.
+    Typed
+    Pasted { command: keyway.pasted.SshCommand }
+    /// Nothing matches. These have a name one typing slip from the query, or from the destination
+    /// of the ssh command it is.
+    Near { command: Option<keyway.pasted.SshCommand> }
+}
+
+@derive(Copy)
+pub enum Key {
+    Char { c: u32 }
+    /// Control plus a lowercase letter. In raw mode Ctrl-J and Ctrl-H arrive here.
+    Ctrl { c: u8 }
+    Enter
+    Esc
+    Backspace
+    Up
+    Down
+    PageUp
+    PageDown
+    Home
+    End
+    F { n: u8 }
+}
+
+@derive(Copy)
+pub enum Outcome {
+    /// An index into `ranker.items`.
+    Pick { item: u64 }
+    Cancel
+    NoMatch
+}
+
+@derive(Copy)
+pub enum Resolution {
+    /// Named by the whole query, or the only host under the empty one. Safe without asking.
+    One { item: u64 }
+    /// The only match, and only a fuzzy one.
+    Loose { item: u64 }
+    /// Nothing matches, though the picker may list near names.
+    NoMatch
+    /// These many match and a person has to choose. It is one when a pasted command found it by
+    /// less than its whole name, or says more than keyway would do.
+    Many { count: u64 }
+}
+
+pub struct View {
+    pub query: str,
+    pub reading: Reading,
+    pub matched: u64,
+    pub total: u64,
+    pub rows: Vec<Row>,
+    pub help: bool,
+    pub help_page: Option<keyway.keyhelp.HelpPage>,
+    /// Some host, matched or not, has a last use. Fixed for the session, so the column never
+    /// appears or disappears as the query changes.
+    pub recents: bool,
+    pub suggestion: Option<str>,
+}
+
+pub struct Row {
+    pub env: Vec<keyway.Run>,
+    pub host: Vec<keyway.Run>,
+    /// `2h`, or `""` for a host never connected to. Not searchable, so never matched.
+    pub last: str,
+    pub what: Vec<keyway.Run>,
+    pub selected: bool,
+}
+
+pub fn Picker.new(
+    move entries: Vec<keyway.config.Entry>, query: str, recents: keyway.history.Recents,
+) -> Picker {
+    open(move entries, query, recents, false)
+}
+
+/// For a person who can look at the list before choosing: a query that matches nothing as typed is
+/// read again in the other ways of `Reading`.
+pub fn Picker.with_fallbacks(
+    move entries: Vec<keyway.config.Entry>, query: str, recents: keyway.history.Recents,
+) -> Picker {
+    open(move entries, query, recents, true)
+}
+
+priv fn open(
+    move entries: Vec<keyway.config.Entry>, query: str, recents: keyway.history.Recents, fallbacks: bool,
+) -> Picker {
+    let picker = Picker {
+        ranker: keyway.rank.Ranker.new(move entries, recents),
+        query: query.clone(),
+        fallbacks,
+        reading: .Typed,
+        matches: [],
+        cursor: 0,
+        seen: false,
+        shown: .None,
+        scroll: 0,
+        rest: 0,
+        page: 0,
+        help: .None,
+        help_room: 0,
+        suggestion: .None,
+    }
+    find(mut picker)
+    picker
+}
+
+priv fn find(mut picker: Picker) {
+    let query = picker.query.clone()
+    picker.reading = .Typed
+    picker.matches = picker.ranker.rank(query)
+    if !picker.matches.is_empty() || !picker.fallbacks { return }
+    let command = keyway.pasted.SshCommand.read(query)
+    if command is .Some(pasted) {
+        picker.matches = picker.ranker.rank_text(pasted.destination)
+        if !picker.matches.is_empty() {
+            picker.reading = .Pasted(pasted.clone())
+            return
+        }
+        query = pasted.destination.clone()
+    }
+    picker.matches = picker.ranker.near(query)
+    if !picker.matches.is_empty() { picker.reading = .Near(command.clone()) }
+}
+
+/// The first edit to the query drops it.
+pub fn Picker.suggest(mut picker: Picker, command: str) { picker.suggestion = .Some(command.clone()) }
+
+pub fn Picker.listing(picker: Picker) -> Vec<u64> { picker.matches.clone() }
+
+pub fn Picker.query(picker: Picker) -> str { picker.query.clone() }
+
+pub fn Picker.found_by(picker: Picker) -> Reading { picker.reading.clone() }
+
+pub fn Picker.help_open(picker: Picker) -> bool { picker.help.is_some() }
+
+pub fn Picker.drawn(mut picker: Picker) {
+    picker.seen = true
+    let to = picker.scroll + keyway.window.shown(picker.scroll, picker.matches.len(), picker.page)
+    picker.shown = .Some(Shown { query: picker.query.clone(), cursor: picker.cursor, from: picker.scroll, to })
+}
+
+/// Enter would connect to a host the query does not name, before a frame said so. That is also a row
+/// an arrow key moved to that the last frame had no room for.
+priv fn Picker.unseen_guess(picker: Picker) -> bool {
+    if picker.reading is .Typed { return false }
+    if picker.resolve() is .One(item) && picker.selected() == .Some(item) { return false }
+    let at = picker.cursor
+    !(picker.seen && picker.shown is .Some(shown) && (at == shown.cursor || (at >= shown.from && at < shown.to)))
+}
+
+pub fn Picker.entry(picker: Picker, item: u64) -> view keyway.config.Entry {
+    picker.ranker.items[item].entry
+}
+
+/// What the query settles before any terminal is touched. A query equal to a host's name is that
+/// host, whatever else matches, and a query equal to exactly one host's alias is that host. An alias
+/// several rows share is not settled: ssh would merge those blocks, which no single row stands for.
+/// Names are looked up among all entries, not the ranked ones: ranking reads `^`, `$$` and `\` as
+/// operators, and `^web` is still the host `^web`.
+///
+/// A pasted command settles only on a host it names, and only when it says nothing keyway would
+/// leave out. A near name settles nothing.
+pub fn Picker.resolve(picker: Picker) -> Resolution {
+    let count = picker.matches.len()
+    match picker.reading {
+        .Typed => {}
+        .Pasted(command) => {
+            if command.ignored.is_empty() && picker.ranker.exactly(command.destination) is .Some(item) {
+                return .One(item)
+            }
+            return .Many(count)
+        }
+        .Near(_) => return .NoMatch,
+    }
+    if picker.ranker.exactly(picker.query) is .Some(item) { return .One(item) }
+    match count {
+        0 => .NoMatch,
+        1 => if picker.query.is_empty() { .One(picker.matches[0]) } else { .Loose(picker.matches[0]) },
+        _ => .Many(count),
+    }
+}
+
+pub fn Picker.selected(picker: Picker) -> Option<u64> { picker.matches.get_cloned(picker.cursor) }
+
+/// Applies one key. `.Some` ends the session. Enter does nothing on hosts a fallback found until
+/// `drawn`: typed ahead of the frame, it was meant for the query as typed.
+pub fn Picker.handle(mut picker: Picker, key: Key) -> Option<Outcome> {
+    let last = std.num.max(picker.matches.len(), 1) - 1
+    match key {
+        .Enter => {
+            if picker.unseen_guess() { return .None }
+            return match picker.selected() {
+                .Some(item) => .Some(.Pick(item)),
+                .None => .Some(.NoMatch),
+            }
+        }
+        .Esc => {
+            if picker.help is .None { return .Some(.Cancel) }
+            picker.help = .None
+        }
+        .Ctrl(c) if c == 'c' || c == 'g' || c == 'q' => return .Some(.Cancel),
+        .Ctrl(c) if c == 'd' && picker.query.is_empty() => return .Some(.Cancel),
+        .Up => up(mut picker, last),
+        .Ctrl(c) if c == 'p' || c == 'k' => up(mut picker, last),
+        .Down => down(mut picker, last),
+        .Ctrl(c) if c == 'n' || c == 'j' => down(mut picker, last),
+        .PageUp => {
+            let page = std.num.max(picker.page, 1)
+            page_to(mut picker, if picker.cursor > page { picker.cursor - page } else { 0 })
+        }
+        .PageDown => {
+            let to = std.num.min(picker.cursor + std.num.max(picker.page, 1), last)
+            page_to(mut picker, to)
+        }
+        .Home => move_to(mut picker, 0),
+        .End => move_to(mut picker, last),
+        .F(n) => if n == 1 { turn_help(mut picker) },
+        .Char(c) if c == '?' && picker.query.is_empty() => turn_help(mut picker),
+        .Char(c) => if !keyway.unicode.is_control(c) {
+            let query = picker.query.clone()
+            query.push_scalar(c)
+            edit(mut picker, move query)
+        },
+        .Backspace => backspace(mut picker),
+        .Ctrl(c) if c == 'h' => backspace(mut picker),
+        .Ctrl(c) if c == 'u' => edit(mut picker, ""),
+        .Ctrl(c) if c == 'w' => {
+            let query = without_word(picker.query)
+            edit(mut picker, move query)
+        }
+        .Ctrl(_) => {}
+    }
+    .None
+}
+
+/// Appends pasted text as one edit. A paste is text, never a key: each hidden character becomes a
+/// space and trailing white space is dropped, so a copied line's newline does not connect.
+pub fn Picker.paste(mut picker: Picker, text: str) {
+    let query = picker.query.clone()
+    query.push(keyway.text.trim_end(keyway.text.printable(text)))
+    edit(mut picker, move query)
+}
+
+pub fn Picker.fit_help(mut picker: Picker, room: u64) { picker.help_room = room }
+
+pub fn Picker.follow(mut picker: Picker, room: u64) {
+    picker.page = room
+    picker.scroll = keyway.window.scroll_to_show(picker.rest, picker.cursor, picker.matches.len(), room)
+}
+
+pub fn Picker.view(picker: Picker, room: u64) -> View {
+    let count = picker.matches.len()
+    let from = std.num.min(picker.scroll, count)
+    let to = from + keyway.window.shown(picker.scroll, count, room)
+    let page: Option<keyway.keyhelp.HelpPage> = match picker.help {
+        .Some(first) => help_of(picker).page(first),
+        .None => .None,
+    }
+    View {
+        query: picker.query.clone(),
+        reading: picker.reading.clone(),
+        matched: count,
+        total: picker.ranker.items.len(),
+        rows: rows_between(picker, from, to),
+        help: picker.help.is_some(),
+        help_page: page,
+        recents: picker.ranker.remembers,
+        suggestion: if picker.suggestion.is_some() && picker.resolve() is .NoMatch {
+            picker.suggestion.clone()
+        } else {
+            .None
+        },
+    }
+}
+
+priv fn rows_between(picker: Picker, from: u64, to: u64) -> Vec<Row> {
+    let out: Vec<Row> = Vec.with_capacity(to - from)
+    for at in from..to {
+        let item = picker.matches[at]
+        let entry = picker.entry(item)
+        let hits = picker.ranker.hits(item)
+        out.push(Row {
+            env: keyway.runs(entry.env, hits.env),
+            host: keyway.runs(entry.host, hits.host),
+            last: picker.ranker.ago(item),
+            what: keyway.runs(entry.what, hits.what),
+            selected: at == picker.cursor,
+        })
+    }
+    out
+}
+
+priv fn help_of(picker: Picker) -> keyway.keyhelp.KeyHelp {
+    keyway.keyhelp.key_help(picker.help_room, keyway.keymap.KEYS)
+}
+
+priv fn turn_help(mut picker: Picker) {
+    picker.help = match picker.help {
+        .None => .Some(0),
+        .Some(first) => help_of(picker).next(first),
+    }
+}
+
+priv fn move_to(mut picker: Picker, cursor: u64) {
+    picker.rest = picker.scroll
+    picker.cursor = cursor
+}
+
+priv fn up(mut picker: Picker, last: u64) {
+    let to = if picker.cursor == 0 { last } else { picker.cursor - 1 }
+    move_to(mut picker, to)
+}
+
+priv fn down(mut picker: Picker, last: u64) {
+    let to = if picker.cursor == last { 0 } else { picker.cursor + 1 }
+    move_to(mut picker, to)
+}
+
+priv fn page_to(mut picker: Picker, to: u64) {
+    let moved = picker.scroll + to
+    picker.scroll = if moved > picker.cursor { moved - picker.cursor } else { 0 }
+    picker.rest = picker.scroll
+    picker.cursor = to
+}
+
+priv fn backspace(mut picker: Picker) {
+    if picker.query.is_empty() { return }
+    let end = std.text.char_start_before(picker.query, picker.query.len())
+    let query = picker.query[0..end].clone()
+    edit(mut picker, move query)
+}
+
+priv fn edit(mut picker: Picker, move query: str) {
+    if query == picker.query { return }
+    picker.query = move query
+    picker.suggestion = .None
+    find(mut picker)
+    picker.cursor = 0
+    picker.seen = picker.shown is .Some(shown) && shown.cursor == 0 && shown.query == picker.query
+    picker.scroll = 0
+    picker.rest = 0
+}
+
+priv fn without_word(query: str) -> str {
+    let end = keyway.text.trim_end(query).len()
+    let start: u64 = 0
+    for (at, c) in query[0..end].char_indices() {
+        if keyway.unicode.is_whitespace(c) { start = at + keyway.text.scalar_len(c) }
+    }
+    query[0..start].clone()
+}

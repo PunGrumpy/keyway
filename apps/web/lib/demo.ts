@@ -1,5 +1,5 @@
 /**
- * The hosts the hero demo replays, from `crates/keyway/tests/fixtures/ui`, the fixture the frame
+ * The hosts the hero demo replays, from `apps/keyway/tests/fixtures/ui`, the fixture the frame
  * tests and the README picture use. `assertFixtureHosts` fails the build if one is renamed there.
  */
 

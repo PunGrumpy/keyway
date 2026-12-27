@@ -1,0 +1,11 @@
+keyway lab-a
+80x24
+
+exit code 5
+the shell's screen
+  0|> ssh -- lab-a
+  1|terminal: echo icanon icrnl isig opost
+  2|ssh -- lab-a
+  0: 0 245
+history
+  |now lab-a

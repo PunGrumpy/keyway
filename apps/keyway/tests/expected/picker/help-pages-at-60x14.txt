@@ -1,0 +1,81 @@
+keyway
+60x14
+
+  1|  ╭──────────────────────────────────────────────────────╮
+  2|  │  Search host, ENV or what                  40 hosts  │
+  3|  │                                                      │
+  4|  │  web-00  machine 0                                   │
+  5|  │  web-01  machine 1                                   │
+  6|  │  web-02  machine 2                                   │
+  7|  │  web-03  machine 3                                   │
+  8|  │  web-04  machine 4                                   │
+  9|  │  web-05  machine 5                                   │
+ 10|  ├──────────────────────────────────────────────────────┤
+ 11|  │  192.0.2.7:2222                 Keys ?    Connect ↵  │
+ 12|  ╰──────────────────────────────────────────────────────╯
+  1: 2-57 245 dim
+  2: 2 245 dim, 4 on 236, 5-28 245 on 236, 29-46 on 236, 47-54 245 on 236, 55 on 236, 57 245 dim
+  3: 2 245 dim, 57 245 dim
+  4: 2 245 dim, 4-55 blue reverse, 57 245 dim
+  5-9: 2 245 dim, 13-21 245, 57 245 dim
+  10: 2-57 245 dim
+  11: 2 245 dim, 5-18 245, 36-39 245, 40-42 250 on 236, 46-52 245, 53-55 250 on 236, 57 245 dim
+  12: 2-57 245 dim
+cursor 5,2
+
+> type "?"
+  5|  │                                                      │
+  6|  │  enter                        ssh to the selected h… │
+  7|  │  esc, ctrl+c, ctrl+g, ctrl+q  quit (exit 130); esc … │
+  8|  │  up, ctrl+p, ctrl+k           previous host; wraps … │
+  9|  │  1/4 · f1 next                                       │
+ 11|  │  192.0.2.7:2222              Close esc    Connect ↵  │
+  5: 2 245 dim, 57 245 dim
+  6-8: 2 245 dim, 34-55 245, 57 245 dim
+  9: 2 245 dim, 3-17 245, 57 245 dim
+  11: 2 245 dim, 5-18 245, 33-37 245, 38-42 250 on 236, 46-52 245, 53-55 250 on 236, 57 245 dim
+cursor 5,2
+
+> f1
+  6|  │  down, ctrl+n, ctrl+j         next host; wraps to t… │
+  7|  │  pgup, pgdn                   previous or next page… │
+  8|  │  home, end                    first or last host     │
+  9|  │  2/4 · f1 next                                       │
+  6-7: 2 245 dim, 34-55 245, 57 245 dim
+  8: 2 245 dim, 34-51 245, 57 245 dim
+  9: 2 245 dim, 3-17 245, 57 245 dim
+cursor 5,2
+
+> f1
+  6|  │  type                         filter; 'exact ^prefi… │
+  7|  │  backspace, ctrl+h            delete the last chara… │
+  8|  │  ctrl+u                       clear the filter       │
+  9|  │  3/4 · f1 next                                       │
+  6-7: 2 245 dim, 34-55 245, 57 245 dim
+  8: 2 245 dim, 34-49 245, 57 245 dim
+  9: 2 245 dim, 3-17 245, 57 245 dim
+cursor 5,2
+
+> f1
+  6|  │  ctrl+w                       delete the last word   │
+  7|  │  ctrl+d                       quit when the filter … │
+  8|  │  ?, f1                        toggle help; ? only o… │
+  9|  │  4/4 · f1 closes                                     │
+  6: 2 245 dim, 34-53 245, 57 245 dim
+  7-8: 2 245 dim, 34-55 245, 57 245 dim
+  9: 2 245 dim, 3-19 245, 57 245 dim
+cursor 5,2
+
+> f1
+  5|  │  web-01  machine 1                                   │
+  6|  │  web-02  machine 2                                   │
+  7|  │  web-03  machine 3                                   │
+  8|  │  web-04  machine 4                                   │
+  9|  │  web-05  machine 5                                   │
+ 11|  │  192.0.2.7:2222                 Keys ?    Connect ↵  │
+  5-9: 2 245 dim, 13-21 245, 57 245 dim
+  11: 2 245 dim, 5-18 245, 36-39 245, 40-42 250 on 236, 46-52 245, 53-55 250 on 236, 57 245 dim
+cursor 5,2
+
+> esc
+exit code 130

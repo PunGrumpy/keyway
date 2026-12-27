@@ -1,0 +1,16 @@
+/// The left of the footer row: where the selected host goes, `resolving…`, or why `ssh -G` failed.
+namespace keyway.tui
+
+pub fn route_text(slot: keyway.preview.Slot) -> Option<(str, Role)> {
+    match slot {
+        .Waiting => .Some(("resolving…", .Muted)),
+        .Failed(error) => .Some((error.headline(), .Fail)),
+        .Ready(preview) => {
+            let .Some(route) = preview.route() else { return .None }
+            let text = route.target()
+            if route.via is .Some(jump) { text.push(" via $jump") }
+            if route.runs is .Some(command) { text.push(" runs $command") }
+            .Some((text, .Muted))
+        }
+    }
+}

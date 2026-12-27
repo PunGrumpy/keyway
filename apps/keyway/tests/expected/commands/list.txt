@@ -1,0 +1,413 @@
+=== every host in the order of the files
+$ keyway ls   (ui)
+exit 0
+out| LAB\tlab-a\tLAB — personal VMs
+out| LAB\tlab-b\tbuild box
+out| NEW STAGING\tnewstg-consul1\tconsul server 1 — mgmt
+out| NEW STAGING\tnewstg-consul2\t
+out| NEW STAGING\tnewstg-bastion\tbastion
+$ keyway --list   (ui)
+exit 0
+out| LAB\tlab-a\tLAB — personal VMs
+out| LAB\tlab-b\tbuild box
+out| NEW STAGING\tnewstg-consul1\tconsul server 1 — mgmt
+out| NEW STAGING\tnewstg-consul2\t
+out| NEW STAGING\tnewstg-bastion\tbastion
+$ keyway ls --json   (ui)
+exit 0
+out| {
+out|   "query": "",
+out|   "total": 5,
+out|   "hosts": [
+out|     {
+out|       "host": "lab-a",
+out|       "env": "LAB",
+out|       "what": "LAB — personal VMs",
+out|       "names": [
+out|         "lab-a"
+out|       ]
+out|     },
+out|     {
+out|       "host": "lab-b",
+out|       "env": "LAB",
+out|       "what": "build box",
+out|       "names": [
+out|         "lab-b"
+out|       ]
+out|     },
+out|     {
+out|       "host": "newstg-consul1",
+out|       "env": "NEW STAGING",
+out|       "what": "consul server 1 — mgmt",
+out|       "names": [
+out|         "newstg-consul1"
+out|       ]
+out|     },
+out|     {
+out|       "host": "newstg-consul2",
+out|       "env": "NEW STAGING",
+out|       "what": "",
+out|       "names": [
+out|         "newstg-consul2"
+out|       ]
+out|     },
+out|     {
+out|       "host": "newstg-bastion",
+out|       "env": "NEW STAGING",
+out|       "what": "bastion",
+out|       "names": [
+out|         "newstg-bastion"
+out|       ]
+out|     }
+out|   ],
+out|   "warnings": []
+out| }
+
+=== a query puts the best first
+$ keyway ls new consul   (ui)
+exit 0
+out| NEW STAGING\tnewstg-consul1\tconsul server 1 — mgmt
+out| NEW STAGING\tnewstg-consul2\t
+$ keyway -l new consul   (ui)
+exit 0
+out| NEW STAGING\tnewstg-consul1\tconsul server 1 — mgmt
+out| NEW STAGING\tnewstg-consul2\t
+$ keyway ls zzz   (ui)
+exit 1
+
+=== a query in JSON
+$ keyway list consul --json   (inspect)
+exit 0
+out| {
+out|   "query": "consul",
+out|   "total": 4,
+out|   "hosts": [
+out|     {
+out|       "host": "stg-consul1",
+out|       "env": "STAGING",
+out|       "what": "consul server 1",
+out|       "names": [
+out|         "stg-consul1",
+out|         "consul1.stg"
+out|       ]
+out|     },
+out|     {
+out|       "host": "stg-consul2",
+out|       "env": "STAGING",
+out|       "what": "consul server 2",
+out|       "names": [
+out|         "stg-consul2"
+out|       ]
+out|     }
+out|   ],
+out|   "warnings": []
+out| }
+$ keyway ls zzz --json   (inspect)
+exit 1
+out| {
+out|   "query": "zzz",
+out|   "total": 4,
+out|   "hosts": [],
+out|   "warnings": []
+out| }
+
+=== by address, and not by an inherited value
+$ keyway ls 192.0.2.3   (names)
+exit 0
+out| \tdb-prod\tPostgres primary
+$ keyway ls ops   (home)
+exit 1
+
+=== three columns when ENV is empty
+$ keyway --list   (flat)
+exit 0
+out| \troot-a\treachable from anywhere
+out| \troot-b\t
+$ keyway --list   (tabs)
+exit 0
+out| \ttabbed\tone two
+
+=== control characters print as spaces
+$ keyway --list   (controls)
+exit 0
+out|  [1mBOLD [0m\tplain-host\tred  [31mtext<space>
+$ keyway ls --json   (controls)
+exit 0
+out| {
+out|   "query": "",
+out|   "total": 1,
+out|   "hosts": [
+out|     {
+out|       "host": "plain-host",
+out|       "env": " [1mBOLD [0m",
+out|       "what": "red  [31mtext ",
+out|       "names": [
+out|         "plain-host"
+out|       ]
+out|     }
+out|   ],
+out|   "warnings": []
+out| }
+$ keyway ls   (controls, terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m 1 host
+tty|   \x1b[38;5;245mENV\x1b[39m           \x1b[38;5;245mHOST\x1b[39m        \x1b[38;5;245mWHAT\x1b[39m
+tty|   \x1b[38;5;245m [1mBOLD [0m\x1b[39m  plain-host  \x1b[38;5;245mred  [31mtext \x1b[39m
+
+=== a command word is not a query
+$ keyway list   (words)
+exit 0
+out| \tlist\t
+out| \tweb\t
+
+=== a warning
+$ keyway ls   (cycle)
+exit 0
+out| \tsolo\t
+err| ! <home>/.ssh/config: skipped, include cycle
+$ keyway ls --json   (cycle)
+exit 0
+out| {
+out|   "query": "",
+out|   "total": 1,
+out|   "hosts": [
+out|     {
+out|       "host": "solo",
+out|       "env": "",
+out|       "what": "",
+out|       "names": [
+out|         "solo"
+out|       ]
+out|     }
+out|   ],
+out|   "warnings": [
+out|     {
+out|       "kind": "cycle",
+out|       "path": "<home>/.ssh/config",
+out|       "message": "<home>/.ssh/config: skipped, include cycle"
+out|     }
+out|   ]
+out| }
+
+=== the last used first
+$ keyway ls --recent
+exit 0
+out| LAB\tlab-b\tbuild box
+out| NEW STAGING\tnewstg-consul2\t
+out| LAB\tlab-a\tLAB — personal VMs
+out| NEW STAGING\tnewstg-consul1\tconsul server 1 — mgmt
+out| NEW STAGING\tnewstg-bastion\tbastion
+$ keyway ls --recent --json lab
+exit 0
+out| {
+out|   "query": "lab",
+out|   "total": 5,
+out|   "hosts": [
+out|     {
+out|       "host": "lab-b",
+out|       "env": "LAB",
+out|       "what": "build box",
+out|       "names": [
+out|         "lab-b"
+out|       ]
+out|     },
+out|     {
+out|       "host": "lab-a",
+out|       "env": "LAB",
+out|       "what": "LAB — personal VMs",
+out|       "names": [
+out|         "lab-a"
+out|       ]
+out|     }
+out|   ],
+out|   "warnings": []
+out| }
+$ keyway ls --recent newstg
+exit 0
+out| NEW STAGING\tnewstg-consul2\t
+out| NEW STAGING\tnewstg-bastion\tbastion
+out| NEW STAGING\tnewstg-consul1\tconsul server 1 — mgmt
+$ keyway ls newstg
+exit 0
+out| NEW STAGING\tnewstg-consul2\t
+out| NEW STAGING\tnewstg-bastion\tbastion
+out| NEW STAGING\tnewstg-consul1\tconsul server 1 — mgmt
+
+=== no hosts
+$ keyway ls   (empty)
+exit 2
+err| Error: no hosts found in ~/.ssh/config or the files it Includes
+err| Fix: add `Host` lines; ENV and WHAT come from comments.
+err| Learn More: https://github.com/PunGrumpy/keyway/blob/main/docs/configuration.md#config-conventions
+$ keyway --list   (empty)
+exit 2
+err| Error: no hosts found in ~/.ssh/config or the files it Includes
+err| Fix: add `Host` lines; ENV and WHAT come from comments.
+err| Learn More: https://github.com/PunGrumpy/keyway/blob/main/docs/configuration.md#config-conventions
+
+=== a table at a terminal
+$ keyway ls   (ui, terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m 5 hosts
+tty|   \x1b[38;5;245mENV\x1b[39m          \x1b[38;5;245mHOST\x1b[39m            \x1b[38;5;245mWHAT\x1b[39m
+tty|   \x1b[38;5;245mLAB\x1b[39m          lab-a           \x1b[38;5;245mLAB — personal VMs\x1b[39m
+tty|   \x1b[38;5;245mLAB\x1b[39m          lab-b           \x1b[38;5;245mbuild box\x1b[39m
+tty|   \x1b[38;5;245mNEW STAGING\x1b[39m  newstg-consul1  \x1b[38;5;245mconsul server 1 — mgmt\x1b[39m
+tty|   \x1b[38;5;245mNEW STAGING\x1b[39m  newstg-consul2
+tty|   \x1b[38;5;245mNEW STAGING\x1b[39m  newstg-bastion  \x1b[38;5;245mbastion\x1b[39m
+$ keyway ls consul   (ui, terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m 2 of 5 hosts match "consul"
+tty|   \x1b[38;5;245mENV\x1b[39m          \x1b[38;5;245mHOST\x1b[39m            \x1b[38;5;245mWHAT\x1b[39m
+tty|   \x1b[38;5;245mNEW STAGING\x1b[39m  newstg-\x1b[1mconsul\x1b[22m1  \x1b[38;5;245m\x1b[1mconsul\x1b[22m\x1b[39m\x1b[38;5;245m server 1 — mgmt\x1b[39m
+tty|   \x1b[38;5;245mNEW STAGING\x1b[39m  newstg-\x1b[1mconsul\x1b[22m2
+$ keyway ls zzz   (ui, terminal 80 wide)
+exit 1
+tty| \x1b[38;5;245m>\x1b[39m 0 of 5 hosts match "zzz"
+$ keyway ls   (ui, terminal 40 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m 5 hosts
+tty|   \x1b[38;5;245mENV\x1b[39m          \x1b[38;5;245mHOST\x1b[39m            \x1b[38;5;245mWHAT\x1b[39m
+tty|   \x1b[38;5;245mLAB\x1b[39m          lab-a           \x1b[38;5;245mLAB — pe\x1b[39m\x1b[38;5;245m…\x1b[39m
+tty|   \x1b[38;5;245mLAB\x1b[39m          lab-b           \x1b[38;5;245mbuild box\x1b[39m
+tty|   \x1b[38;5;245mNEW STAGING\x1b[39m  newstg-consul1  \x1b[38;5;245mconsul s\x1b[39m\x1b[38;5;245m…\x1b[39m
+tty|   \x1b[38;5;245mNEW STAGING\x1b[39m  newstg-consul2
+tty|   \x1b[38;5;245mNEW STAGING\x1b[39m  newstg-bastion  \x1b[38;5;245mbastion\x1b[39m
+$ keyway --no-color ls lab   (ui, terminal 80 wide)
+exit 0
+tty| \x1b[2m>\x1b[22m 2 of 5 hosts match "lab"
+tty|   \x1b[2mENV\x1b[22m  \x1b[2mHOST\x1b[22m   \x1b[2mWHAT\x1b[22m
+tty|   \x1b[1mLAB\x1b[22m  \x1b[1mlab\x1b[22m-b  \x1b[2mbuild box\x1b[22m
+tty|   \x1b[1mLAB\x1b[22m  \x1b[1mlab\x1b[22m-a  \x1b[1mLAB\x1b[22m\x1b[2m — personal VMs\x1b[22m
+$ keyway ls --json lab-a   (ui, terminal 80 wide)
+exit 0
+tty| {
+tty|   "query": "lab-a",
+tty|   "total": 5,
+tty|   "hosts": [
+tty|     {
+tty|       "host": "lab-a",
+tty|       "env": "LAB",
+tty|       "what": "LAB — personal VMs",
+tty|       "names": [
+tty|         "lab-a"
+tty|       ]
+tty|     }
+tty|   ],
+tty|   "warnings": []
+tty| }
+
+=== only one stream is a terminal
+$ keyway ls lab   (ui, terminal 80 wide, stderr is a pipe)
+exit 0
+out|   \x1b[38;5;245mENV\x1b[39m  \x1b[38;5;245mHOST\x1b[39m   \x1b[38;5;245mWHAT\x1b[39m
+out|   \x1b[38;5;245m\x1b[1mLAB\x1b[22m\x1b[39m  \x1b[1mlab\x1b[22m-b  \x1b[38;5;245mbuild box\x1b[39m
+out|   \x1b[38;5;245m\x1b[1mLAB\x1b[22m\x1b[39m  \x1b[1mlab\x1b[22m-a  \x1b[38;5;245m\x1b[1mLAB\x1b[22m\x1b[39m\x1b[38;5;245m — personal VMs\x1b[39m
+err| > 2 of 5 hosts match "lab"
+$ keyway ls lab   (ui, terminal 80 wide, stdout is a pipe)
+exit 0
+out| LAB\tlab-b\tbuild box
+out| LAB\tlab-a\tLAB — personal VMs
+
+=== a command word that is a host too, at a terminal
+$ keyway list   (words, terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m NOTE: "list" is also a host. Connect with `keyway pick list`.
+tty| \x1b[38;5;245m>\x1b[39m 2 hosts
+tty|   \x1b[38;5;245mHOST\x1b[39m  \x1b[38;5;245mWHAT\x1b[39m
+tty|   list
+tty|   web
+$ keyway ls   (words, terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m 2 hosts
+tty|   \x1b[38;5;245mHOST\x1b[39m  \x1b[38;5;245mWHAT\x1b[39m
+tty|   list
+tty|   web
+$ keyway ls   (command-words, terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m NOTE: "ls" is also a host. Connect with `keyway pick ls`.
+tty| \x1b[38;5;245m>\x1b[39m 4 hosts
+tty|   \x1b[38;5;245mENV\x1b[39m      \x1b[38;5;245mHOST\x1b[39m         \x1b[38;5;245mWHAT\x1b[39m
+tty|   \x1b[38;5;245mSTAGING\x1b[39m  stg-consul1  \x1b[38;5;245mconsul server 1\x1b[39m
+tty|            list         \x1b[38;5;245mthe host that is also a command\x1b[39m
+tty|            web
+tty|            doctor       \x1b[38;5;245mthe host that is also the diagnostic\x1b[39m
+$ keyway doctor   (command-words, terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m NOTE: "doctor" is also a host. Connect with `keyway pick doctor`.
+tty|   \x1b[38;5;245m✓\x1b[39m config     read <home>/.ssh/config and 1 included file
+tty|   \x1b[38;5;245m✓\x1b[39m hosts      4 hosts, 1 with an ENV label, 3 with a WHAT comment
+tty|   \x1b[38;5;245m✓\x1b[39m ssh        OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+tty|   \x1b[38;5;245m✓\x1b[39m resolve    ssh -G answered for stg-consul1 in <n> ms
+tty|   \x1b[38;5;245m✓\x1b[39m terminal   80x24, TERM=xterm-256color, colour on (stdout is a terminal); the
+tty|                picker can open here
+tty|
+tty|   \x1b[38;5;245m5 ok\x1b[39m\x1b[38;5;245m · \x1b[39m\x1b[38;5;245m0 warnings\x1b[39m\x1b[38;5;245m · \x1b[39m\x1b[38;5;245m0 failed\x1b[39m
+
+=== wide letters in a narrow table
+$ keyway ls   (terminal 14 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m 1 host
+tty|   \x1b[38;5;245mHOST\x1b[39m  \x1b[38;5;245mWHAT\x1b[39m
+tty|   db    \x1b[38;5;245mกำ ลำ\x1b[39m\x1b[38;5;245m…\x1b[39m
+$ keyway ls   (terminal 23 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m 1 host
+tty|   \x1b[38;5;245mHOST\x1b[39m  \x1b[38;5;245mWHAT\x1b[39m
+tty|   db    \x1b[38;5;245mกำ ลำ ｶﾞ 👩\u200d💻 ក្ក \x1b[39m\x1b[38;5;245m…\x1b[39m
+$ keyway ls   (terminal 24 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m 1 host
+tty|   \x1b[38;5;245mHOST\x1b[39m  \x1b[38;5;245mWHAT\x1b[39m
+tty|   db    \x1b[38;5;245mกำ ลำ ｶﾞ 👩\u200d💻 ក្ក \x1b[39m\x1b[38;5;245m…\x1b[39m
+$ keyway ls   (terminal 31 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m 1 host
+tty|   \x1b[38;5;245mHOST\x1b[39m  \x1b[38;5;245mWHAT\x1b[39m
+tty|   db    \x1b[38;5;245mกำ ลำ ｶﾞ 👩\u200d💻 ក្ក 🇹🇭 ⚠️ lo\x1b[39m\x1b[38;5;245m…\x1b[39m
+$ keyway ls   (terminal 40 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m 1 host
+tty|   \x1b[38;5;245mHOST\x1b[39m  \x1b[38;5;245mWHAT\x1b[39m
+tty|   db    \x1b[38;5;245mกำ ลำ ｶﾞ 👩\u200d💻 ក្ក 🇹🇭 ⚠️ long long l\x1b[39m\x1b[38;5;245m…\x1b[39m
+$ keyway ls   (terminal 57 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m 1 host
+tty|   \x1b[38;5;245mHOST\x1b[39m  \x1b[38;5;245mWHAT\x1b[39m
+tty|   db    \x1b[38;5;245mกำ ลำ ｶﾞ 👩\u200d💻 ក្ក 🇹🇭 ⚠️ long long long long long lon\x1b[39m\x1b[38;5;245m…\x1b[39m
+
+=== 3000 hosts
+$ keyway ls
+exit 0
+out| \tweb-00000\tnote 0
+out| \tweb-00001\tnote 1
+out| \tweb-00002\tnote 2
+out| \tweb-00003\tnote 3
+out| \tweb-00004\tnote 4
+out| \tweb-00005\tnote 5
+out| \tweb-00006\tnote 6
+out| \tweb-00007\tnote 7
+out| \tweb-00008\tnote 8
+out| \tweb-00009\tnote 9
+out| \tweb-00010\tnote 10
+out| \tweb-00011\tnote 11
+out| ... 3000 lines in all, sha256 83fca056623dec0a ...
+out| \tweb-02996\tnote 2996
+out| \tweb-02997\tnote 2997
+out| \tweb-02998\tnote 2998
+out| \tweb-02999\tnote 2999
+$ keyway ls --json w9
+exit 1
+out| {
+out|   "query": "w9",
+out|   "total": 3000,
+out|   "hosts": [],
+out|   "warnings": []
+out| }
+$ keyway alias-77
+exit 0
+out| ssh -- web-00077
+$ keyway w
+exit 2
+err| Error: 3000 hosts match "w", and the picker needs an interactive terminal
+err| Fix: narrow the query to one host, or list them with `keyway ls w`.

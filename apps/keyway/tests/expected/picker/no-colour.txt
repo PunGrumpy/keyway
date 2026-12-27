@@ -1,0 +1,60 @@
+NO_COLOR=1 keyway
+80x24
+
+  1|  ╭──────────────────────────────────────────────────────────────────────────╮
+  2|  │  Search host, ENV or what                                       5 hosts  │
+  3|  │                                                                          │
+  4|  │  lab-a           LAB — personal VMs                                 LAB  │
+  5|  │  lab-b           build box                                          LAB  │
+  6|  │  newstg-consul1  consul server 1 — mgmt                     NEW STAGING  │
+  7|  │  newstg-consul2                                             NEW STAGING  │
+  8|  │  newstg-bastion  bastion                                    NEW STAGING  │
+  9|  │                                                                          │
+ 10|  │                                                                          │
+ 11|  │                                                                          │
+ 12|  │                                                                          │
+ 13|  │                                                                          │
+ 14|  │                                                                          │
+ 15|  │                                                                          │
+ 16|  │                                                                          │
+ 17|  │                                                                          │
+ 18|  │                                                                          │
+ 19|  │                                                                          │
+ 20|  ├──────────────────────────────────────────────────────────────────────────┤
+ 21|  │  ops@lab-a.example:22 via gate,two runs tmux atta…  Keys ?    Connect ↵  │
+ 22|  ╰──────────────────────────────────────────────────────────────────────────╯
+  1: 2-77 dim
+  2: 2 dim, 5-28 dim, 68-74 dim, 77 dim
+  3: 2 dim, 77 dim
+  4: 2 dim, 4-75 reverse, 77 dim
+  5: 2 dim, 21-29 dim, 72-74 dim, 77 dim
+  6: 2 dim, 21-42 dim, 64-74 dim, 77 dim
+  7: 2 dim, 64-74 dim, 77 dim
+  8: 2 dim, 21-27 dim, 64-74 dim, 77 dim
+  9-19: 2 dim, 77 dim
+  20: 2-77 dim
+  21: 2 dim, 5-53 dim, 56-59 dim, 60-62 bold, 66-72 dim, 73-75 bold, 77 dim
+  22: 2-77 dim
+cursor 5,2
+
+> type "consul"
+  2|  │  consul                                                           2 / 5  │
+  4|  │  newstg-consul1  consul server 1 — mgmt                     NEW STAGING  │
+  5|  │  newstg-consul2                                             NEW STAGING  │
+  6|  │                                                                          │
+  7|  │                                                                          │
+  8|  │                                                                          │
+ 21|  │  192.0.2.7:2222                                    Keys f1    Connect ↵  │
+  2: 2 dim, 70-74 dim, 77 dim
+  4: 2 dim, 4-11 reverse, 12-17 bold reverse, 18-20 reverse, 21-26 bold reverse, 27-75 reverse, 77 dim
+  5: 2 dim, 12-17 bold, 64-74 dim, 77 dim
+  6-8: 2 dim, 77 dim
+  21: 2 dim, 5-18 dim, 55-58 dim, 59-62 bold, 66-72 dim, 73-75 bold, 77 dim
+cursor 11,2
+
+> down
+  4|  │  newstg-consul1  consul server 1 — mgmt                     NEW STAGING  │
+  5|  │  newstg-consul2                                             NEW STAGING  │
+  4: 2 dim, 12-17 bold, 21-26 bold, 27-42 dim, 64-74 dim, 77 dim
+  5: 2 dim, 4-11 reverse, 12-17 bold reverse, 18-75 reverse, 77 dim
+cursor 11,2

@@ -1,0 +1,102 @@
+/// The footer's keys. The row keeps columns for the route at its left, so the caps never move
+/// with the selection. `?` is offered only while the filter is empty; it is a filter character
+/// otherwise.
+namespace keyway.hints
+
+/// Columns between one cap and the next.
+pub const HINT_GAP: u64 = 3
+/// The columns the route's side keeps beside the full rung, its indent and the gap before the keys
+/// among them.
+const ROUTE_RESERVE: u64 = 45
+/// The columns the route's side keeps beside the short rung, so `Keys` and `Connect` keep their
+/// labels on a narrow row.
+const ROUTE_RESERVE_MIN: u64 = 24
+/// A key sits in a keycap, one space either side.
+const CAP_PADDING: u64 = 2
+
+@derive(Eq, Show)
+pub struct Cap {
+    /// Empty on the narrowest rung, which is the keys alone.
+    label: str,
+    key: str,
+}
+
+pub fn Cap.width(cap: Cap) -> u64 {
+    keyway.text.columns(cap.label) + keyway.text.columns(cap.key) + CAP_PADDING
+}
+
+/// `room` is the columns of the row, margins left out.
+pub fn hint(view: keyway.picker.View, room: u64) -> Vec<Cap> {
+    let full = caps(view, true)
+    if spread(full) + ROUTE_RESERVE <= room { return full }
+    // With the help open there is no help cap, and the shorter rung is the full one.
+    let short = caps(view, view.help)
+    if spread(short) + ROUTE_RESERVE_MIN <= room { return short }
+    for cap in mut short { cap.label = "" }
+    short
+}
+
+priv fn caps(view: keyway.picker.View, leave: bool) -> Vec<Cap> {
+    let out: Vec<Cap> = []
+    if !view.help { out.push(Cap { label: "Keys", key: if view.query.is_empty() { "?" } else { "f1" } }) }
+    if leave { out.push(Cap { label: if view.help { "Close" } else { "Quit" }, key: "esc" }) }
+    if view.matched > 0 { out.push(Cap { label: "Connect", key: "↵" }) }
+    out
+}
+
+pub fn spread(caps: Vec<Cap>) -> u64 {
+    let total = caps.len().saturating_sub(1) * HINT_GAP
+    for cap in caps { total += cap.width() }
+    total
+}
+
+pub fn counter(view: keyway.picker.View) -> str {
+    if view.reading is .Near(_) { return "${view.matched} near" }
+    if !view.query.is_empty() { return "${view.matched} / ${view.total}" }
+    if view.total == 1 { "1 host" } else { "${view.total} hosts" }
+}
+
+/// What matters most is first, because a narrow panel cuts the end.
+pub fn note(view: keyway.picker.View) -> Option<str> {
+    let searched = view.query.clone()
+    let left_out = ""
+    match view.reading {
+        .Typed => return .None,
+        .Pasted(command) => {
+            if command.ignored.is_empty() {
+                return .Some("Hosts for \"${command.destination}\" in the ssh command")
+            }
+            return .Some("Ignoring ${ignored(command)} from the ssh command")
+        }
+        .Near(near) => if near is .Some(command) {
+            searched = command.destination.clone()
+            left_out = ignored(command)
+        },
+    }
+    let note = "Near names: no host matches \"$searched\""
+    if !left_out.is_empty() { note.push(" · ignoring $left_out") }
+    if view.suggestion is .Some(command) { note.push(" · did you mean $command?") }
+    .Some(note)
+}
+
+/// What the prompt strip says instead of the counter in a panel too short for the note or for a
+/// row of the selected `host`. `.None` leaves the counter.
+pub fn aside(view: keyway.picker.View, host: Option<str>) -> Option<str> {
+    let near = view.reading is .Near(_)
+    let left_out = match view.reading {
+        .Pasted(command) => ignored(command),
+        .Near(.Some(command)) => ignored(command),
+        _ => "",
+    }
+    let said = match host {
+        .Some(name) => if near { "near $name" } else { name.clone() },
+        .None => if near { counter(view) } else { "" },
+    }
+    if !left_out.is_empty() {
+        if !said.is_empty() { said.push(", ") }
+        said.push("ignoring $left_out")
+    }
+    if said.is_empty() { .None } else { .Some(said) }
+}
+
+priv fn ignored(command: keyway.pasted.SshCommand) -> str { std.text.join(command.ignored, ", ") }

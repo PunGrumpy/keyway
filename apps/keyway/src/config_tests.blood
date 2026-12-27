@@ -1,0 +1,274 @@
+namespace keyway.config
+
+const HOME: str = "/home/me"
+
+priv fn loaded(files: Vec<(str, str)>) -> Loaded fails { std.sys.IoError, LoadError } {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        for (path, text) in files {
+            let at = "$HOME/.ssh/$path"
+            std.sys.Fs.make_dir_all(at[0..at.rfind("/") ?? 0].clone())?
+            std.sys.Fs.write(at, std.bytes.of_str(text))?
+        }
+        load(HOME)?
+    }
+}
+
+priv fn rows(loaded: Loaded) -> Vec<str> {
+    loaded.entries.map { entry => std.text.join(entry.names(), " ") }
+}
+
+priv fn messages(loaded: Loaded) -> Vec<str> { loaded.warnings.map { warning => warning.message() } }
+
+priv fn names(config: str) -> str fails { std.sys.IoError, LoadError } {
+    std.text.join(rows(loaded([("config", config.clone())])?), "|")
+}
+
+test "a host line names what ssh matches" {
+    let cases = [
+        ("Host web !web\n", ""),
+        ("Host !web web db\n", "db"),
+        ("Host web-1 db !web*\n", "db"),
+        ("Host web db !w?b\n", "db"),
+        ("Host web !WEB !we !webs\n", "web"),
+        ("Host 'web'\n", "web"),
+        ("Host 'it\"s' \"it's\"\n", "it\"s it's"),
+        ("Host a\\\"b\n", "a\"b"),
+        ("Host a\\b\n", "a\\b"),
+        ("Host a\\ b\n", ""),
+        ("Host =eq\nHost==eq\n", "eq|=eq"),
+        ("\"Host\" web\n", "web"),
+        ("\"Host\"=web\n", "=web"),
+        ("Host web\u{c}\n", "web"),
+        ("Host web\u{a0}db\n", ""),
+        ("Host caf\u{fffd} web\n", "web"),
+        ("Host w\u{200b}eb db\n", "db"),
+        ("Host w\u{202e}eb db\n", "db"),
+        ("Host w\u{61c}eb db\n", "db"),
+        ("Host \"a b\" c\n", "c"),
+        ("Host a \"\" b\n", "a b"),
+        ("Host a#b # c\n", "a#b"),
+        ("HOST\ta\r\n", "a"),
+        ("Host\n", ""),
+    ]
+    for (config, want) in cases { assert names(config)? == want }
+}
+
+test "a hostname, a user and a hop are kept as ssh reads them" {
+    let config = "Host a\n HostName 'h1'\n User ops\n HostName h2\n RemoteCommand sudo ssh -t root@10.0.0.5\n RemoteCommand ssh x@y\nHost b\n \"HostName\" h3\u{c}\n RemoteCommand tmux\nHost *\n User all\nMatch host b\n User m\n"
+    let entries = loaded([("config", config)])?.entries
+    assert entries[0].hostname == .Some("h1") && entries[0].user == .Some("ops")
+    assert entries[0].hop == .Some("10.0.0.5")
+    assert entries[1].hostname == .Some("h3") && entries[1].user is .None && entries[1].hop is .None
+}
+
+test "an include inside a block applies only where the block does" {
+    let cases: Vec<(str, str, u64)> = [
+        ("Host a", "a", 1),
+        ("Host a !web w*", "a", 1),
+        ("Host w*", "web", 0),
+        ("Match all", "web", 0),
+        ("Match host x", "web", 0),
+    ]
+    for (block, want, warnings) in cases {
+        let seen = loaded([
+            ("config", "$block\n  Include inner\n"),
+            ("inner", "Include deeper\n"),
+            ("deeper", "Host web\n"),
+        ])?
+        assert std.text.join(rows(seen), "|") == want && seen.warnings.len() == warnings
+        assert seen.included == 2
+    }
+}
+
+test "an include that a block disables says so once, and one that only sets options is silent" {
+    let seen = loaded([("config", "Host a\nInclude inner\n"), ("inner", "Host web\nHost db\n")])?
+    assert messages(seen) == [
+        "Include inner: skipped, ssh reads it only for the Host line above it, so web never matches; move it above the first Host",
+    ]
+    let quiet = loaded([("config", "Host a\nInclude inner\n"), ("inner", "User ops\nHost *\nUser x\n")])?
+    assert quiet.warnings.is_empty()
+}
+
+test "a file included uselessly and then properly lists its hosts" {
+    let seen = loaded([
+        ("config", "Host a\nInclude inner\nMatch all\nInclude inner\n"),
+        ("inner", "Host web\n"),
+    ])?
+    assert rows(seen) == ["a", "web"]
+}
+
+test "an include finds the files ssh does, in its order" {
+    let cases = [
+        ("Include sub*/x\n", "star|hyphen|plain"),
+        ("Include su**/x\n", "star|hyphen|plain"),
+        ("Include su***/x\n", "star|hyphen|plain"),
+        ("Include sub\\*/x\n", "star"),
+        ("Include sub\\\\*/x\n", "star"),
+        ("Include sub\\\\\\\\*/x\n", ""),
+        ("Include 'sub/x'\n", "plain"),
+        ("Include sub\n", ""),
+    ]
+    for (config, want) in cases {
+        let seen = loaded([
+            ("config", config.clone()),
+            ("sub/x", "Host plain\n"),
+            ("sub-2/x", "Host hyphen\n"),
+            ("sub*/x", "Host star\n"),
+        ])?
+        assert std.text.join(rows(seen), "|") == want
+    }
+}
+
+test "a wildcard matches no leading dot, and a written dot does" {
+    let cases = [
+        ("d/*", "seen"),
+        ("d/.h*", "hidden"),
+        ("d/[.]h*", ""),
+        (".d/*", "inside"),
+        ("*/x", "seen"),
+    ]
+    for (include, want) in cases {
+        let seen = loaded([
+            ("config", "Include $include\n"),
+            ("d/x", "Host seen\n"),
+            ("d/.h", "Host hidden\n"),
+            (".d/x", "Host inside\n"),
+        ])?
+        assert std.text.join(rows(seen), "|") == want
+    }
+}
+
+test "files that all include each other are each read once" {
+    let files: Vec<(str, str)> = [("config", "Include d/*\n")]
+    for n in 0..12u64 {
+        let name = if n < 10 { "0$n" } else { "$n" }
+        files.push(("d/$name", "Host h$name\nMatch all\nInclude d/*\n"))
+    }
+    let seen = loaded(files)?
+    assert seen.entries.len() == 12 && seen.included == 12
+}
+
+test "an include argument becomes the pattern ssh would expand" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("KEYWAY_X", "/x")
+        let cases = [
+            ("$${KEYWAY_X}/a", "/x/a"),
+            ("%d/b", "/h/b"),
+            ("%%c", "/h/.ssh/%c"),
+            ("~/d", "/h/d"),
+            ("~", "/h"),
+            ("~other/e", "/h/.ssh/~other/e"),
+            ("/etc/f", "/etc/f"),
+            ("a\\?b", "/h/.ssh/a[?]b"),
+            ("a\\", "/h/.ssh/a\\"),
+            ("a**b***c", "/h/.ssh/a*b*c"),
+        ]
+        for (arg, want) in cases { assert pattern("/h", arg)? == want }
+        assert pattern("/h[1]", "~/x")? == "/h[[]1[]]/x"
+        let bad = [
+            ("$${UNSET}/g", "$${UNSET} is not set"),
+            ("$${OPEN", "unterminated $${"),
+            ("hosts/%h.conf", "%h is not supported"),
+            ("tail%", "a lone % at the end"),
+        ]
+        for (arg, want) in bad {
+            let why = try { pattern("/h", arg)? } catch { Refused { why } => why }
+            assert why == want
+        }
+    }
+}
+
+test "which host line adds a row" {
+    let cases = [
+        ("Host app1 bastion\nHost bastion\n", "app1 bastion|bastion"),
+        ("Host a b\nHost a b\n", "a b"),
+        ("Host a b\nHost b a\n", "a b|b a"),
+        ("Host bastion\nHost bastion app1\n", "bastion|app1 bastion"),
+        ("Host *.corp a b a !c d?\nHost b c\nHost a b c\n", "a b|c b"),
+    ]
+    for (config, want) in cases { assert names(config)? == want }
+}
+
+test "a heading after a blank line is the WHAT of the hosts under it" {
+    let config = "# X: the label\n# how to reach X\n\n# plane\n# APIs\nHost api1\n HostName h\nHost api2\n# cell\nHost cell\nHost proxy\n\n# Ceph\nHost ceph1\nHost ceph2\n\nHost loose\n"
+    let whats = loaded([("config", config)])?.entries.map { entry => "${entry.host}=${entry.what}" }
+    assert whats == ["api1=APIs", "api2=plane", "cell=cell", "proxy=", "ceph1=Ceph", "ceph2=Ceph", "loose="]
+}
+
+test "a name ssh does not use as written is a warning, and its row stays" {
+    let none = ["@web", "me@", "ssh://", "ssh://web:0", "ssh://web:/", "ssh://web:70000",
+        "ssh://web/etc", "ssh://;x@web", "ssh://a..b"]
+    for name in none { assert judged(name)? == "ssh finds no host to connect to in it; give it another name" }
+    let refused = [
+        ("-web", "9.6", "that starts with -"),
+        ("a;b", "9.6", "with ; in it"),
+        ("a$$b", "9.6", "with $$ in it"),
+        ("a|b,c", "9.6", "with | in it"),
+        ("a,b", "10.0", "with , in it"),
+    ]
+    for (name, since, what) in refused {
+        assert judged(name)? == "OpenSSH $since and later refuse a host name $what; give it another name"
+    }
+    for name in ["me@web", "ssh://web.:22/", "ssh://me@web:http"] {
+        assert judged(name)? == "ssh looks up web instead, so the settings under this name are not used; name it web, and set User and Port under it"
+    }
+    for fine in ["web", "a:b", "web me@web", "me@web w*", "ssh://web:http w*", "10.0.0.1", "ก", "a%b"] {
+        assert loaded([("config", "Host $fine\n")])?.warnings.is_empty()
+    }
+}
+
+priv fn judged(name: str) -> str fails { std.sys.IoError, LoadError } {
+    let seen = loaded([("config", "Host $name\nHost $name\n")])?
+    assert rows(seen) == [name.clone()] && seen.warnings.len() == 1
+    let said = messages(seen)[0].clone()
+    assert said.starts_with("Host $name: ")
+    said["Host $name: ".len()..said.len()].clone()
+}
+
+test "a warning reads as one line" {
+    let path = "/h/a\u{1b}b"
+    let cases: Vec<(Warning, str)> = [
+        (.Cycle(path.clone()), "/h/a b: skipped, include cycle"),
+        (.TooDeep(path.clone()), "/h/a b: skipped, Include nested deeper than 16 levels"),
+        (.Unreadable { path: path.clone(), kind: .Denied }, "/h/a b: skipped, Permission denied (os error 13)"),
+        (.BadInclude { arg: path, reason: "x\ny" }, "Include /h/a b: skipped, x y"),
+    ]
+    for (warning, want) in cases { assert warning.message() == want }
+}
+
+test "a literal is always safe to print and to pass on" {
+    for name in ["", "!a", "a*", "a?"] { assert !is_literal(name) }
+    for c in 0..0x110000u32 {
+        if c >= 0xd800 && c < 0xe000 { continue }
+        let name = "a${std.text.from_scalar(c)}b"
+        if is_literal(name) { assert keyway.text.printable(name) == name }
+    }
+}
+
+test "matching is ssh's own, against a slow and plain one" (_seed: u64, mut t: std.Tape) {
+    let pattern = drawn(mut t, "ab*?")
+    let name = drawn(mut t, "ab")
+    assert matches(pattern, name) == plainly(pattern, name)
+}
+
+priv fn drawn(mut t: std.Tape, letters: str) -> str {
+    let out = ""
+    for _i in 0..t.pick(8) {
+        let at = t.pick(letters.len())
+        out.push(letters[at..at + 1])
+    }
+    out
+}
+
+priv fn plainly(pattern: str, name: str) -> bool {
+    if pattern.is_empty() { return name.is_empty() }
+    let rest = pattern[1..pattern.len()].clone()
+    if pattern.starts_with("*") {
+        for at in 0..name.len() + 1 {
+            if plainly(rest, name[at..name.len()].clone()) { return true }
+        }
+        return false
+    }
+    !name.is_empty() && (pattern.starts_with("?") || pattern.byte(0) == name.byte(0))
+        && plainly(rest, name[1..name.len()].clone())
+}

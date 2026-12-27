@@ -1,0 +1,785 @@
+/// The search section of docs/commands.md, a second time and naively, held against the ranker on
+/// generated fleets, then the inputs that once lost a host or put another one under Enter.
+namespace keyway.search.tests
+
+priv struct Spec {
+    env: str = "LAB",
+    name: str,
+    alias: Option<str> = Option.None,
+    what: str = "",
+    address: str = "",
+    user: Option<str> = Option.None,
+}
+
+priv fn spec(name: str, what: str) -> Spec { Spec { name: name.clone(), what: what.clone() } }
+
+const ENVS: [(str, str); 6] = [
+    ("PRODUCTION", "prod"), ("NEW STAGING", "newstg"), ("OLD STAGING", "oldstg"),
+    ("LAB", "lab"), ("DEV", "dev"), ("DR SITE", "dr"),
+]
+const ROLES: [str; 16] = [
+    "db-primary", "db-replica", "db", "consul", "consul-ui", "web", "web-admin", "api", "bastion",
+    "k8s-worker", "k8s-master", "gitlab-runner", "haproxy", "kafka", "redis", "monitoring",
+]
+const BARE: [str; 12] = [
+    "web", "db", "prod", "stg", "bastion", "list", "ls", "doctor", "inspect", "help", "pick", "10g-lab",
+]
+const WHATS: [str; 14] = [
+    "", "", "", "", "jump host", "build box", "Postgres primary", "consul server 1 — mgmt",
+    "consul web UI tunnel", "ฐานข้อมูลหลัก", "เซิร์ฟเวอร์ทดสอบ api", "เครื่องสำรอง — standby",
+    "public API", "rack 01a",
+]
+const USERS: [str; 4] = ["ubuntu", "root", "postgres", "deploy"]
+
+priv fn two(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// At most `most` hosts; a config is read file by file, so they are in the order of `ENVS`.
+priv fn fleet(mut t: std.Tape, most: u64) -> Vec<Spec> {
+    let taken: Set<str> = Set.new()
+    let out: Vec<Spec> = []
+    for (env, prefix) in ENVS {
+        for _ in 0..1 + t.pick(most / ENVS.len() * 2 - 1) {
+            let role = ROLES[t.pick(ROLES.len())].clone()
+            let n = 1 + t.pick(24)
+            let tail = match t.pick(6) {
+                0 => "",
+                1 | 2 => "$n",
+                3 => "-$n",
+                4 => "-${two(n)}",
+                _ => "-${two(n)}${if t.pick(2) == 0 { "a" } else { "b" }}",
+            }
+            let name = match t.pick(9) {
+                0 => "$role$tail-$prefix",
+                1 => "$role$tail.$prefix.example",
+                2 => "${two(n)}a-$prefix-$role",
+                3 => BARE[t.pick(BARE.len())].clone(),
+                _ => "$prefix-$role$tail",
+            }
+            if !taken.insert(name.clone()) { continue }
+            let alias: Option<str> = .None
+            if t.pick(6) == 0 {
+                let other = "${ROLES[t.pick(ROLES.len())]}.$prefix"
+                if taken.insert(other.clone()) { alias = .Some(other) }
+            }
+            out.push(Spec {
+                env: env.clone(), name, alias, what: WHATS[t.pick(WHATS.len())].clone(),
+                address: "10.${11 + t.pick(3)}.${t.pick(4)}.${1 + t.pick(250)}",
+                user: if t.pick(3) == 0 { .Some(USERS[t.pick(USERS.len())].clone()) } else { .None },
+            })
+        }
+    }
+    out
+}
+
+priv fn entries(specs: Vec<Spec>) -> Vec<keyway.config.Entry> {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        try {
+            std.sys.Fs.make_dir_all("/h/.ssh/config.d")?
+            std.sys.Fs.write("/h/.ssh/config", std.bytes.of_str("Include config.d/*.conf\n"))?
+            let text = ""
+            let file: u64 = 10
+            for at in 0..specs.len() {
+                let s = specs[at]
+                if at == 0 || specs[at - 1].env != s.env { text = "# ${s.env}\n" }
+                text.push("\n")
+                if !s.what.is_empty() { text.push("# ${s.what}\n") }
+                text.push("Host ${s.name} ${s.alias ?? ""}\n")
+                if !s.address.is_empty() { text.push("  HostName ${s.address}\n") }
+                if s.user is .Some(user) { text.push("  User $user\n") }
+                if at + 1 == specs.len() || specs[at + 1].env != s.env {
+                    std.sys.Fs.write("/h/.ssh/config.d/$file.conf", std.bytes.of_str(text))?
+                    file += 1
+                }
+            }
+            let loaded = keyway.config.load("/h")?
+            assert loaded.entries.len() == specs.len()
+            for at in 0..specs.len() {
+                let read = loaded.entries[at]
+                assert read.env == specs[at].env && read.host == specs[at].name && read.what == specs[at].what
+            }
+            loaded.entries.clone()
+        } catch {
+            std.sys.IoError { .. } => [],
+            keyway.config.LoadError { .. } => [],
+        }
+    }
+}
+
+priv fn listed(picker: keyway.picker.Picker) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in picker.listing() { out.push(picker.entry(item).host.clone()) }
+    out
+}
+
+priv fn names(specs: Vec<Spec>, query: str) -> str {
+    let picker = keyway.picker.Picker.new(entries(specs), query, keyway.history.Recents.none())
+    std.text.join(listed(picker), " ")
+}
+
+priv fn sorted(specs: Vec<Spec>, query: str) -> str {
+    let out = names(specs, query).split(" ")
+    out.sort()
+    std.text.join(out, " ")
+}
+
+@derive(Copy, Eq)
+priv enum How { Inside, Start, End, Whole, WordStarts }
+
+priv struct Term { negative: bool, plain: bool, how: How, text: str }
+
+priv fn term(token: str) -> Term {
+    let rest = token.clone()
+    let negative = rest.starts_with("!")
+    if negative { rest = rest[1..rest.len()].clone() }
+    let how: How = .Inside
+    let plain = !negative
+    let marked = rest.starts_with("^") || rest.starts_with("'")
+    if marked {
+        if rest.starts_with("^") { how = .Start }
+        plain = false
+        rest = rest[1..rest.len()].clone()
+    }
+    if rest.ends_with("$$") {
+        how = if marked { .Whole } else { .End }
+        plain = false
+        rest = rest[0..rest.len() - 1].clone()
+    }
+    Term { negative, plain, how, text: rest }
+}
+
+priv fn terms(query: str) -> Vec<Term> {
+    let out: Vec<Term> = []
+    for word in query.split(" ") {
+        let parts = word.split("@")
+        let host = parts[parts.len() - 1].clone()
+        let user = word[0..word.len() - host.len()].clone()
+        let pasted = user.len() > 1 && !host.is_empty()
+        let one = term(if !pasted { word.clone() } else if user.starts_with("!") { "!$host" } else { host })
+        if !one.text.is_empty() { out.push(one) }
+    }
+    out
+}
+
+priv fn lower(text: str) -> str {
+    let out = ""
+    for c in text.chars() { out.push_scalar(std.text.lower_char(c)) }
+    out
+}
+
+priv fn found(how: How, text: str, given: str) -> bool {
+    let field = if lower(text) != text { given.clone() } else { lower(given) }
+    match how {
+        .Inside => field.contains(text),
+        .Start => field.starts_with(text),
+        .End => field.ends_with(text),
+        .Whole => field == text,
+        .WordStarts => word_starts(keyway.text.scalars(text), 0, keyway.text.scalars(field), .None),
+    }
+}
+
+priv fn word_starts(text: Vec<u32>, next: u64, field: Vec<u32>, last: Option<u64>) -> bool {
+    if next == text.len() { return true }
+    let from: u64 = match last { .Some(at) => at + 1, .None => 0 }
+    for at in from..field.len() {
+        if field[at] != text[next] { continue }
+        let starts = at == 0
+            || !keyway.unicode.is_alphanumeric(field[at - 1])
+            || (keyway.unicode.is_numeric(field[at]) && !keyway.unicode.is_numeric(field[at - 1]))
+        let follows = last.is_some() && at == from
+        if (starts || follows) && word_starts(text, next + 1, field, .Some(at)) { return true }
+    }
+    false
+}
+
+priv fn in_any(term: Term, how: How, specs: Vec<Spec>, written: bool) -> Vec<bool> {
+    specs.map { s =>
+        let fields: Vec<str> = if written { [s.address.clone()] } else { [s.env.clone(), s.name.clone(), s.what.clone()] }
+        if (if written { s.user } else { s.alias }) is .Some(more) { fields.push(more.clone()) }
+        fields.any { field => found(how, term.text, field) }
+    }
+}
+
+priv fn expected(specs: Vec<Spec>, query: str) -> Set<str> {
+    let left: Vec<bool> = Vec.filled(specs.len(), true)
+    for term in terms(query) {
+        let hit = in_any(term, term.how, specs, false)
+        if !hit.contains(true) {
+            hit = in_any(term, term.how, specs, true)
+            if term.plain && !hit.contains(true) { hit = in_any(term, .WordStarts, specs, false) }
+        }
+        for i in 0..left.len() { if hit[i] == term.negative { left[i] = false } }
+    }
+    let out: Set<str> = Set.new()
+    for i in 0..specs.len() {
+        // A query equal to one host's name or alias selects it, whatever its text means as a search.
+        if left[i] || specs[i].name == query || specs[i].alias == .Some(query.clone()) {
+            let _ = out.insert(specs[i].name.clone())
+        }
+    }
+    out
+}
+
+priv fn given(all: Vec<keyway.config.Entry>, query: str, recents: keyway.history.Recents) -> keyway.picker.Picker {
+    keyway.picker.Picker.new(all.clone(), query, recents)
+}
+
+priv fn finds_what_the_docs_say(specs: Vec<Spec>, all: Vec<keyway.config.Entry>, query: str) needs { std.test.Asserts } {
+    let got = listed(given(all, query, keyway.history.Recents.none()))
+    got.sort()
+    let want: Vec<str> = []
+    for name in expected(specs, query).items_view() { want.push(name.clone()) }
+    want.sort()
+    std.test.assert_eq_str("query $query", std.text.join(got, " "), std.text.join(want, " "))
+}
+
+priv fn every_way_in_agrees(specs: Vec<Spec>, all: Vec<keyway.config.Entry>, query: str) needs { std.test.Asserts } {
+    // Everything but the first match was used, so a tie never falls to the right host by luck.
+    let uses: Vec<(str, u64)> = []
+    for s in specs { if s.name != query { uses.push((s.name.clone(), uses.len() + 1)) } }
+    for recents in [keyway.history.Recents.none(), keyway.fallback.tests.used(uses)] {
+        let argument = given(all, query, recents)
+        let typed = given(all, "", recents)
+        keyway.fallback.tests.type_text(mut typed, query)
+        let pasted = given(all, "", recents)
+        pasted.paste(query)
+        if typed.query() == query { assert listed(typed) == listed(argument) }
+        if pasted.query() == query { assert listed(pasted) == listed(argument) }
+        if argument.resolve() is .One(item) | .Loose(item) {
+            std.test.assert_eq("enter on $query", argument.selected(), .Some(item))
+        }
+    }
+}
+
+priv fn place(list: Vec<str>, name: str) -> Option<u64> { (try list.index_of(name)).ok() }
+
+/// Two hosts swap places between two orders of the config only when each time the earlier one in
+/// the config is first: then they match equally well.
+priv fn config_order_only_breaks_ties(specs: Vec<Spec>, all: Vec<keyway.config.Entry>, query: str) needs { std.test.Asserts } {
+    let one = listed(given(all, query, keyway.history.Recents.none()))
+    let backward = all.clone()
+    backward.reverse()
+    let two = listed(given(backward, query, keyway.history.Recents.none()))
+    assert one.len() == two.len()
+    let order: Map<str, u64> = Map.new()
+    for i in 0..specs.len() { order.insert(specs[i].name.clone(), i) }
+    for at in 0..one.len() {
+        let place_of_a = place(two, one[at])
+        assert place_of_a.is_some()
+        for b in at + 1..one.len() {
+            let passed = (place(two, one[b]) ?? 0) < (place_of_a ?? 0)
+            assert !passed || (order.lookup(one[at]) ?? 0) < (order.lookup(one[b]) ?? 0)
+        }
+    }
+}
+
+priv fn history_only_breaks_ties(specs: Vec<Spec>, all: Vec<keyway.config.Entry>, query: str) needs { std.test.Asserts } {
+    let uses: Vec<(str, u64)> = []
+    let ages: Map<str, u64> = Map.new()
+    for i in 0..specs.len() {
+        if i % 3 != 0 { continue }
+        let ago = (i / 3 + 1) * 7919 % 100_000
+        uses.push((specs[i].name.clone(), ago))
+        ages.insert(specs[i].name.clone(), ago)
+    }
+    let without = listed(given(all, query, keyway.history.Recents.none()))
+    let with_uses = listed(given(all, query, keyway.fallback.tests.used(uses)))
+    assert with_uses.len() == without.len()
+    let never = std.u64.MAX
+    for at in 0..without.len() {
+        let place_of_a = place(with_uses, without[at])
+        assert place_of_a.is_some()
+        for b in at + 1..without.len() {
+            if (place(with_uses, without[b]) ?? 0) >= (place_of_a ?? 0) { continue }
+            assert (ages.lookup(without[b]) ?? never) < (ages.lookup(without[at]) ?? never)
+        }
+    }
+    // A field that starts with the word beats one that only has it after a letter or digit.
+    for i in 0..query.len() { if query.byte(i) < 'a' || query.byte(i) > 'z' { return } }
+    if query.is_empty() { return }
+    let buried: Option<u64> = .None
+    let start: Option<u64> = .None
+    for s in specs {
+        let at = place(with_uses, s.name)
+        if at is .None { continue }
+        let fields: Vec<str> = [lower(s.env), lower(s.name), lower(s.what), lower(s.alias ?? "")]
+        if fields.any({ field => field.starts_with(query) }) && (at ?? 0) >= (start ?? 0) { start = at }
+        if fields.all({ field => is_buried(field, query) }) && (at ?? 0) < (buried ?? never) { buried = at }
+    }
+    if buried is .Some(b) && start is .Some(s) { assert b > s || with_uses[b] == query }
+}
+
+priv fn is_buried(field: str, word: str) -> bool {
+    let from: u64 = 0
+    while from + word.len() <= field.len() {
+        if field.matches_at(from, word) {
+            if from == 0 { return false }
+            let before = std.text.scalar_at(field, std.text.char_start_before(field, from))
+            if !keyway.unicode.is_alphanumeric(before) { return false }
+        }
+        from += 1
+    }
+    true
+}
+
+priv fn check(specs: Vec<Spec>, all: Vec<keyway.config.Entry>, query: str) needs { std.test.Asserts } {
+    finds_what_the_docs_say(specs, all, query)
+    every_way_in_agrees(specs, all, query)
+    config_order_only_breaks_ties(specs, all, query)
+    history_only_breaks_ties(specs, all, query)
+}
+
+priv fn plan(mut t: std.Tape, s: Spec) -> str {
+    let letters = keyway.text.scalars(s.name)
+    let at = t.pick(letters.len() - 1)
+    let parts = s.name.replace(".", "-").split("-")
+    match t.pick(16) {
+        0 | 1 => s.name.clone(),
+        2 => {
+            let out = ""
+            for part in parts {
+                let digits = part.skip_bytes(0, { b => !std.text.is_ascii_digit(b) })
+                if digits > 0 { out.push(part[0..1]) }
+                out.push(part[digits..part.len()])
+            }
+            out
+        }
+        3 => {
+            let swapped = letters.clone()
+            swapped[at] = letters[at + 1]
+            swapped[at + 1] = letters[at]
+            of_scalars(swapped)
+        }
+        4 => "${of_scalars(letters[0..at].to_vec())}${of_scalars(letters[at + 1..letters.len()].to_vec())}",
+        5 => "${of_scalars(letters[0..at + 1].to_vec())}${of_scalars(letters[at..letters.len()].to_vec())}",
+        6 => {
+            // The name typed with the Thai keyboard layout on.
+            let thai = keyway.text.scalars("ฟิแกำดเ้รื่าสททยๆพหะีอไปัผ")
+            of_scalars(letters.map { c => if c >= 'a' && c <= 'z' { thai[(c - 'a').to_u64()] } else { c } })
+        }
+        7 => {
+            parts.reverse()
+            std.text.join(parts, " ")
+        }
+        8 => std.text.splitn(s.address, ".", 3)[2].clone(),
+        9 => s.address.clone(),
+        10 => "ubuntu@${s.name}",
+        11 => "root@${s.address}",
+        12 => lower(s.env),
+        13 => {
+            let words = s.what.split(" ")
+            let last = words[words.len() - 1].clone()
+            if last.is_empty() { s.name.clone() } else { last }
+        }
+        14 => match t.pick(4) {
+            0 => "^${s.name}",
+            1 => "${s.name}$$",
+            2 => "'${s.name}",
+            _ => "!${s.name}",
+        },
+        _ => if t.pick(2) == 0 { "ssh ${s.name} -p 22" } else { of_scalars(letters[0..at + 1].to_vec()) },
+    }
+}
+
+priv fn of_scalars(letters: Vec<u32>) -> str {
+    let out = ""
+    for c in letters { out.push_scalar(c) }
+    out
+}
+
+/// Draws for a native test. A property test runs on the VM, which is far slower but shrinks what it
+/// finds, so each check below runs both ways: many big fleets here, a few small ones there.
+priv fn drawn(seed: u64) -> std.Tape { std.tape.fresh(seed) }
+
+priv fn lazy_users(mut t: std.Tape, most: u64, queries: u64) needs { std.test.Asserts } {
+    let specs = fleet(mut t, most)
+    let all = entries(specs)
+    for _ in 0..queries {
+        let query = plan(mut t, specs[t.pick(specs.len())])
+        check(specs, all, query)
+    }
+}
+
+@timeout(ms: 120000)
+test "lazy users get what the docs promise" {
+    for seed in 0..60 {
+        let t = drawn(seed)
+        lazy_users(mut t, 240, 16)
+    }
+}
+
+test "lazy users of a small fleet get what the docs promise" (_seed: u64, mut t: std.Tape) {
+    lazy_users(mut t, 12, 2)
+}
+
+priv fn odd_queries(mut t: std.Tape, most: u64, queries: u64) needs { std.test.Asserts } {
+    let specs = fleet(mut t, most)
+    let all = entries(specs)
+    for _ in 0..queries {
+        let words: Vec<str> = []
+        for _ in 0..1 + t.pick(3) {
+            let s = specs[t.pick(specs.len())]
+            let field = match t.pick(6) {
+                0 => s.env.clone(),
+                1 => s.name.clone(),
+                2 => s.what.clone(),
+                3 => s.address.clone(),
+                4 => s.user.clone() ?? "",
+                _ => s.alias.clone() ?? "",
+            }
+            let parts = field.split(" ")
+            let word = keyway.text.scalars(parts[t.pick(parts.len())])
+            let from = t.pick(word.len() + 1)
+            let to = from + t.pick(word.len() - from + 1)
+            let piece = of_scalars(word[from..to].to_vec())
+            if t.pick(3) == 0 { piece = lower(piece) }
+            let before: Vec<str> = ["", "", "", "", "^", "'", "!", "!^"]
+            let after: Vec<str> = ["", "", "", "", "$$"]
+            words.push("${before[t.pick(before.len())]}$piece${after[t.pick(after.len())]}")
+        }
+        check(specs, all, std.text.join(words, " "))
+    }
+}
+
+@timeout(ms: 120000)
+test "any pieces of any fields find what the docs say" {
+    for seed in 100..200 {
+        let t = drawn(seed)
+        odd_queries(mut t, 60, 40)
+    }
+}
+
+test "any pieces of a small fleet's fields find what the docs say" (_seed: u64, mut t: std.Tape) {
+    odd_queries(mut t, 12, 2)
+}
+
+priv fn whole_names(mut t: std.Tape, most: u64, hosts: u64) needs { std.test.Asserts } {
+    let specs = fleet(mut t, most)
+    let all = entries(specs)
+    for _ in 0..hosts {
+        let wanted = specs[t.pick(specs.len())]
+        let uses: Vec<(str, u64)> = []
+        for s in specs { if s.name != wanted.name { uses.push((s.name.clone(), 60)) } }
+        let recents = keyway.fallback.tests.used(uses)
+        let ways: Vec<str> = [wanted.name.clone()]
+        if wanted.alias is .Some(alias) { ways.push(alias.clone()) }
+        for way in ways {
+            let picker = given(all, "", recents)
+            for c in way.chars() {
+                let _ = picker.handle(.Char(c))
+                assert listed(picker).contains(wanted.name)
+            }
+            assert keyway.fallback.tests.selected(picker) == wanted.name
+            std.test.assert_eq_str(way, keyway.fallback.tests.settles(picker), "one ${wanted.name}")
+        }
+    }
+}
+
+@timeout(ms: 120000)
+test "a whole name always wins, and no letter of it drops the host" {
+    for seed in 200..260 {
+        let t = drawn(seed)
+        whole_names(mut t, 240, 20)
+    }
+}
+
+test "a whole name always wins in a small fleet" (_seed: u64, mut t: std.Tape) { whole_names(mut t, 12, 1) }
+
+// Inputs that once lost the host or put another under Enter.
+
+test "enter on a whole name takes that host, not a longer one used last" {
+    let specs: Vec<Spec> = [
+        Spec { name: "newstg-db16", alias: .Some("db.new.example") },
+        Spec { name: "newstg-db", alias: .Some("db.new"), what: "a longer row than the other" },
+    ]
+    for query in ["newstg-db", "deploy@newstg-db", "db.new", "newstg-db "] {
+        let picker = given(entries(specs), "", keyway.fallback.tests.used([("newstg-db16", 60)]))
+        keyway.fallback.tests.type_text(mut picker, query)
+        std.test.assert_eq_str(query, std.text.join(listed(picker), " "), "newstg-db newstg-db16")
+    }
+}
+
+test "a name written with an operator is under enter too" {
+    assert names([spec("web-2", ""), spec("^web", "")], "^web") == "^web web-2"
+}
+
+test "an alias two hosts share puts neither first" {
+    let specs: Vec<Spec> = [Spec { name: "x-first", alias: .Some("db") }, Spec { name: "x-second", alias: .Some("db") }]
+    let picker = given(entries(specs), "db", keyway.fallback.tests.used([("x-second", 60)]))
+    assert std.text.join(listed(picker), " ") == "x-second x-first"
+    assert keyway.fallback.tests.settles(picker) == "many 2"
+}
+
+test "a word that starts with digits is found at the end of a field" {
+    let specs: Vec<Spec> = [spec("prod-db-18a", ""), spec("18a-lab", ""), spec("db-2", ""), spec("rack", "row 18A")]
+    for (query, want) in [("18a", "18a-lab prod-db-18a rack"), ("18A", "rack"), ("db !18a", "db-2")] {
+        std.test.assert_eq_str(query, sorted(specs, query), want)
+    }
+}
+
+test "a word at the end of a what that is not ASCII" {
+    let specs: Vec<Spec> = [spec("dr-db", "เครื่องสำรอง standby"), spec("standby-1", ""), spec("other", "ฐานข้อมูลหลัก")]
+    for (query, want) in [("standby", "dr-db standby-1"), ("!standby", "other"), ("'หลัก", "other")] {
+        std.test.assert_eq_str(query, sorted(specs, query), want)
+    }
+    // One of the two alone would be connected to at once.
+    let picker = given(entries(specs), "standby", keyway.history.Recents.none())
+    assert keyway.fallback.tests.settles(picker) == "many 2"
+}
+
+test "a digit after a letter starts a word" {
+    let specs: Vec<Spec> = [spec("prod-consul12", ""), spec("prod-consul1", ""), spec("prod-10g-lab", "")]
+    for (query, want) in [
+        ("pc1", "prod-consul1 prod-consul12"), ("pc12", "prod-consul12"), ("pc2", ""),
+        ("p1", "prod-10g-lab prod-consul1 prod-consul12"), ("pg", ""),
+    ] {
+        std.test.assert_eq_str(query, sorted(specs, query), want)
+    }
+}
+
+test "initials find a host whose nearest letters start no word" {
+    for (query, host) in [
+        ("pc1", "prod-consul12-1"), ("pw1", "prod-worker101-1"), ("pw1", "PROD-Worker101-1"), ("pe1", "prod-écho101-1"),
+    ] {
+        std.test.assert_eq_str(host, names([spec(host, ""), spec("other", "")], query), host)
+    }
+}
+
+const FLEET: str = "=== PRODUCTION
+
+# jump host
+Host prod-bastion
+  HostName 10.13.0.1
+  User ubuntu
+
+Host prod-db-primary
+  HostName 10.13.1.9
+  User ubuntu
+
+Host prod-db-replica
+  HostName 10.13.1.10
+  User postgres
+
+Host prod-k8s-worker1
+  HostName 10.13.1.21
+
+Host prod-consul1
+  HostName 10.13.1.31
+
+Host prod-consul2
+  HostName 10.13.1.32
+
+Host prod-gitlab-runner
+  HostName 10.13.1.41
+
+# public API
+Host api-prod
+=== NEW STAGING
+
+Host newstg-bastion
+  HostName 10.12.0.1
+  User ubuntu
+
+Host newstg-consul1
+
+Host newstg-db-primary
+
+# web frontend
+Host newstg-web1
+
+Host newstg-api1
+  RemoteCommand ssh root@10.12.7.5
+=== OLD STAGING
+
+Host oldstg-consul1
+
+Host oldstg-k8s-worker1
+=== LAB
+
+Host lab-db-primary
+
+# ทดสอบ เซิร์ฟเวอร์
+Host lab-k8s-worker1
+=== DEV
+
+Host dev-bastion
+  User deploy
+
+Host dev-gitlab-runner
+"
+
+priv fn on_fleet(query: str) -> keyway.picker.Picker {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        let all = try {
+            std.sys.Fs.make_dir_all("/h/.ssh/config.d")?
+            std.sys.Fs.write("/h/.ssh/config", std.bytes.of_str("Include config.d/*\n"))?
+            let files = FLEET.split("=== ")
+            for i in 1..files.len() {
+                let end = files[i].find("\n") ?? 0
+                let text = "# ${files[i][0..end]}\n${files[i][end..files[i].len()]}"
+                std.sys.Fs.write("/h/.ssh/config.d/$i", std.bytes.of_str(text))?
+            }
+            keyway.config.load("/h")?.entries.clone()
+        } catch {
+            std.sys.IoError { .. } => [],
+            keyway.config.LoadError { .. } => [],
+        }
+        given(all, query, keyway.history.Recents.none())
+    }
+}
+
+test "a word matches inside one field" {
+    for (query, want) in [
+        ("git", "dev-gitlab-runner prod-gitlab-runner"),
+        ("ru", "dev-gitlab-runner prod-gitlab-runner"),
+        ("web", "newstg-web1"),
+        ("db", "lab-db-primary newstg-db-primary prod-db-primary prod-db-replica"),
+        ("prod db", "prod-db-primary prod-db-replica"),
+        ("lab db", "lab-db-primary"),
+        ("pdb", "prod-db-primary prod-db-replica"),
+        ("pk8s", "prod-k8s-worker1"),
+        ("^prod-db", "prod-db-primary prod-db-replica"),
+        ("^PROD", "api-prod prod-bastion prod-consul1 prod-consul2 prod-db-primary prod-db-replica prod-gitlab-runner prod-k8s-worker1"),
+        ("prod$$", "api-prod"),
+        ("API$$", "api-prod"),
+        ("10.13.1.9", "prod-db-primary"),
+        ("ubuntu", "newstg-bastion prod-bastion prod-db-primary"),
+        ("ubuntu@10.13.1.9", "prod-db-primary"),
+        ("deploy@dev-bastion", "dev-bastion"),
+        ("nobody@10.13.1.9", "prod-db-primary"),
+        ("10.12.7.5", "newstg-api1"),
+        ("root@10.12.7.5", "newstg-api1"),
+        ("postgres", "prod-db-replica"),
+        ("1.10", "prod-db-replica"),
+        ("db !stg", "lab-db-primary prod-db-primary prod-db-replica"),
+        ("db !10.13", "lab-db-primary newstg-db-primary"),
+        ("db !ubuntu@10.13", "lab-db-primary newstg-db-primary"),
+        ("'consul1", "newstg-consul1 oldstg-consul1 prod-consul1"),
+        ("consul 1", "newstg-consul1 oldstg-consul1 prod-consul1"),
+        ("k8s worker", "lab-k8s-worker1 oldstg-k8s-worker1 prod-k8s-worker1"),
+        ("เซิร์ฟ", "lab-k8s-worker1"),
+    ] {
+        let found = listed(on_fleet(query))
+        found.sort()
+        std.test.assert_eq_str(query, std.text.join(found, " "), want)
+    }
+}
+
+priv fn marked(runs: Vec<keyway.Run>) -> str {
+    let out = ""
+    for run in runs { out.push(if run.matched { "[${run.text}]" } else { run.text.clone() }) }
+    out
+}
+
+priv fn bold(picker: keyway.picker.Picker, host: str) -> str {
+    for row in picker.view(99).rows {
+        let name = ""
+        for run in row.host { name.push(run.text) }
+        if name == host { return "${marked(row.env)}|${marked(row.host)}|${marked(row.what)}" }
+    }
+    "not listed"
+}
+
+test "hits land in every drawn field the word matched" {
+    for (query, host, want) in [
+        ("^PROD", "api-prod", "[PROD]UCTION|api-prod|public API"),
+        ("API$$", "api-prod", "PRODUCTION|api-prod|public [API]"),
+        ("pdb", "prod-db-primary", "PRODUCTION|[p]rod-[db]-primary|"),
+        ("ubuntu@10.13.1.9", "prod-db-primary", "PRODUCTION|prod-db-primary|"),
+        ("web fro", "newstg-web1", "NEW STAGING|newstg-[web]1|[web] [fro]ntend"),
+        ("เซิร์ฟ", "lab-k8s-worker1", "LAB|lab-k8s-worker1|ทดสอบ [เซิร์ฟ]เวอร์"),
+        ("^lab 'b- 'k8s", "lab-k8s-worker1", "[LAB]|[lab-k8s]-worker1|ทดสอบ เซิร์ฟเวอร์"),
+        ("", "api-prod", "PRODUCTION|api-prod|public API"),
+    ] {
+        std.test.assert_eq_str(query, bold(on_fleet(query), host), want)
+    }
+}
+
+test "a reused ranker matches and highlights as a fresh one" {
+    let reused = on_fleet("")
+    for query in [
+        "^db", "p", "pd", "pdb", "pd", "prod", "prod db", "", "db !stg", "consul 1", "^PROD", "^prod", "10.13",
+        "ubuntu@10.13.1.9", "!ubuntu@10.13 db", "1.10", "zzz", "", "pdb",
+    ] {
+        let _ = reused.handle(.Ctrl('u'))
+        reused.paste(query)
+        let fresh = on_fleet(query)
+        assert listed(reused) == listed(fresh)
+        for name in listed(fresh) { std.test.assert_eq_str(query, bold(reused, name), bold(fresh, name)) }
+    }
+}
+
+priv fn order(uses: Vec<(str, u64)>, query: str) -> str {
+    let specs: Vec<Spec> = [spec("web1", "a much longer description"), spec("web2", "short"), spec("web3", "short"), spec("web4", "a longer one")]
+    std.text.join(listed(given(entries(specs), query, keyway.fallback.tests.used(uses))), " ")
+}
+
+test "ties break on the last use, then the shown length, then the config's order" {
+    assert order([], "web") == "web2 web3 web4 web1"
+    assert order([("web1", 60), ("web4", 3600)], "web") == "web1 web4 web2 web3"
+    assert order([("web4", 60), ("web3", 3600)], "") == "web4 web3 web1 web2"
+    assert order([("web4", 5), ("web3", 5)], "   ") == "web3 web4 web1 web2"
+}
+
+test "a better score beats a recent host" {
+    let specs: Vec<Spec> = [spec("prod-dev-bastion", ""), spec("prod-db-primary", "")]
+    let picker = given(entries(specs), "pdb", keyway.fallback.tests.used([("prod-dev-bastion", 60)]))
+    assert std.text.join(listed(picker), " ") == "prod-db-primary prod-dev-bastion"
+}
+
+test "a very long query scores past sixteen bits and still ranks" {
+    // 26 points a letter after a space and 20 after another letter: only the better one is past 16 bits.
+    let long = "ab".repeat(1_300)
+    let specs: Vec<Spec> = [spec("x${long}", ""), spec("a", ""), spec("other", "x $long")]
+    let picker = given(entries(specs), long, keyway.history.Recents.none())
+    assert std.text.join(listed(picker), " ") == "other x$long"
+    assert bold(picker, "other") == "LAB|other|x [$long]"
+}
+
+test "connecting, printing and listing agree" {
+    let configs: Vec<str> = [
+        "Host web-2\nHost web\nHost db-prod # db for web\n",
+        "Host app1 bastion\nHost app2 shared\nHost bastion shared\nHost stg-consul1 consul1.stg\n",
+        "Host list\nHost ls-old\nHost pick # list\nHost doctor\n",
+    ]
+    for config in configs {
+        let all = keyway.fallback.tests.entries(config)
+        for entry in all {
+            for name in entry.names() {
+                for query in [name.clone(), "root@$name", name[0..(name.len() + 1) / 2].clone()] {
+                    let picker = given(all, query, keyway.history.Recents.none())
+                    if picker.resolve() is .One(item) | .Loose(item) {
+                        assert picker.listing()[0] == item && picker.selected() == .Some(item)
+                    }
+                }
+                assert given(all, name, keyway.history.Recents.none()).resolve() is .One(_)
+                    || all.filter({ other => other.names().contains(name) }).len() > 1
+            }
+        }
+    }
+}
+
+test "the scripts taken to have no case and no accent have none" {
+    for c: u32 in 0..0x11_0000 {
+        if !keyway.nucleo.caseless(c) { continue }
+        assert keyway.unicode.fold(c) == c && keyway.unicode.normalize(c) == c
+        assert !keyway.unicode.is_lowercase(c)
+    }
+}
+
+/// nucleo folds a small letter that has another small form only when it also drops accents.
+test "a final sigma is found but not lit by a word with an accent" {
+    let picker = given(entries([spec("xéς1", "éς note"), spec("éΣ1", "")]), "éσ", keyway.history.Recents.none())
+    assert std.text.join(listed(picker), " ") == "éΣ1 xéς1"
+    assert bold(picker, "xéς1") == "LAB|x[é]ς1|[é]ς note"
+    assert bold(picker, "éΣ1") == "LAB|[éΣ]1|"
+}
+
+test "a letter that reads as an ASCII one does so with its accent and without" {
+    let wrong: Vec<u32> = []
+    for c: u32 in 0x80..0x11_0000 {
+        if c >= 0xd800 && c < 0xe000 { continue }
+        let folded = keyway.unicode.fold(c)
+        if folded < 0x80 && keyway.unicode.fold(keyway.unicode.normalize(c)) != folded { wrong.push(c) }
+    }
+    assert wrong.is_empty()
+}

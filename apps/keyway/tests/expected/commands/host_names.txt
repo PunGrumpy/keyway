@@ -1,0 +1,83 @@
+=== a name ssh refuses is a warning and still a host
+$ keyway ls   (shell)
+exit 0
+out| \twe$b\t
+out| \t-dash\t
+err| ! Host we$b: OpenSSH 9.6 and later refuse a host name with $ in it; give it another name
+err| ! Host -dash: OpenSSH 9.6 and later refuse a host name that starts with -; give it another name
+$ keyway ls --json   (shell)
+exit 0
+out| {
+out|   "query": "",
+out|   "total": 2,
+out|   "hosts": [
+out|     {
+out|       "host": "we$b",
+out|       "env": "",
+out|       "what": "",
+out|       "names": [
+out|         "we$b"
+out|       ]
+out|     },
+out|     {
+out|       "host": "-dash",
+out|       "env": "",
+out|       "what": "",
+out|       "names": [
+out|         "-dash"
+out|       ]
+out|     }
+out|   ],
+out|   "warnings": [
+out|     {
+out|       "kind": "bad_host",
+out|       "message": "Host we$b: OpenSSH 9.6 and later refuse a host name with $ in it; give it another name"
+out|     },
+out|     {
+out|       "kind": "bad_host",
+out|       "message": "Host -dash: OpenSSH 9.6 and later refuse a host name that starts with -; give it another name"
+out|     }
+out|   ]
+out| }
+$ keyway --non-interactive 'we$b'   (shell)
+exit 0
+out| ssh -- we$b
+err| ! Host we$b: OpenSSH 9.6 and later refuse a host name with $ in it; give it another name
+err| ! Host -dash: OpenSSH 9.6 and later refuse a host name that starts with -; give it another name
+$ keyway --print --non-interactive 'we$b'   (shell)
+exit 0
+out| we$b
+err| ! Host we$b: OpenSSH 9.6 and later refuse a host name with $ in it; give it another name
+err| ! Host -dash: OpenSSH 9.6 and later refuse a host name that starts with -; give it another name
+
+=== each name is one warning
+Host "ops@web"\nUser x\nHost "ops@web"\n   -> ops@web   ! bad_host: Host ops@web: ssh looks up web instead, so the settings under this name are not used; name it web, and set User and Port under it
+Host "a@b@web"\nUser x\nHost "a@b@web"\n   -> a@b@web   ! bad_host: Host a@b@web: ssh looks up web instead, so the settings under this name are not used; name it web, and set User and Port under it
+Host "ssh://web"\nUser x\nHost "ssh://web"\n   -> ssh://web   ! bad_host: Host ssh://web: ssh looks up web instead, so the settings under this name are not used; name it web, and set User and Port under it
+Host "ssh://ops@web:22/"\nUser x\nHost "ssh://ops@web:22/"\n   -> ssh://ops@web:22/   ! bad_host: Host ssh://ops@web:22/: ssh looks up web instead, so the settings under this name are not used; name it web, and set User and Port under it
+Host "ssh://web."\nUser x\nHost "ssh://web."\n   -> ssh://web.   ! bad_host: Host ssh://web.: ssh looks up web instead, so the settings under this name are not used; name it web, and set User and Port under it
+Host "we$b"\nUser x\nHost "we$b"\n   -> we$b   ! bad_host: Host we$b: OpenSSH 9.6 and later refuse a host name with $ in it; give it another name
+Host "ops@we$b"\nUser x\nHost "ops@we$b"\n   -> ops@we$b   ! bad_host: Host ops@we$b: OpenSSH 9.6 and later refuse a host name with $ in it; give it another name
+Host "a,$b"\nUser x\nHost "a,$b"\n   -> a,$b   ! bad_host: Host a,$b: OpenSSH 9.6 and later refuse a host name with $ in it; give it another name
+Host "a,b"\nUser x\nHost "a,b"\n   -> a,b   ! bad_host: Host a,b: OpenSSH 10.0 and later refuse a host name with , in it; give it another name
+Host "-x"\nUser x\nHost "-x"\n   -> -x   ! bad_host: Host -x: OpenSSH 9.6 and later refuse a host name that starts with -; give it another name
+Host "@web"\nUser x\nHost "@web"\n   -> @web   ! bad_host: Host @web: ssh finds no host to connect to in it; give it another name
+Host "ops@"\nUser x\nHost "ops@"\n   -> ops@   ! bad_host: Host ops@: ssh finds no host to connect to in it; give it another name
+Host "ssh://"\nUser x\nHost "ssh://"\n   -> ssh://   ! bad_host: Host ssh://: ssh finds no host to connect to in it; give it another name
+Host "ssh://web/x"\nUser x\nHost "ssh://web/x"\n   -> ssh://web/x   ! bad_host: Host ssh://web/x: ssh finds no host to connect to in it; give it another name
+Host "ssh://web:0"\nUser x\nHost "ssh://web:0"\n   -> ssh://web:0   ! bad_host: Host ssh://web:0: ssh finds no host to connect to in it; give it another name
+
+=== which lines are a warning
+Host web web-1 db.corp a#b a=b a+b a_b café ^web db$ob\n   -> web web-1 db.corp a#b a=b a+b a_b café ^web db$ob   ! bad_host: Host db$ob: OpenSSH 9.6 and later refuse a host name with $ in it; give it another name
+Host web a%b ::1 [::1] a:b a/b ~x SSH://web sftp://web ssh:web .\n   -> web a%b ::1 [::1] a:b a/b ~x SSH://web sftp://web ssh:web .
+Host web ops@web\n   -> web ops@web
+Host ops@web w*\n   -> ops@web
+Host ops@web w* !web\n   -> ops@web   ! bad_host: Host ops@web: ssh looks up web instead, so the settings under this name are not used; name it web, and set User and Port under it
+Host ops@*\n   -> no_hosts
+Host ops@web ops@db\n   -> ops@web ops@db   ! bad_host: Host ops@web: ssh looks up web instead, so the settings under this name are not used; name it web, and set User and Port under it   ! bad_host: Host ops@db: ssh looks up db instead, so the settings under this name are not used; name it db, and set User and Port under it
+
+=== a block that scopes the file counts too
+$ keyway ls
+exit 0
+out| inner\tops@web\t
+err| ! Host ops@web: ssh looks up web instead, so the settings under this name are not used; name it web, and set User and Port under it

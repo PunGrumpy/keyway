@@ -52,7 +52,7 @@ export default function Home() {
           <InstallLine command={install} />
         </div>
         <p className="mt-4 text-[13px] text-muted tabular-nums">
-          v{version} · {platforms} · {license()}
+          v{version} · {platforms} · {license}
         </p>
       </section>
 

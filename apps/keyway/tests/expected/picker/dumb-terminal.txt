@@ -1,0 +1,7 @@
+TERM=dumb keyway
+80x24
+
+exit code 2
+the shell's screen
+  0|Error: 5 hosts to choose from, and the picker needs a terminal that moves the cursor (TERM=dumb)
+  1|Fix: narrow the query to one host, or list them with `keyway ls`.

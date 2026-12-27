@@ -1,0 +1,342 @@
+namespace keyway.doctor
+
+const PLAIN: keyway.Colors = keyway.Colors { color: false, attributes: false }
+const PAINTED: keyway.Colors = keyway.Colors { color: true, attributes: true }
+const NO_HUE: keyway.Colors = keyway.Colors { color: false, attributes: true }
+
+const PICKER_OPENS: str = "; the picker can open here"
+const STILL_CONNECTS: str = "`keyway <query>` still connects when one host matches"
+
+priv fn loaded(text: str) -> keyway.config.Loaded fails { std.sys.IoError } {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Fs.make_dir_all("/h/.ssh")?
+        std.sys.Fs.write("/h/.ssh/config", std.bytes.of_str(text))?
+        try { keyway.config.load("/h")? } catch {
+            keyway.config.LoadError { .. } => keyway.config.Loaded { entries: [], warnings: [], included: 0 },
+        }
+    }
+}
+
+priv fn read_as(text: str, warnings: Vec<keyway.config.Warning>, included: u64) -> Config fails { std.sys.IoError } {
+    let entries = loaded(text)?.entries
+    .Read { path: "/h/.ssh/config", loaded: keyway.config.Loaded { entries, warnings: warnings.clone(), included } }
+}
+
+priv fn asked(host: str, error: Option<keyway.ssh.ResolveError>) -> Option<Probe> {
+    .Some(Probe { host: host.clone(), error: error.clone(), millis: 14 })
+}
+
+priv fn ssh_said(stderr: str) -> Option<keyway.ssh.ResolveError> {
+    .Some(.Ssh { code: .Some(255), stderr: stderr.clone() })
+}
+
+priv fn facts() -> Facts fails { std.sys.IoError } {
+    Facts {
+        config: read_as("Host lab-a\n", [], 0)?,
+        ssh: .Ok("OpenSSH_9.6p1"),
+        probe: asked("lab-a", .None),
+        terminal: Terminal {
+            interaction: keyway.interaction.Interaction {
+                non_interactive: false, stdin_is_terminal: true, surface_is_terminal: true, dumb: false,
+            },
+            size: .Some((80, 24)),
+            term: .Some("xterm"),
+            colors: PAINTED,
+        },
+    }
+}
+
+priv fn names(report: Report) -> str {
+    let out: Vec<str> = []
+    for check in report.checks { out.push(check.name.word()) }
+    std.text.join(out, " ")
+}
+
+priv fn only(facts: Facts, name: Name) -> str {
+    let found: Vec<str> = []
+    for check in report(facts).checks {
+        if check.name == name { found.push("${check.status.word()}|${check.detail}|${check.fix ?? ""}") }
+    }
+    if found.len() == 1 { found[0].clone() } else { "${found.len()} checks" }
+}
+
+test "a sound setup reports each check once, in order" {
+    let report = report(facts()?)
+    assert names(report) == "config hosts ssh resolve terminal"
+    assert report.config == .Some("/h/.ssh/config")
+    assert (report.count(.Ok), report.count(.Warn), report.count(.Fail)) == (5, 0, 0)
+}
+
+test "without a home only the checks that need none are left" {
+    let facts = facts()?
+    facts.config = .NoHome
+    facts.probe = .None
+    assert names(report(facts)) == "config ssh terminal"
+    assert report(facts).config == .None
+    assert only(facts, .Config) == "fail|cannot find the home directory|set `HOME`"
+}
+
+test "an unreadable root file leaves out hosts and include" {
+    let facts = facts()?
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        if (try keyway.config.load("/none")) is .Err(error) {
+            facts.config = .Failed { path: "/none/.ssh/config", error: error.clone() }
+        }
+    }
+    let report = report(facts)
+    assert names(report) == "config ssh resolve terminal"
+    assert report.config == .Some("/none/.ssh/config")
+    assert only(facts, .Config) == "fail|cannot read /none/.ssh/config: No such file or directory (os error 2)|create `~/.ssh/config`, or make it readable"
+}
+
+test "config says how many files were read" {
+    for (included, want) in [
+        (0u64, "read /h/.ssh/config"),
+        (1, "read /h/.ssh/config and 1 included file"),
+        (2, "read /h/.ssh/config and 2 included files"),
+    ] {
+        let facts = facts()?
+        facts.config = read_as("Host a\n", [], included)?
+        assert only(facts, .Config) == "ok|$want|"
+    }
+}
+
+test "hosts counts the labels and the comments" {
+    let facts = facts()?
+    facts.config = read_as("", [], 0)?
+    assert only(facts, .Hosts) == "fail|no hosts found in the config or the files it Includes|add `Host` lines; ENV and WHAT come from comments"
+    facts.config = read_as("Host a\n", [], 0)?
+    assert only(facts, .Hosts) == "ok|1 host, 0 with an ENV label, 0 with a WHAT comment|"
+    facts.config = read_as("# build box\nHost a\n\nHost b\n\n# bastion\nHost c\n", [], 0)?
+    assert only(facts, .Hosts) == "ok|3 hosts, 0 with an ENV label, 2 with a WHAT comment|"
+}
+
+test "each config warning is one check with its own fix" {
+    let warnings: Vec<(keyway.config.Warning, str)> = [
+        (.Cycle("/h/9.conf"), "/h/9.conf: skipped, include cycle|remove the Include that points back"),
+        (.TooDeep("/h/d17.conf"), "/h/d17.conf: skipped, Include nested deeper than 16 levels|flatten the Include chain"),
+        (.Unreadable { path: "/h/b.conf", kind: .Denied }, "/h/b.conf: skipped, Permission denied (os error 13)|make the file readable, or remove the Include that names it"),
+        (.BadInclude { arg: "%h.conf", reason: "%h is not supported" }, "Include %h.conf: skipped, %h is not supported|fix the Include pattern"),
+        (.BadHost { name: "a b", reason: "no", fix: "rename it" }, "Host a b: no|rename it"),
+    ]
+    let all: Vec<keyway.config.Warning> = []
+    for (warning, want) in warnings {
+        let facts = facts()?
+        facts.config = read_as("Host a\n", [warning.clone()], 1)?
+        assert only(facts, .Include) == "warn|$want"
+        assert report(facts).count(.Fail) == 0
+        all.push(warning.clone())
+    }
+    let facts = facts()?
+    facts.config = read_as("Host a\n", all, 5)?
+    assert names(report(facts)) == "config hosts include include include include include ssh resolve terminal"
+}
+
+test "ssh shows its version, or why there is none" {
+    let answers: Vec<(Result<str, keyway.ssh.VersionError>, str)> = [
+        (.Ok("OpenSSH_9.6p1, OpenSSL 3.0.13"), "ok|OpenSSH_9.6p1, OpenSSL 3.0.13|"),
+        (.Err(keyway.ssh.VersionError { why: "", missing: true }), "fail|not found on PATH|install OpenSSH, or put `ssh` on your PATH"),
+        (.Err(keyway.ssh.VersionError { why: "exited with 255" }), "fail|ssh -V failed: exited with 255|"),
+    ]
+    for (answer, want) in answers {
+        let facts = facts()?
+        facts.ssh = answer.clone()
+        assert only(facts, .Ssh) == want
+    }
+}
+
+test "resolve times ssh -G for the first host" {
+    let refused = "/h/.ssh/config line 12: Bad configuration option: foo"
+    let full = "|run `keyway inspect lab-a` for ssh's full answer"
+    let answers: Vec<(Option<keyway.ssh.ResolveError>, str)> = [
+        (.None, "ok|ssh -G answered for lab-a in 14 ms|"),
+        (ssh_said("$refused\n/h/.ssh/config: terminating"), "fail|ssh -G failed for lab-a: $refused$full"),
+        (ssh_said(""), "fail|ssh -G failed for lab-a: ssh -G exited with 255$full"),
+        (.Some(.Timeout), "warn|ssh -G gave no answer for lab-a within 2 s|the picker shows a route once ssh -G answers; time `ssh -G -- lab-a` to find the slow `Match exec` or `ProxyCommand`"),
+    ]
+    for (error, want) in answers {
+        let facts = facts()?
+        facts.probe = asked("lab-a", error)
+        assert only(facts, .Resolve) == want
+    }
+    let facts = facts()?
+    facts.probe = .None
+    assert only(facts, .Resolve) == "0 checks"
+}
+
+test "a suggested command pastes as the host" {
+    for (host, pasted, inspected) in [
+        ("we$$b", "'we$$b'", "'we$$b'"), ("-x", "-x", "-- -x"), ("it's", "'it'\\''s'", "'it'\\''s'"),
+    ] {
+        let facts = facts()?
+        facts.probe = asked(host, ssh_said(""))
+        assert only(facts, .Resolve).ends_with("|run `keyway inspect $inspected` for ssh's full answer")
+        facts.probe = asked(host, .Some(.Timeout))
+        assert only(facts, .Resolve).contains("time `ssh -G -- $pasted` to find")
+    }
+}
+
+test "the terminal check warns exactly when the picker would refuse, with its reason" {
+    for bits in 0u64..16 {
+        let interaction = keyway.interaction.Interaction {
+            non_interactive: bits % 2 == 1,
+            stdin_is_terminal: bits / 2 % 2 == 1,
+            surface_is_terminal: bits / 4 % 2 == 1,
+            dumb: bits / 8 == 1,
+        }
+        let facts = facts()?
+        facts.terminal.interaction = interaction
+        let seen = "80x24, TERM=xterm, colour on (stdout is not a terminal)"
+        let want = match keyway.interaction.refusal(interaction) {
+            .None => "ok|$seen$PICKER_OPENS|",
+            .Some(refusal) => {
+                let fix = match refusal {
+                    .NonInteractive => "leave out `--non-interactive` to open the picker; with it, `keyway <host>` connects only to an exact host name or alias",
+                    .NoTerminal => STILL_CONNECTS,
+                    .DumbTerminal => "set `TERM` to your terminal's type, such as `xterm-256color`; $STILL_CONNECTS",
+                }
+                "warn|$seen; ${refusal.why()}|$fix"
+            }
+        }
+        assert only(facts, .Terminal) == want
+    }
+}
+
+test "the terminal check says what it does not know" {
+    let facts = facts()?
+    facts.terminal.size = .None
+    facts.terminal.term = .None
+    facts.terminal.colors = keyway.Colors { color: true, attributes: true, reason: .Terminal }
+    assert only(facts, .Terminal) == "ok|size unknown, taken as 80x24, TERM is not set, colour on (stdout is a terminal)$PICKER_OPENS|"
+    facts.terminal.interaction.surface_is_terminal = false
+    facts.terminal.colors = keyway.Colors { color: false, attributes: false, reason: .Pipe }
+    assert only(facts, .Terminal) == "warn|TERM is not set, colour off (stdout is not a terminal); the picker needs an interactive terminal|$STILL_CONNECTS"
+}
+
+test "a control character from the config never reaches the report" {
+    let facts = facts()?
+    facts.probe = asked("a", ssh_said("bad\u{7}option"))
+    facts.config = read_as("Host a\n", [
+        .Cycle("/h/\u{1b}[31m.conf"), .BadHost { name: "a\u{7}", reason: "no", fix: "rename a\u{7}" },
+    ], 1)?
+    for check in report(facts).checks {
+        for raw in "${check.detail}${check.fix ?? ""}".chars() {
+            let c: u32 = raw
+            assert c >= 0x20 && c != 0x7f
+        }
+    }
+}
+
+priv fn said(name: Name, status: Status, detail: str, fix: str) -> Check {
+    Check { name, status, detail: detail.clone(), fix: if fix.is_empty() { Option<str>.None } else { .Some(fix.clone()) } }
+}
+
+priv fn short() -> Report {
+    Report {
+        config: .Some("/h/.ssh/config"),
+        checks: [
+            said(.Config, .Ok, "the detail", ""),
+            said(.Terminal, .Warn, "the detail", "fix"),
+            said(.Ssh, .Fail, "the detail", "install"),
+        ],
+    }
+}
+
+priv fn full() -> Report {
+    Report {
+        config: .Some("/home/me/.ssh/config"),
+        checks: [
+            said(.Config, .Ok, "read /home/me/.ssh/config and 2 included files", ""),
+            said(.Hosts, .Ok, "29 hosts, 24 with an ENV label, 17 with a WHAT comment", ""),
+            said(.Include, .Warn, "/home/me/.ssh/config.d/9-late.conf: skipped, include cycle", "remove the Include that points back"),
+            said(.Ssh, .Ok, "OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024", ""),
+            said(.Resolve, .Fail, "ssh -G failed for stg-broken: /home/me/.ssh/config.d/10-staging.conf line 6: Bad configuration option: bogus", "run `keyway inspect stg-broken` for ssh's full answer"),
+            said(.Terminal, .Warn, "120x30, TERM=dumb, colour off (TERM=dumb); the picker cannot draw on TERM=dumb", "set `TERM` to your terminal's type, such as `xterm-256color`; $STILL_CONNECTS"),
+        ],
+    }
+}
+
+test "a script gets the counts, the config and one line a check" {
+    let text = keyway.doctor_lines(short(), PLAIN)
+    assert text == "[doctor] ok=1 warn=1 fail=1\n[doctor] config=/h/.ssh/config\n[ok] config: the detail\n[warn] terminal: the detail; fix\n[fail] ssh: the detail; install\n"
+    let painted = keyway.doctor_lines(short(), PAINTED)
+    assert painted.ends_with("\n[ok] config: the detail\n\u{1b}[33m[warn]\u{1b}[39m terminal: the detail; fix\n\u{1b}[31m[fail]\u{1b}[39m ssh: the detail; install\n")
+    assert keyway.help.stripped(painted) == text
+    assert keyway.doctor_lines(short(), NO_HUE) == text
+    let homeless = short()
+    homeless.config = .None
+    assert !keyway.doctor_lines(homeless, PLAIN).contains("config=")
+}
+
+test "a person gets an aligned checklist that fits the width" {
+    provide { std.sys.SystemFs } {
+        for width in [50u64, 80] {
+            let text = keyway.checklist(full(), PLAIN, width)
+            assert text == std.text.from_utf8_lossy(std.sys.Fs.read("tests/snapshots/checklist_$width.txt")?)
+            for line in text.lines() { assert line.char_count() <= width && !line.ends_with(" ") }
+        }
+    }
+}
+
+test "the checklist mutes ok and colours a warning and a failure" {
+    let text = keyway.checklist(full(), PAINTED, 80)
+    for want in [
+        "  \u{1b}[38;5;245m✓\u{1b}[39m config   ",
+        "  \u{1b}[33m!\u{1b}[39m include  ",
+        "  \u{1b}[31m✗\u{1b}[39m resolve  ",
+        "      \u{1b}[38;5;245mFix\u{1b}[39m  run `\u{1b}[36mkeyway inspect stg-broken\u{1b}[39m` for",
+        "\n\n  \u{1b}[38;5;245m3 ok\u{1b}[39m\u{1b}[38;5;245m · \u{1b}[39m\u{1b}[33m2 warnings\u{1b}[39m\u{1b}[38;5;245m · \u{1b}[39m\u{1b}[31m1 failed\u{1b}[39m\n",
+    ] { assert text.contains(want) }
+    assert keyway.help.stripped(text) == keyway.checklist(full(), PLAIN, 80)
+    let bare = keyway.checklist(full(), NO_HUE, 80)
+    assert bare.contains("  \u{1b}[2m✓\u{1b}[22m config") && bare.contains("  ! include")
+}
+
+test "a command that wraps is painted on both lines" {
+    let report = Report {
+        config: .None,
+        checks: [said(.Resolve, .Fail, "the detail", "run `keyway inspect a-very-long-host-name` for ssh's full answer")],
+    }
+    assert keyway.checklist(report, PAINTED, 40).contains(
+        "Fix\u{1b}[39m  run `\u{1b}[36mkeyway inspect\u{1b}[39m\n           \u{1b}[36ma-very-long-host-name\u{1b}[39m` for\n"
+    )
+}
+
+test "the counts name one warning and several" {
+    let counts: Vec<(Vec<Status>, str)> = [
+        ([.Ok], "1 ok · 0 warnings · 0 failed"),
+        ([.Warn], "0 ok · 1 warning · 0 failed"),
+        ([.Warn, .Warn, .Fail], "0 ok · 2 warnings · 1 failed"),
+    ]
+    for (statuses, want) in counts {
+        let report = Report { config: .None, checks: [] }
+        for status in statuses { report.checks.push(said(.Ssh, status, "d", "")) }
+        assert keyway.checklist(report, PLAIN, 80).ends_with("\n\n  $want\n")
+    }
+}
+
+test "json has the counts, and leaves out a missing config and a missing fix" {
+    assert keyway.doctor_json(short()) == std.text.join([
+        "{", "  \"config\": \"/h/.ssh/config\",",
+        "  \"summary\": {", "    \"ok\": 1,", "    \"warn\": 1,", "    \"fail\": 1", "  },",
+        "  \"checks\": [",
+        "    {", "      \"name\": \"config\",", "      \"status\": \"ok\",", "      \"detail\": \"the detail\"", "    },",
+        "    {", "      \"name\": \"terminal\",", "      \"status\": \"warn\",", "      \"detail\": \"the detail\",", "      \"fix\": \"fix\"", "    },",
+        "    {", "      \"name\": \"ssh\",", "      \"status\": \"fail\",", "      \"detail\": \"the detail\",", "      \"fix\": \"install\"", "    }",
+        "  ]", "}", "",
+    ], "\n")
+    let homeless = short()
+    homeless.config = .None
+    assert keyway.doctor_json(homeless).starts_with("{\n  \"summary\": {")
+}
+
+test "the docs list the names a check can have" {
+    provide { std.sys.SystemFs } {
+        let docs = std.text.from_utf8_lossy(std.sys.Fs.read("../../docs/scripting.md")?)
+        let section = docs.split("### `doctor --json`")[1].clone()
+        let table = section.split("| Check")[1].split("\n\n")[0].clone()
+        let listed: Vec<str> = []
+        for line in table.split("\n| `") { listed.push(line.split("`")[0].clone()) }
+        assert std.text.join(listed[1..listed.len()].to_vec(), " ") == "config hosts include ssh resolve terminal"
+    }
+}

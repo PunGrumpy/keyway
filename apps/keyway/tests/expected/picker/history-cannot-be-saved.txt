@@ -1,0 +1,11 @@
+keyway lab-a
+200x24
+
+exit code 5
+the shell's screen
+  0|> ssh -- lab-a
+  1|! cannot save recent hosts to ~/.local/state/keyway: File exists (os error 17)
+  2|terminal: echo icanon icrnl isig opost
+  3|ssh -- lab-a
+  0: 0 245
+  1: 0 yellow

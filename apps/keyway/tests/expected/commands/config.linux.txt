@@ -1,0 +1,4 @@
+=== a file name that is not UTF-8
+$ keyway ls
+exit 0
+out| x\tweb\t

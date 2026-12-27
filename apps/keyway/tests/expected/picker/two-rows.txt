@@ -1,0 +1,23 @@
+keyway
+30x2
+
+  0|  Search host, ENV or what
+  1|  lab-a                  LAB
+  0: 1 on 236, 2-25 245 on 236, 26-28 on 236
+  1: 1-28 blue reverse
+cursor 2,0
+
+> ctrl+n
+  1|  lab-b                  LAB
+  1: 1-28 blue reverse
+cursor 2,0
+
+> enter
+exit code 5
+the shell's screen
+  0|> ssh -- lab-b
+  1|terminal: echo icanon icrnl isig opost
+  2|ssh -- lab-b
+  0: 0 245
+history
+  |now lab-b

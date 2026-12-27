@@ -1,0 +1,31 @@
+keyway
+5x2
+
+  0|  Se
+  1|  …
+  0: 1 on 236, 2-3 245 on 236
+  1: 1-3 blue reverse
+cursor 2,0
+
+> type "w"
+  0|  w
+  0: 1 on 236, 2-3 255 on 236
+cursor 3,0
+
+> type "x"
+  0|  x
+  1|  …
+  0: 1 on 236, 2-3 255 on 236
+  1: 2 245
+cursor 3,0
+
+> ctrl+u
+  0|  Se
+  1|  …
+  0: 1 on 236, 2-3 245 on 236
+  1: 1-3 blue reverse
+cursor 2,0
+
+> type "?"
+the same rows
+cursor 2,0

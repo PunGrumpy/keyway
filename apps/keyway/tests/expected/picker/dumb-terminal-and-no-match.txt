@@ -1,0 +1,7 @@
+TERM=dumb keyway zzz
+80x24
+
+exit code 1
+the shell's screen
+  0|Error: no host matches "zzz"
+  1|Fix: list every host with `keyway ls`.

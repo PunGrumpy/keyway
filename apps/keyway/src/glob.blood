@@ -1,0 +1,238 @@
+/// Paths that match a pattern, with the errors of the Rust crate glob 0.3.4: case matters, `*` also
+/// matches a leading dot, and the names of one directory come in byte order. A pattern here holds no
+/// `**`. The algorithm is that crate's (The Rust Project Developers, MIT or Apache-2.0).
+namespace keyway.glob
+
+pub enum Found {
+    Path { path: str }
+    Failed { path: str, kind: std.sys.IoKind }
+}
+
+/// `at` counts characters.
+pub struct BadPattern {
+    at: u64,
+    why: str,
+}
+
+pub fn BadPattern.message(bad: BadPattern) -> str {
+    "Pattern syntax error near position ${bad.at}: ${bad.why}"
+}
+
+@derive(Copy)
+priv struct Span {
+    first: u32,
+    last: u32,
+}
+
+priv enum Token {
+    One { c: u32 }
+    Any
+    Run
+    Class { spans: Vec<Span>, except: bool }
+}
+
+pub struct Pattern {
+    source: str,
+    tokens: Vec<Token>,
+    wild: bool,
+}
+
+/// A path to look at: against pattern `at`, or done with when there is none.
+priv struct Step {
+    path: str,
+    dir: bool,
+    at: Option<u64>,
+    failed: Option<std.sys.IoKind>,
+}
+
+const RANGE: str = "invalid range pattern"
+
+pub fn escape(s: str) -> str {
+    let out = ""
+    for c in s.chars() {
+        if c == '?' || c == '*' || c == '[' || c == ']' {
+            out.push("[")
+            out.push_scalar(c)
+            out.push("]")
+        } else {
+            out.push_scalar(c)
+        }
+    }
+    out
+}
+
+pub fn Pattern.new(source: str) -> Pattern fails { BadPattern } {
+    let chars = keyway.text.scalars(source)
+    let n = chars.len()
+    let tokens: Vec<Token> = []
+    let wild = false
+    let i: u64 = 0
+    while i < n {
+        let c = chars[i]
+        if c == '?' || c == '*' {
+            wild = true
+            tokens.push(if c == '?' { .Any } else { .Run })
+            i += 1
+        } else if c == '[' {
+            wild = true
+            let except = i + 1 < n && chars[i + 1] == '!'
+            let first = if except { i + 2 } else { i + 1 }
+            // The class holds at least one character, so a `]` right at its start is that one.
+            let close = first + 1
+            while close < n && chars[close] != ']' { close += 1 }
+            if close >= n { fail BadPattern { at: i, why: RANGE } }
+            tokens.push(.Class { spans: spans(chars, first, close), except })
+            i = close + 1
+        } else {
+            tokens.push(.One(c))
+            i += 1
+        }
+    }
+    Pattern { source: source.clone(), tokens: move tokens, wild }
+}
+
+priv fn spans(chars: Vec<u32>, from: u64, to: u64) -> Vec<Span> {
+    let out: Vec<Span> = []
+    let i = from
+    while i < to {
+        if i + 3 <= to && chars[i + 1] == '-' {
+            out.push(Span { first: chars[i], last: chars[i + 2] })
+            i += 3
+        } else {
+            out.push(Span { first: chars[i], last: chars[i] })
+            i += 1
+        }
+    }
+    out
+}
+
+pub fn Pattern.matches(p: Pattern, name: str) -> bool {
+    let text = keyway.text.scalars(name)
+    let t: u64 = 0
+    let at: u64 = 0
+    // The token after the last run, and where the run stopped eating.
+    let back: Option<(u64, u64)> = .None
+    while at < text.len() {
+        if t < p.tokens.len() && p.tokens[t] is .Run {
+            t += 1
+            back = .Some((t, at))
+        } else if t < p.tokens.len() && fits(p.tokens[t], text[at]) {
+            t += 1
+            at += 1
+        } else {
+            let .Some((after, from)) = back else { return false }
+            back = .Some((after, from + 1))
+            t = after
+            at = from + 1
+        }
+    }
+    while t < p.tokens.len() && p.tokens[t] is .Run { t += 1 }
+    t == p.tokens.len()
+}
+
+priv fn fits(token: Token, c: u32) -> bool {
+    match token {
+        .One(want) => c == want,
+        .Any | .Run => true,
+        .Class { spans, except } => spans.any { span => c >= span.first && c <= span.last } != except,
+    }
+}
+
+pub fn paths(pattern: str) -> Vec<Found> needs { std.sys.Fs } fails { BadPattern } {
+    // The whole pattern is checked first, so a position in an error counts from its start.
+    let _whole = Pattern.new(pattern)?
+    let rooted = pattern.starts_with("/")
+    let parts: Vec<Pattern> = []
+    let rest = pattern[(if rooted { 1 } else { 0 })..pattern.len()].clone()
+    let names = rest.split("/")
+    for i in 0..names.len() {
+        // A separator at the end asks for a directory; it does not start another component.
+        if i + 1 == names.len() && names[i].is_empty() && i > 0 { break }
+        parts.push(Pattern.new(names[i])?)
+    }
+    let only_dirs = pattern.ends_with("/")
+    let out: Vec<Found> = []
+    let todo: Vec<Step> = []
+    let top = step(if rooted { "/" } else { "." })
+    fill(mut todo, parts, 0, top)
+    while todo.try_pop() is .Some(next) {
+        if next.failed is .Some(kind) {
+            out.push(.Failed { path: next.path.clone(), kind })
+            continue
+        }
+        let .Some(at) = next.at else {
+            if next.dir || !only_dirs { out.push(.Path(next.path.clone())) }
+            continue
+        }
+        if !parts[at].matches(name_of(next.path)) { continue }
+        if at + 1 < parts.len() {
+            fill(mut todo, parts, at + 1, next)
+        } else if next.dir || !only_dirs {
+            out.push(.Path(next.path.clone()))
+        }
+    }
+    out
+}
+
+priv fn name_of(path: str) -> str {
+    match try path.rfind("/") {
+        .Ok(at) => path[at + 1..path.len()].clone(),
+        .Err(_) => path.clone(),
+    }
+}
+
+priv fn step(path: str) -> Step needs { std.sys.Fs } {
+    Step { path: path.clone(), dir: is_dir(path), at: .None, failed: .None }
+}
+
+priv fn is_dir(path: str) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.stat(path)) is .Ok(stat) && stat.kind == .Dir
+}
+
+priv fn under(dir: str, name: str) -> str {
+    if dir == "." { name.clone() } else { keyway.path.join(dir, name) }
+}
+
+priv fn fill(mut todo: Vec<Step>, parts: Vec<Pattern>, at: u64, dir: Step) needs { std.sys.Fs } {
+    let part = parts[at]
+    if !part.wild {
+        let next = step(under(dir.path, part.source))
+        let special = part.source == "." || part.source == ".."
+        let there = if special { dir.dir } else { is_there(next.path) }
+        if there { add(mut todo, parts, at, move next) }
+        return
+    }
+    if !dir.dir { return }
+    try {
+        let children = std.sys.Fs.list(dir.path)?
+        children.sort_by { a, b => std.text.cmp(b.name, a.name) }
+        for child in children {
+            let path = under(dir.path, child.name)
+            let is_dir = if child.kind is .File | .Dir { child.kind == .Dir } else { is_dir(path) }
+            todo.push(Step { path: move path, dir: is_dir, at: .Some(at), failed: .None })
+        }
+        if part.tokens[0] is .One(c) && c == '.' {
+            for special in [".", ".."] {
+                if part.matches(special) {
+                    add(mut todo, parts, at, step(keyway.path.join(dir.path, special)))
+                }
+            }
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => todo.push(Step {
+            path: dir.path.clone(),
+            dir: true,
+            at: .None,
+            failed: .Some(kind),
+        }),
+    }
+}
+
+priv fn add(mut todo: Vec<Step>, parts: Vec<Pattern>, at: u64, move next: Step) needs { std.sys.Fs } {
+    if at + 1 == parts.len() { todo.push(move next) } else { fill(mut todo, parts, at + 1, next) }
+}
+
+/// A dangling link is there too.
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.stat(path)).is_ok() || (try std.sys.Fs.lstat(path)).is_ok()
+}

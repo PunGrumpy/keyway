@@ -1,0 +1,55 @@
+/// Every look the picker draws is a `Role`. The neutrals come from the fixed xterm grey ramp
+/// (232–255) and the accent is ANSI 4 with the terminal's own background as its text colour, so no
+/// look depends on what a theme calls black or white.
+namespace keyway.tui
+
+@derive(Copy, Eq)
+pub enum Role {
+    Fg
+    Muted
+    /// The border and the rule above the footer.
+    Stroke
+    /// Every cell of the selected row.
+    Bar
+    Keycap
+    /// The strip the whole prompt row is drawn on.
+    Field
+    Typed
+    Placeholder
+    Fail
+}
+
+@derive(Copy)
+pub struct Theme { color: bool }
+
+pub fn Theme.look(theme: Theme, role: Role) -> Look {
+    if theme.color { colored(role) } else { hueless(role) }
+}
+
+priv fn colored(role: Role) -> Look {
+    match role {
+        .Fg => Look {},
+        .Muted => Look { fg: .Some(245) },
+        .Stroke => Look { fg: .Some(245), dim: true },
+        .Bar => Look { fg: .Some(4), reverse: true },
+        .Keycap => Look { fg: .Some(250), bg: .Some(236) },
+        .Field => Look { bg: .Some(236) },
+        .Typed => Look { fg: .Some(255), bg: .Some(236) },
+        .Placeholder => Look { fg: .Some(245), bg: .Some(236) },
+        .Fail => Look { fg: .Some(1) },
+    }
+}
+
+priv fn hueless(role: Role) -> Look {
+    match role {
+        .Fg => Look {},
+        .Field => Look {},
+        .Typed => Look {},
+        .Fail => Look {},
+        .Muted => Look { dim: true },
+        .Stroke => Look { dim: true },
+        .Placeholder => Look { dim: true },
+        .Bar => Look { reverse: true },
+        .Keycap => Look { bold: true },
+    }
+}

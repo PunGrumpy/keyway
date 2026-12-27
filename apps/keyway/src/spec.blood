@@ -1,0 +1,251 @@
+/// The command line as data: what parses it, what helps with it and what a wrong word is told all
+/// read this.
+namespace keyway.spec
+
+pub const URL: str = "https://github.com/PunGrumpy/keyway#readme"
+
+pub struct Row {
+    label: str,
+    text: str,
+}
+
+pub struct CommandSpec {
+    name: str,
+    alias: Option<str> = Option.None,
+    default: bool = false,
+    summary: str,
+    description: str,
+    argument: Option<Argument> = Option.None,
+    options: Vec<OptionSpec> = [],
+    keys: Vec<Row> = [],
+    examples: Vec<Example>,
+}
+
+pub struct Argument {
+    name: str,
+    required: bool = false,
+    multiple: bool = false,
+}
+
+pub struct OptionSpec {
+    long: str,
+    short: Option<str> = Option.None,
+    alias: Option<str> = Option.None,
+    description: str,
+    hidden: bool = false,
+}
+
+pub struct Example {
+    name: str,
+    command: str,
+}
+
+priv fn json() -> OptionSpec { OptionSpec { long: "json", description: "Output as JSON" } }
+
+pub fn pick() -> CommandSpec {
+    let keys: Vec<Row> = []
+    for binding in keyway.keymap.BINDINGS {
+        keys.push(Row { label: binding.keys.clone(), text: binding.does.clone() })
+    }
+    CommandSpec {
+        name: "pick",
+        default: true,
+        summary: "Pick a host and ssh to it",
+        description: "Pick a host from ~/.ssh/config and ssh to it. Exactly one match connects at once, without opening the picker. At a terminal the hosts you connected to last come first.",
+        argument: .Some(Argument { name: "query", multiple: true }),
+        options: [
+            OptionSpec { long: "print", description: "Print the picked host instead of connecting" },
+            OptionSpec { long: "json", description: "With --print, output the host as JSON" },
+        ],
+        keys: move keys,
+        examples: [
+            Example {
+                name: "Open the picker filtered to hosts matching both words",
+                command: "keyway new consul",
+            },
+            Example {
+                name: "Connect to one host by its exact name, and never open the picker",
+                command: "keyway --non-interactive stg-bastion",
+            },
+            Example {
+                name: "Search for a word that is also a command name",
+                command: "keyway pick list",
+            },
+        ],
+    }
+}
+
+priv fn list() -> CommandSpec {
+    CommandSpec {
+        name: "list",
+        alias: .Some("ls"),
+        summary: "List the hosts that match a query",
+        description: "List the hosts that match a query. With --recent the hosts you connected to last come first, as in the picker.",
+        argument: .Some(Argument { name: "query", multiple: true }),
+        options: [
+            json(),
+            OptionSpec {
+                long: "recent",
+                description: "Put the hosts you connected to last first, as the picker does",
+            },
+        ],
+        examples: [
+            Example { name: "List the hosts matching both words", command: "keyway list new consul" },
+            Example { name: "Print only the host names", command: "keyway list | cut -f2" },
+            Example { name: "List the hosts as JSON", command: "keyway list --json" },
+        ],
+    }
+}
+
+priv fn inspect() -> CommandSpec {
+    CommandSpec {
+        name: "inspect",
+        summary: "Show where a host resolves",
+        description: "Show where a host resolves, as ssh sees it (ssh -G).",
+        argument: .Some(Argument { name: "query", required: true, multiple: true }),
+        options: [json()],
+        examples: [
+            Example { name: "Show where a host resolves", command: "keyway inspect stg-consul1" },
+            Example {
+                name: "Inspect the one host that a query matches",
+                command: "keyway inspect new consul",
+            },
+            Example {
+                name: "Read one field in a script",
+                command: "keyway inspect stg-consul1 --json | jq -r .resolved.hostname",
+            },
+        ],
+    }
+}
+
+priv fn doctor() -> CommandSpec {
+    CommandSpec {
+        name: "doctor",
+        summary: "Check the config, ssh and this terminal",
+        description: "Check the ssh config, ssh itself and this terminal. Changes nothing, and exits 2 when a check fails.",
+        options: [json()],
+        examples: [
+            Example { name: "Check the setup", command: "keyway doctor" },
+            Example {
+                name: "List what is not fine, in a script",
+                command: "keyway doctor --json | jq -r '.checks[] | select(.status != \"ok\") | .detail'",
+            },
+            Example { name: "Connect only when the setup is sound", command: "keyway doctor && keyway" },
+        ],
+    }
+}
+
+priv fn help() -> CommandSpec {
+    CommandSpec {
+        name: "help",
+        summary: "Show help for a command",
+        description: "Show help for a command.",
+        argument: .Some(Argument { name: "command" }),
+        examples: [
+            Example {
+                name: "Show the usage information for the command `list`",
+                command: "keyway help list",
+            },
+        ],
+    }
+}
+
+/// What you do most, then what you do next, then what helps.
+pub fn commands() -> Vec<CommandSpec> { [pick(), list(), inspect(), doctor(), help()] }
+
+pub const READ_ONLY: str =
+    "Scripts and agents: ls, inspect and doctor take --json and change nothing."
+
+pub fn global() -> Vec<OptionSpec> {
+    [
+        OptionSpec { long: "help", short: .Some("h"), description: "Output usage information" },
+        OptionSpec {
+            long: "list",
+            short: .Some("l"),
+            description: "Print tab-separated rows whatever stdout is, for scripts",
+            hidden: true,
+        },
+        OptionSpec { long: "no-color", description: "Disable color" },
+        OptionSpec {
+            long: "non-interactive",
+            description: "Never open the picker; connect only to an exact host name or alias",
+        },
+        OptionSpec {
+            long: "version",
+            short: .Some("V"),
+            alias: .Some("-v"),
+            description: "Output the version number",
+        },
+    ]
+}
+
+pub fn root_examples() -> Vec<Example> {
+    [
+        Example {
+            name: "Open the picker filtered to hosts matching both words",
+            command: "keyway new consul",
+        },
+        Example {
+            name: "Print the matching host names for a script",
+            command: "keyway list new consul | cut -f2",
+        },
+        Example { name: "Show where a host resolves", command: "keyway inspect stg-consul1" },
+    ]
+}
+
+pub fn environment() -> Vec<Row> {
+    [
+        Row {
+            label: "NO_COLOR",
+            text: "No color; bold, dim and reverse video stay on a terminal",
+        },
+        Row { label: "CLICOLOR_FORCE", text: "Keep color when output is not a terminal" },
+        Row { label: "TERM", text: "dumb: no color or bold, and the picker will not open" },
+        Row {
+            label: "COLUMNS",
+            text: "The width of help when stdout is not a terminal (80 if unset)",
+        },
+        Row {
+            label: "XDG_STATE_HOME",
+            text: "An absolute path; recent hosts are kept in keyway/history under it (default ~/.local/state)",
+        },
+    ]
+}
+
+pub fn exit_status() -> Vec<Row> {
+    [
+        Row { label: "0", text: "Success; after a pick, ssh's own status" },
+        Row { label: "1", text: "No host matches" },
+        Row {
+            label: "2",
+            text: "Usage, config or ssh error; a failed doctor check; several matches where one is needed",
+        },
+        Row { label: "127", text: "ssh could not be run" },
+        Row { label: "130", text: "Cancelled" },
+    ]
+}
+
+pub fn OptionSpec.matches(option: OptionSpec, token: str) -> bool {
+    token == "--${option.long}"
+        || (option.short is .Some(short) && token == "-$short")
+        || (option.alias is .Some(alias) && token == alias)
+}
+
+pub fn command(word: str) -> Option<CommandSpec> {
+    for spec in commands() {
+        if spec.name == word || (spec.alias is .Some(alias) && alias == word) { return .Some(spec.clone()) }
+    }
+    .None
+}
+
+pub fn global_option(token: str) -> Option<str> {
+    for option in global() { if option.matches(token) { return .Some(option.long.clone()) } }
+    .None
+}
+
+pub fn command_option(token: str) -> Option<str> {
+    for spec in commands() {
+        for option in spec.options { if option.matches(token) { return .Some(option.long.clone()) } }
+    }
+    .None
+}

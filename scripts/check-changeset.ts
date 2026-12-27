@@ -1,13 +1,13 @@
 const RELEASE_BRANCH = "changeset-release/main";
 
 const USER_FACING = [
-  /^crates\/[^/]+\/src\//u,
+  /^apps\/keyway\/(?:src\/|package\.blood$)/u,
   /^integrations\//u,
   /^skills\//u,
   /^install\.sh$/u,
 ];
 
-const NOT_USER_FACING = /(?:^|\/)(?:tests|benches|snapshots)\//u;
+const TESTS = "_tests.blood";
 
 const CHANGESET = /^\.changeset\/(?!README\.md$)[^/]+\.md$/u;
 
@@ -18,12 +18,12 @@ interface VersionFile {
 
 const VERSION_FILES: VersionFile[] = [
   {
-    file: "crates/keyway/package.json",
+    file: "apps/keyway/package.json",
     pattern: /"version":\s*"(?<version>[^"]+)"/u,
   },
   {
-    file: "Cargo.toml",
-    pattern: /\[workspace\.package\]\nversion = "(?<version>[^"]+)"/u,
+    file: "apps/keyway/src/version.blood",
+    pattern: /pub const VERSION: str = "(?<version>[^"]+)"/u,
   },
 ];
 
@@ -65,8 +65,7 @@ const changes = git("diff", "--name-status", "--no-renames", `${base}...HEAD`)
   });
 
 const isUserFacing = (file: string) =>
-  USER_FACING.some((pattern) => pattern.test(file)) &&
-  !NOT_USER_FACING.test(file);
+  USER_FACING.some((pattern) => pattern.test(file)) && !file.endsWith(TESTS);
 
 const userFacing = changes.filter(({ file }) => isUserFacing(file));
 
@@ -84,13 +83,15 @@ if (userFacing.length > 0 && !hasChangeset) {
 const mergeBase = git("merge-base", base, "HEAD").trim();
 
 const versionAt = (rev: string, { file, pattern }: VersionFile) =>
-  git("show", `${rev}:${file}`).match(pattern)?.groups?.version;
+  git("ls-tree", "--name-only", rev, file) === ""
+    ? null
+    : git("show", `${rev}:${file}`).match(pattern)?.groups?.version;
 
 for (const versionFile of VERSION_FILES) {
   const before = versionAt(mergeBase, versionFile);
   const after = versionAt("HEAD", versionFile);
 
-  if (before !== after) {
+  if (before !== null && before !== after) {
     fail(
       `${versionFile.file} changes the version from ${before} to ${after}.`,
       "leave the version to the release pull request."

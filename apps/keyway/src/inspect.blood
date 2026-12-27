@@ -1,0 +1,139 @@
+namespace keyway
+
+const LISTED: u64 = 5
+
+@derive(std.Json)
+priv struct InspectView {
+    host: str,
+    env: str,
+    what: str,
+    names: Vec<str>,
+    resolved: Resolved,
+    command: Vec<str>,
+    warnings: Vec<WarningView>,
+}
+
+/// ssh's own key names.
+@derive(std.Json)
+priv struct Resolved {
+    @std.Json(omit_empty)
+    user: Option<str>,
+    @std.Json(omit_empty)
+    hostname: Option<str>,
+    @std.Json(omit_empty)
+    port: Option<str>,
+    @std.Json(omit_empty)
+    remotecommand: Option<str>,
+    @std.Json(omit_empty)
+    proxyjump: Option<str>,
+}
+
+pub fn inspect(home: str, output: Output, query: str, json: bool, typed: str) -> u8
+needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Failure } {
+    let loaded = load(home, output)?
+    if !json { note_if_also_a_host(output, typed, loaded.entries) }
+    let picker = keyway.picker.Picker.new(loaded.entries.clone(), query, keyway.history.Recents.none())
+    let entry = match picker.resolve() {
+        .One(item) | .Loose(item) => picker.entry(item).clone(),
+        .Many(count) => fail several_to_inspect(picker, count, loaded.warnings),
+        .NoMatch => fail no_match(query, [], loaded.warnings),
+    }
+    let started = std.sys.Clock.now()
+    let preview = try { keyway.ssh.resolve(entry.host)? } catch { e => fail unresolved(e) }
+    let command = keyway.ssh.command(entry.host)
+    let text = if json {
+        inspect_json(entry, preview, command, loaded.warnings)
+    } else {
+        let took = (std.sys.Clock.now() - started) / 1_000_000
+        output.log("Resolved \"${entry.host}\" with ssh -G [${took}ms]")
+        described(entry, preview, command, output.stdout)
+    }
+    try { output.result(text)? } catch {
+        std.sys.IoError { kind, .. } => fail not_written("the result", kind),
+    }
+    0
+}
+
+priv fn inspect_json(
+    entry: keyway.config.Entry, preview: keyway.ssh.Preview, command: Vec<str>, warnings: Vec<keyway.config.Warning>,
+) -> str {
+    pretty(InspectView {
+        host: entry.host.clone(),
+        env: entry.env.clone(),
+        what: entry.what.clone(),
+        names: entry.names(),
+        resolved: Resolved {
+            user: said(preview, "user"),
+            hostname: said(preview, "hostname"),
+            port: said(preview, "port"),
+            remotecommand: said(preview, "remotecommand"),
+            proxyjump: said(preview, "proxyjump"),
+        },
+        command: command.clone(),
+        warnings: warning_views(warnings),
+    })
+}
+
+priv fn said(preview: keyway.ssh.Preview, key: str) -> Option<str> {
+    for (name, value) in preview.lines { if name == key { return .Some(value.clone()) } }
+    .None
+}
+
+priv fn several_to_inspect(
+    picker: keyway.picker.Picker, count: u64, warnings: Vec<keyway.config.Warning>,
+) -> Failure {
+    let names: Vec<str> = []
+    for item in picker.matches { names.push(picker.entry(item).host.clone()) }
+    several_named(picker.query, count, names, warnings)
+}
+
+priv fn several_named(query: str, count: u64, names: Vec<str>, warnings: Vec<keyway.config.Warning>) -> Failure {
+    let shown: Vec<str> = names[0..std.num.min(names.len(), LISTED)].to_vec()
+    let more = if names.len() > LISTED { " and ${names.len() - LISTED} more" } else { "" }
+    let listed = with_query("keyway ls", query)
+    Failure {
+        reason: "several_matches",
+        message: "$count hosts match \"$query\"; inspect needs exactly one",
+        fix: .Some("name one of ${std.text.join(shown, ", ")}$more, or list them with `$listed`."),
+        warnings: warnings.clone(),
+        candidates: names.clone(),
+    }
+}
+
+priv fn unresolved(error: keyway.ssh.ResolveError) -> Failure {
+    let fix: Option<str> = match error {
+        .Spawn { kind, .. } => spawn_fix(kind),
+        .Timeout => .Some("retry once; if it stays slow, time `ssh -G -- <host>` yourself: a `Match exec` or `ProxyCommand` in the config is probably waiting on something."),
+        .Ssh { .. } => if error.names_a_line() {
+            .Some("correct the line ssh names, then run `keyway doctor`.")
+        } else {
+            .None
+        },
+    }
+    Failure {
+        reason: if error.is_transient() { "timeout" } else { "ssh_failed" },
+        message: error.message(),
+        fix: move fix,
+    }
+}
+
+priv fn described(entry: keyway.config.Entry, preview: keyway.ssh.Preview, command: Vec<str>, colors: Colors) -> str {
+    let general: Vec<(str, str)> = [("host", entry.host.clone())]
+    if !entry.env.is_empty() { general.push(("env", entry.env.clone())) }
+    if !entry.what.is_empty() { general.push(("what", entry.what.clone())) }
+    general.push(("names", std.text.join(entry.names(), ", ")))
+    let out = block("General", general, colors)
+    if !preview.lines.is_empty() { out.push("\n${block("Resolved", preview.lines, colors)}") }
+    out.push("\n  ${colors.bold("Command")}\n\n    ${shell_line(command)}\n")
+    out
+}
+
+priv fn block(title: str, rows: Vec<(str, str)>, colors: Colors) -> str {
+    let widest: u64 = 0
+    for (key, _) in rows { widest = std.num.max(widest, key.len()) }
+    let out = "  ${colors.bold(title)}\n\n"
+    for (key, value) in rows {
+        out.push("    ${colors.dim(key)}${" ".repeat(widest - key.len() + 2)}$value\n")
+    }
+    out
+}

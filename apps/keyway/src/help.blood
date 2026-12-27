@@ -1,0 +1,172 @@
+namespace keyway.help
+
+const MIN_WIDTH: u64 = 40
+const MAX_WIDTH: u64 = 100
+/// The narrowest the text beside a label gets, and beside a command.
+const MIN_TEXT: u64 = 10
+const MIN_SUMMARY: u64 = 30
+/// `  -h,`
+const SHORT_COLUMN: u64 = 5
+const MAX_LISTED_ALIAS: u64 = 3
+
+priv struct Page {
+    width: u64,
+    colors: keyway.Colors,
+}
+
+pub fn render(topic: Option<keyway.spec.CommandSpec>, width: u64, colors: keyway.Colors) -> str {
+    let page = Page { width: std.num.clamp(width, MIN_WIDTH, MAX_WIDTH), colors }
+    let lines = match topic {
+        .Some(spec) => page.command(spec),
+        .None => page.root(),
+    }
+    "${std.text.join(lines, "\n")}\n"
+}
+
+priv fn Page.root(page: Page) -> Vec<str> {
+    let lines: Vec<str> = [
+        "keyway ${keyway.VERSION}",
+        "",
+        "  ▌ ${page.colors.bold("keyway")} [command] [query]... [options]",
+        "",
+    ]
+    page.paragraph(mut lines, keyway.spec.READ_ONLY)
+    page.commands(mut lines)
+    page.options(mut lines, "Global Options", keyway.spec.global())
+    page.rows(mut lines, "Environment", keyway.spec.environment())
+    page.rows(mut lines, "Exit Status", keyway.spec.exit_status())
+    page.examples(mut lines, keyway.spec.root_examples())
+    lines.push("")
+    lines.push("  Learn more: ${keyway.spec.URL}")
+    lines
+}
+
+priv fn Page.command(page: Page, spec: keyway.spec.CommandSpec) -> Vec<str> {
+    let lines: Vec<str> = ["", page.synopsis(spec), ""]
+    page.paragraph(mut lines, spec.description)
+    if !spec.options.is_empty() { page.options(mut lines, "Options", spec.options) }
+    if !spec.keys.is_empty() { page.rows(mut lines, "Keys", spec.keys) }
+    lines.push("${page.heading("Global Options")} See `keyway --help`")
+    lines.push("")
+    page.examples(mut lines, spec.examples)
+    lines
+}
+
+priv fn Page.synopsis(page: Page, spec: keyway.spec.CommandSpec) -> str {
+    let line = "  ▌ ${page.colors.bold("keyway")} ${page.colors.bold(spec.name)}"
+    if spec.argument is .Some(argument) {
+        let dots = if argument.multiple { "..." } else { "" }
+        line.push(if argument.required { " <${argument.name}>$dots" } else { " [${argument.name}]$dots" })
+    }
+    if !spec.options.is_empty() { line.push(" [options]") }
+    line
+}
+
+priv fn Page.heading(page: Page, title: str) -> str { "  ${page.colors.bold(title)}:" }
+
+priv fn Page.paragraph(page: Page, mut lines: Vec<str>, text: str) {
+    for line in wrap(text, page.width - 2) { lines.push("  $line") }
+    lines.push("")
+}
+
+priv fn Page.commands(page: Page, mut lines: Vec<str>) {
+    lines.push(page.heading("Commands"))
+    let widest: u64 = 0
+    for spec in keyway.spec.commands() {
+        widest = std.num.max(widest, std.text.join(names(spec), " | ").len())
+    }
+    let indent = 4 + widest + 2
+    let room = left(page.width, indent, MIN_SUMMARY)
+    for spec in keyway.spec.commands() {
+        let painted: Vec<str> = []
+        for name in names(spec) { painted.push(page.colors.command(name)) }
+        let fill = " ".repeat(widest - std.text.join(names(spec), " | ").len())
+        let first = "    ${std.text.join(painted, " | ")}$fill  "
+        let summary = if spec.default { "${spec.summary} (default)" } else { spec.summary.clone() }
+        for line in wrap(summary, room) {
+            lines.push("$first${line.replace("(default)", page.colors.bold("(default)"))}")
+            first = " ".repeat(indent)
+        }
+    }
+    lines.push("")
+}
+
+priv fn Page.options(page: Page, mut lines: Vec<str>, title: str, options: Vec<keyway.spec.OptionSpec>) {
+    lines.push(page.heading(title))
+    let shown: Vec<keyway.spec.OptionSpec> = []
+    let long: u64 = 0
+    for option in options {
+        if option.hidden { continue }
+        long = std.num.max(long, option.long.len() + 6)
+        shown.push(option.clone())
+    }
+    shown.sort_by_key({ option => option.long.clone() })
+    let room = left(page.width, SHORT_COLUMN + long, MIN_TEXT)
+    for option in shown {
+        let short = match option.short {
+            .Some(short) => page.cell("-$short", ",", SHORT_COLUMN),
+            .None => " ".repeat(SHORT_COLUMN),
+        }
+        let first = "$short${page.cell("--${option.long}", "  ", long)}"
+        for line in wrap(option.description, room) {
+            lines.push("$first$line")
+            first = " ".repeat(SHORT_COLUMN + long)
+        }
+    }
+    lines.push("")
+}
+
+priv fn Page.cell(page: Page, flag: str, after: str, width: u64) -> str {
+    "  ${page.colors.command(flag)}$after${" ".repeat(left(width, 2 + flag.len() + after.len(), 0))}"
+}
+
+priv fn Page.rows(page: Page, mut lines: Vec<str>, title: str, rows: Vec<keyway.spec.Row>) {
+    lines.push(page.heading(title))
+    let label: u64 = 0
+    for row in rows { label = std.num.max(label, row.label.len() + 4) }
+    for row in rows {
+        let first = "  ${row.label}${" ".repeat(label - 2 - row.label.len())}"
+        for line in wrap(row.text, left(page.width, label, MIN_TEXT)) {
+            lines.push("$first$line")
+            first = " ".repeat(label)
+        }
+    }
+    lines.push("")
+}
+
+priv fn Page.examples(page: Page, mut lines: Vec<str>, examples: Vec<keyway.spec.Example>) {
+    lines.push(page.heading("Examples"))
+    for i in 0..examples.len() {
+        if i > 0 { lines.push("") }
+        lines.push("  ${examples[i].name}")
+        lines.push("    ${page.colors.command(examples[i].command)}")
+    }
+}
+
+priv fn names(spec: keyway.spec.CommandSpec) -> Vec<str> {
+    let out: Vec<str> = []
+    if spec.alias is .Some(alias) && alias.len() <= MAX_LISTED_ALIAS { out.push(alias.clone()) }
+    out.push(spec.name.clone())
+    out
+}
+
+priv fn left(width: u64, taken: u64, least: u64) -> u64 {
+    std.num.max(if width > taken { width - taken } else { 0 }, least)
+}
+
+priv fn wrap(text: str, width: u64) -> Vec<str> {
+    let lines: Vec<str> = []
+    let line = ""
+    for word in keyway.text.words(text) {
+        if line.is_empty() {
+            line = word.clone()
+        } else if line.char_count() + 1 + word.char_count() <= width {
+            line.push(" $word")
+        } else {
+            lines.push(line.clone())
+            line = word.clone()
+        }
+    }
+    if !line.is_empty() { lines.push(move line) }
+    lines
+}

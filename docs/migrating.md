@@ -33,5 +33,4 @@ What differs from the script:
 - Other names on a `Host` line are searchable.
 - Columns are aligned and matches are highlighted. The route shows ssh's error.
 
-`make install` removes a symlink at `~/.local/bin/keyway` before it installs. It leaves a regular
-file alone, because cargo replaces its own binary.
+`make install` replaces whatever is at `~/.local/bin/keyway` and `~/.local/bin/kw`, a symlink too.

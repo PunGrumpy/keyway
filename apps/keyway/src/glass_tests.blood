@@ -1,0 +1,172 @@
+/// A terminal as the picker's bytes leave it. It takes only the sequences a frame may hold, and
+/// keeps no half of a wide letter, as a real one does.
+namespace keyway.tui.tests
+
+pub struct Glass {
+    grid: keyway.tui.Grid,
+    look: keyway.tui.Look,
+    wrong: Option<str>,
+}
+
+pub fn Glass.new(space: keyway.tui.Space) -> Glass {
+    Glass { grid: keyway.tui.Grid.blank(space), look: keyway.tui.Look {}, wrong: .None }
+}
+
+pub fn Glass.resize(mut glass: Glass, space: keyway.tui.Space) {
+    let old = glass.grid
+    let new = keyway.tui.Grid.blank(space)
+    for y in 0..std.num.min(space.rows, old.space.rows) {
+        for x in 0..std.num.min(space.cols, old.space.cols) {
+            let cell = old.cells[y * old.space.cols + x]
+            let cut = x + 1 == space.cols && space.cols < old.space.cols
+                && old.cells[y * old.space.cols + x + 1].text.is_empty()
+            if !cut { new.cells[y * space.cols + x] = cell.clone() }
+        }
+    }
+    let (x, y) = old.cursor
+    new.cursor = (std.num.min(x, space.cols - 1), std.num.min(y, space.rows - 1))
+    glass.grid = move new
+}
+
+pub fn Glass.feed(mut glass: Glass, bytes: str) {
+    let at: u64 = 0
+    while at < bytes.len() {
+        if bytes.byte(at) != 0x1b {
+            let end = at
+            while end < bytes.len() && bytes.byte(end) != 0x1b { end += 1 }
+            glass.print(bytes[at..end])
+            at = end
+            continue
+        }
+        let end = at + 2
+        while end < bytes.len() && (bytes.byte(end) < 0x40 || bytes.byte(end) > 0x7e) { end += 1 }
+        if end >= bytes.len() || bytes.byte(at + 1) != '[' {
+            glass.wrong = .Some("a sequence that is no CSI")
+            return
+        }
+        glass.control(bytes[at + 2..end], bytes.byte(end))
+        at = end + 1
+    }
+}
+
+priv fn Glass.control(mut glass: Glass, body: str, last: u8) {
+    if last == 'H' {
+        let parts = body.split(";")
+        let (y, x) = (number(parts[0]), number(parts[parts.len() - 1]))
+        if parts.len() != 2 || x == 0 || y == 0 || x > glass.grid.space.cols || y > glass.grid.space.rows {
+            glass.wrong = .Some("the cursor goes to $body")
+            return
+        }
+        glass.grid.cursor = (x - 1, y - 1)
+    } else if last == 'J' && body.is_empty() && glass.grid.cursor == (0, 0) {
+        glass.grid = keyway.tui.Grid.blank(glass.grid.space)
+    } else if last == 'm' {
+        glass.select(body)
+    } else if !((last == 'h' || last == 'l') && (body == "?2026" || body == "?25")) {
+        glass.wrong = .Some("$body${std.text.from_scalar(last.to_u32())} is not for a frame")
+    }
+}
+
+priv fn number(text: str) -> u64 { std.num.parse_u64(text) ?? 0 }
+
+priv fn Glass.select(mut glass: Glass, body: str) {
+    let codes: Vec<u64> = []
+    for part in body.split(";") { codes.push(number(part)) }
+    let look = glass.look
+    let at: u64 = 0
+    while at < codes.len() {
+        match codes[at] {
+            0 => look = keyway.tui.Look {},
+            1 => look.bold = true,
+            2 => look.dim = true,
+            7 => look.reverse = true,
+            38 | 48 if at + 2 < codes.len() && codes[at + 1] == 5 => {
+                let color: Option<u8> = .Some(codes[at + 2].to_u8())
+                if codes[at] == 38 { look.fg = color } else { look.bg = color }
+                at += 2
+            }
+            _ => glass.wrong = .Some("SGR $body"),
+        }
+        at += 1
+    }
+    glass.look = look
+}
+
+priv fn Glass.print(mut glass: Glass, text: str) {
+    let cols = glass.grid.space.cols
+    for cluster in keyway.text.clusters(text) {
+        let (x, y) = glass.grid.cursor
+        // A terminal puts a mark with no letter on the blank before it, where nothing shows it.
+        if cluster.cells == 0 { continue }
+        let letter = text[cluster.from..cluster.to].clone()
+        if letter.byte(0) == ' ' { letter = " " }
+        if x + cluster.cells > cols {
+            glass.wrong = .Some("\"$letter\" of ${cluster.cells} columns at $x,$y of $cols")
+            return
+        }
+        let at = y * cols + x
+        for hidden in at..at + cluster.cells { glass.uncover(hidden) }
+        for hidden in at..at + cluster.cells {
+            glass.grid.cells[hidden] = keyway.tui.Cell { text: "", look: keyway.tui.Look {} }
+        }
+        if at + cluster.cells < (y + 1) * cols && glass.grid.cells[at + cluster.cells].text.is_empty() {
+            glass.grid.cells[at + cluster.cells] = keyway.tui.Cell { text: " ", look: keyway.tui.Look {} }
+        }
+        glass.grid.cells[at] = keyway.tui.Cell { text: move letter, look: glass.look }
+        // A real cursor waits at the last column. The next letter always comes with its own place.
+        glass.grid.cursor = (x + cluster.cells, y)
+    }
+}
+
+/// Half of a wide letter cannot stay when the other half is drawn over.
+priv fn Glass.uncover(mut glass: Glass, at: u64) {
+    let from = at
+    while glass.grid.cells[from].text.is_empty() && from > 0 { from -= 1 }
+    if from == at { return }
+    for half in from..at + 1 {
+        glass.grid.cells[half] = keyway.tui.Cell { text: " ", look: keyway.tui.Look {} }
+    }
+}
+
+pub fn settled(grid: keyway.tui.Grid) -> keyway.tui.Grid {
+    let out = grid.clone()
+    for at in 0..out.cells.len() {
+        if out.cells[at].text.len() < 2 { continue }
+        let text = without_first_marks(out.cells[at].text)
+        out.cells[at].text = if text.is_empty() || text.byte(0) == ' ' { " " } else { move text }
+    }
+    out
+}
+
+pub fn without_first_marks(text: str) -> str {
+    for cluster in keyway.text.clusters(text) {
+        if cluster.cells > 0 { return text[cluster.from..text.len()].clone() }
+    }
+    ""
+}
+
+pub fn text_of(grid: keyway.tui.Grid, from: u64, to: u64, y: u64) -> str {
+    let out = ""
+    for x in from..std.num.min(to, grid.space.cols) { out.push(grid.cells[y * grid.space.cols + x].text) }
+    out
+}
+
+pub fn lines_of(grid: keyway.tui.Grid) -> Vec<str> {
+    let out: Vec<str> = []
+    for y in 0..grid.space.rows { out.push(keyway.text.trim_end(text_of(grid, 0, grid.space.cols, y)).to_owned()) }
+    out
+}
+
+pub fn picture(grid: keyway.tui.Grid) -> str { std.text.join(lines_of(grid), "\n") }
+
+pub fn difference(a: keyway.tui.Grid, b: keyway.tui.Grid) -> Option<str> {
+    if a.space != b.space { return .Some("the size") }
+    for at in 0..a.cells.len() {
+        if a.cells[at] != b.cells[at] {
+            let place = "${at % a.space.cols},${at / a.space.cols}"
+            return .Some("$place is \"${a.cells[at].text}\" and \"${b.cells[at].text}\"")
+        }
+    }
+    if a.cursor != b.cursor { return .Some("the cursor, ${a.cursor.0},${a.cursor.1} and ${b.cursor.0},${b.cursor.1}") }
+    .None
+}

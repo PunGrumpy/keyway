@@ -21,7 +21,7 @@ export const viewport: Viewport = {
 
 const links = [
   { href: "/docs/", label: "Docs" },
-  { href: blobUrl("crates/keyway/CHANGELOG.md"), label: "Changelog" },
+  { href: blobUrl("apps/keyway/CHANGELOG.md"), label: "Changelog" },
   { href: repoUrl, label: "GitHub" },
 ];
 
@@ -69,7 +69,7 @@ export default function RootLayout({
         <footer className="mt-24 border-t border-hair">
           <div className="mx-auto flex max-w-[64rem] flex-col gap-4 px-[var(--frame)] py-10 text-[13px] text-muted sm:flex-row sm:items-center sm:justify-between">
             <span className="tabular-nums">
-              keyway v{version} · {license()}
+              keyway v{version} · {license}
             </span>
             <div className="-mx-3">
               <Nav />

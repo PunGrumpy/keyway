@@ -1,0 +1,936 @@
+/// Seeded bots that grief the picker: generated hosts, a hostile sequence of keys, pastes, resizes
+/// and late `ssh -G` answers, and after every step the promises `docs/picker.md` makes. They drive
+/// the real `App` and read its bytes on a `Glass`.
+///
+/// `KEYWAY_BOTS=2000 blood test -k bots` plays that many, from the seed `KEYWAY_BOT`.
+namespace keyway.tui.tests
+
+const BOTS: u64 = 300
+const NOW: u64 = 1_794_556_800
+
+pub struct Game {
+    config: Vec<(str, str)>,
+    /// A name and how many seconds ago it was used.
+    recents: Vec<(str, u64)>,
+    query: str,
+    suggest: bool,
+    color: bool,
+    size: (u64, u64),
+    steps: Vec<Step>,
+}
+
+pub enum Step {
+    /// Events that arrive together, so they are one frame.
+    Batch { inputs: Vec<Input> }
+    Answer { answer: Answer }
+    /// The same, but the next event comes before the picker looks.
+    Unread { answer: Answer }
+    /// Resize there and back.
+    There { cols: u64, rows: u64 }
+    /// Open the help and close it.
+    Peek
+}
+
+pub enum Input {
+    Key { key: keyway.picker.Key }
+    Paste { text: str }
+    Resize { cols: u64, rows: u64 }
+}
+
+@derive(Copy, Eq)
+pub enum Answer {
+    Route
+    Rejected
+    Timeout
+    NoSsh
+}
+
+pub struct Broken { why: str }
+
+priv fn check(holds: bool, why: str) fails { Broken } {
+    if !holds { fail Broken { why: why.clone() } }
+}
+
+priv struct Bot {
+    app: keyway.tui.App,
+    picker: keyway.picker.Picker,
+    glass: Glass,
+    size: (u64, u64),
+    names: Vec<str>,
+    asked: Option<str>,
+    answered: Map<str, Answer>,
+    page: u64,
+    entries: Vec<keyway.config.Entry>,
+    recents: keyway.history.Recents,
+    /// The query changed since the last frame, and not back to what that frame shows.
+    ahead: bool,
+    /// The query and the cursor's place in the last frame.
+    shown: Option<(str, u64)>,
+    /// The matches the last frame had rows for.
+    rows: (u64, u64),
+}
+
+pub fn entries(files: Vec<(str, str)>) -> Vec<keyway.config.Entry> {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        try {
+            std.sys.Fs.make_dir_all("/h/.ssh")?
+            for (name, text) in files { std.sys.Fs.write("/h/.ssh/$name", std.bytes.of_str(text))? }
+            keyway.config.load("/h")?.entries.clone()
+        } catch {
+            std.sys.IoError { .. } => [],
+            keyway.config.LoadError { .. } => [],
+        }
+    }
+}
+
+pub fn recents(uses: Vec<(str, u64)>) -> keyway.history.Recents {
+    let recents = keyway.history.Recents { now: NOW, last: Map.new() }
+    let log = ""
+    for (name, ago) in uses { log.push("${NOW - ago}\t$name\n") }
+    keyway.history.collect(mut recents, log)
+    recents
+}
+
+pub fn play(game: Game) fails { Broken } {
+    let entries = entries(game.config)
+    let recents = recents(game.recents)
+    let names: Vec<str> = []
+    for entry in entries { names.push(entry.host.clone()) }
+    let picker = keyway.picker.Picker.with_fallbacks(entries.clone(), game.query, recents)
+    if game.suggest { picker.suggest("keyway list") }
+    let screen = keyway.tui.Screen.new(picker.ranker.items, game.color)
+    let space = keyway.tui.Space.reported(game.size.0, game.size.1)
+    let bot = Bot {
+        app: keyway.tui.App.new(screen, picker, space),
+        picker,
+        glass: Glass.new(space),
+        size: game.size,
+        names: move names,
+        asked: .None,
+        answered: Map.new(),
+        page: 0,
+        entries,
+        recents,
+        ahead: true,
+        shown: .None,
+        rows: (0, 0),
+    }
+    let at: u64 = 0
+    try {
+        bot.frame()?
+        for step in game.steps {
+            at += 1
+            bot.step(step)?
+        }
+        at += 1
+        bot.leave()?
+    } catch {
+        Broken { why } => fail Broken { why: "step $at of ${game.steps.len()}: $why\n${picture(bot.glass.grid)}" },
+    }
+}
+
+priv fn Bot.step(mut bot: Bot, step: Step) fails { Broken } {
+    match step {
+        .Batch(inputs) => {
+            for input in inputs { bot.input(input)? }
+            bot.frame()?
+        }
+        .Answer(answer) => {
+            bot.answer(answer)
+            bot.settle()?
+        }
+        .Unread(answer) => bot.answer(answer),
+        .There { cols, rows } => {
+            bot.settle()?
+            let before = bot.glass.grid.clone()
+            let (back_cols, back_rows) = bot.size
+            bot.input(.Resize { cols, rows })?
+            bot.frame()?
+            bot.input(.Resize { cols: back_cols, rows: back_rows })?
+            bot.frame()?
+            bot.same(before, "a resize there and back")?
+        }
+        .Peek => {
+            if bot.picker.help_open() { return }
+            bot.settle()?
+            let before = bot.glass.grid.clone()
+            bot.input(.Key(.F(1)))?
+            bot.frame()?
+            bot.input(.Key(.Esc))?
+            bot.frame()?
+            bot.same(before, "opening the help and closing it")?
+        }
+    }
+}
+
+priv fn Bot.same(bot: Bot, before: keyway.tui.Grid, what: str) fails { Broken } {
+    if difference(before, bot.glass.grid) is .Some(where) {
+        fail Broken { why: "$what changed the screen: $where\n${picture(before)}\nnow" }
+    }
+}
+
+priv fn Bot.settle(mut bot: Bot) fails { Broken } {
+    bot.ask()?
+    if bot.app.previews.changed() || bot.app.stale { bot.frame()? } else { bot.look()? }
+}
+
+priv fn Bot.ask(mut bot: Bot) fails { Broken } {
+    if bot.asked is .Some(_) { return }
+    bot.asked = bot.app.previews.next()
+    if bot.asked is .Some(host) && bot.app.previews.slot(host) is .Some(slot) {
+        check(slot is .Waiting, "ssh asked twice for \"$host\"")?
+    }
+}
+
+priv fn Bot.frame(mut bot: Bot) fails { Broken } {
+    for _ in 0..4 {
+        let before = bot.app.drawn.clone()
+        let bytes = bot.app.frame(mut bot.picker)
+        bot.glass.feed(bytes)
+        if bot.glass.wrong is .Some(wrong) { fail Broken { why: wrong.clone() } }
+        let .Some(kept) = bot.app.drawn.clone() else { fail Broken { why: "a frame that is not kept" } }
+        marks(kept)?
+        let drawn = settled(kept)
+        if difference(drawn, bot.glass.grid) is .Some(where) {
+            fail Broken { why: "the terminal does not show the frame: $where\n${picture(drawn)}\nbut" }
+        }
+        // All it takes from the last frame is what not to draw again.
+        if before is .Some(_) {
+            let fresh = Glass.new(bot.app.space)
+            fresh.feed(keyway.tui.changes(.None, kept))
+            if difference(drawn, fresh.grid) is .Some(where) { fail Broken { why: "drawn whole it differs: $where" } }
+        }
+        bot.ask()?
+        if !bot.app.previews.changed() { break }
+    }
+    bot.page = keyway.tui.plan(bot.app.space, bot.picker.help_open()).list
+    if bot.ahead {
+        bot.ahead = false
+        bot.fallen_back()?
+    }
+    bot.shown = .Some((bot.picker.query.clone(), bot.picker.cursor))
+    let first = bot.picker.scroll
+    bot.rows = (first, first + keyway.window.shown(first, bot.picker.matches.len(), bot.page))
+    bot.look()?
+}
+
+priv fn Bot.fallen_back(bot: Bot) fails { Broken } {
+    let query = bot.picker.query.clone()
+    let typed = keyway.picker.Picker.new(bot.entries.clone(), query, bot.recents)
+    let listed = bot.picker.matches.len()
+    let as_typed = bot.picker.found_by() is .Typed
+    let same = typed.matches == bot.picker.matches
+    check(
+        as_typed == same && (as_typed || typed.matches.is_empty() && listed > 0),
+        "\"$query\" matches ${typed.matches.len()} hosts and lists $listed another way",
+    )?
+}
+
+priv fn Bot.guessed(bot: Bot) -> bool {
+    !(bot.picker.found_by() is .Typed) && !(bot.picker.resolve() is .One(_))
+}
+
+priv fn Bot.look(mut bot: Bot) fails { Broken } {
+    bot.listed()?
+    let drawn = bot.app.drawn.clone()
+    let _ = bot.app.frame(mut bot.picker)
+    if drawn is .Some(before) && bot.app.drawn is .Some(again) && difference(before, again) is .Some(where) {
+        fail Broken { why: "the same state draws another frame: $where" }
+    }
+    bot.on_the_glass()?
+    // Enter changes nothing, so it can be asked at any time what it would do.
+    let selected = bot.picker.selected()
+    match bot.picker.handle(.Enter) {
+        .Some(.Pick(item)) => check(selected == .Some(item), "Enter connects to another host")?,
+        .Some(.NoMatch) => check(selected is .None, "Enter lost the selected host")?,
+        _ => fail Broken { why: "Enter did nothing" },
+    }
+}
+
+priv fn Bot.listed(bot: Bot) fails { Broken } {
+    let matches = bot.picker.matches
+    let seen: Set<u64> = Set.new()
+    for item in matches { seen.insert(item) }
+    check(seen.len() == matches.len(), "a host is listed twice")?
+    if keyway.text.trim(bot.picker.query).is_empty() {
+        check(matches.len() == bot.names.len(), "an empty filter lists ${matches.len()} of ${bot.names.len()}")?
+    }
+    check(bot.picker.selected().is_some() != matches.is_empty(), "a selection exactly when something matches")?
+}
+
+priv fn Bot.on_the_glass(bot: Bot) fails { Broken } {
+    let .Some(grid) = bot.app.drawn.clone() else { fail Broken { why: "no frame" } }
+    let plan = keyway.tui.plan(bot.app.space, bot.picker.help_open())
+    let outer = plan.panel.area
+    let border = plan.panel.border
+    let inner = if border {
+        keyway.tui.Area { left: outer.left + 1, top: outer.top + 1, cols: outer.cols - 2, rows: outer.rows - 2 }
+    } else {
+        outer
+    }
+    frame_of(grid, outer, border)?
+
+    let bars: Vec<u64> = []
+    for at in 0..grid.cells.len() {
+        let cell = grid.cells[at]
+        if !cell.text.is_empty() && (cell.text.len() > 1 || cell.text.byte(0) < 0x20) && plain(cell.text) != cell.text {
+            fail Broken { why: "\"${cell.text}\" hides or moves text" }
+        }
+        let y = at / grid.space.cols
+        if cell.look.reverse && !bars.contains(y) { bars.push(y) }
+    }
+    let view = bot.picker.view(plan.list)
+    let top = inner.top + 1 + (if plan.gap { 1 } else { 0 })
+    let left = inner.left + 2
+    let right = inner.right().saturating_sub(2)
+    if plan.list > 0 && view.matched > 0 {
+        let chosen: Option<u64> = .None
+        for at in 0..view.rows.len() { if view.rows[at].selected { chosen = .Some(at) } }
+        let .Some(chosen) = chosen else { fail Broken { why: "the selected host is not on the screen" } }
+        if inner.cols >= 3 {
+            check(bars.len() == 1 && bars[0] == top + chosen, "the bar is not on row ${top + chosen} alone")?
+        }
+        let room = std.num.min(plan.list, view.matched)
+        check(view.rows.len() == room, "${view.rows.len()} rows drawn where $room fit")?
+        for at in 0..view.rows.len() {
+            let line = text_of(grid, left, right, top + at)
+            row_says(view.rows[at], keyway.text.trim_end(line).to_owned(), inner.cols)?
+        }
+    } else {
+        check(bars.is_empty(), "a bar with nothing selected")?
+    }
+
+    bot.prompt(grid, inner, view, plan)?
+    if plan.gap {
+        let line = text_of(grid, left, right, inner.top + 1)
+        says_how(view.reading, keyway.text.trim_end(line).to_owned(), inner.cols)?
+    }
+    if plan.hint && inner.cols >= 40 {
+        let line = text_of(grid, left, right, inner.bottom() - 1)
+        bot.route(keyway.text.trim_end(line).to_owned())?
+    }
+}
+
+priv fn Bot.prompt(
+    bot: Bot, grid: keyway.tui.Grid, inner: keyway.tui.Area, view: keyway.picker.View, plan: keyway.tui.Plan,
+) fails { Broken } {
+    let (x, y) = grid.cursor
+    check(y == inner.top && x >= inner.left && x < inner.right(), "the cursor is off the prompt at $x,$y")?
+    let line = text_of(grid, inner.left + 1, inner.right().saturating_sub(1), y)
+    let near = view.reading is .Near(_)
+    if view.rows.is_empty() && bot.picker.selected() is .Some(item) {
+        if inner.cols < 12 { return }
+        let host = plain(bot.picker.entry(item).host)
+        let name = "${if near { "near " } else { "" }}${keyway.text.trim(host)}"
+        if ignored(view.reading) is .Some(ignored) { name.push(", ignoring $ignored") }
+        let name = keyway.text.trim_end(name).to_owned()
+        let said = keyway.text.trim(line).to_owned()
+        let cut = without_cut(said) is .Some(kept) && !kept.is_empty() && name.starts_with(kept)
+        check(said.ends_with(name) || cut, "the prompt says \"$said\", not \"$name\"")?
+        return
+    }
+    if inner.cols < 5 { return }
+    let query = plain(view.query)
+    if query.is_empty() {
+        check(x == inner.left + 2, "the cursor is not at the start: $x")?
+        let kept = keyway.text.trim(line).to_owned()
+        let whole: str = "Search host, ENV or what"
+        check(whole.starts_with(kept) || kept.starts_with(whole), "the placeholder reads \"$kept\"")?
+        return
+    }
+    if keyway.text.columns(query) == 0 { return }
+    check(
+        !near || plan.gap || inner.cols < 28 || line.contains(" near"),
+        "the prompt does not say the names are near: \"$line\"",
+    )?
+    let typed = text_of(grid, inner.left + 2, x, y)
+    check(
+        query.ends_with(typed) && (!typed.is_empty() || inner.cols < 16),
+        "before the cursor is \"$typed\", not the end of \"$query\"",
+    )?
+    check(grid.cells[y * grid.space.cols + x].text == " ", "the cursor is on a letter")?
+}
+
+priv fn Bot.route(bot: Bot, footer: str) fails { Broken } {
+    let .Some(item) = bot.picker.selected() else {
+        check(!footer.contains("@"), "a route with no host: \"$footer\"")?
+        return
+    }
+    let host = bot.picker.entry(item).host.clone()
+    let at = bot.number(host)
+    let waiting = bot.app.previews.slot(host) is .Some(.Waiting)
+    let want = if waiting {
+        "resolving…"
+    } else {
+        match bot.answered.lookup(host) {
+            .Some(.Route) => "u$at@h$at.",
+            .Some(.Rejected) => "ssh -G failed: E$at ",
+            .Some(.Timeout) => "ssh -G gave no",
+            .Some(.NoSsh) => "cannot run ssh",
+            .None => fail Broken { why: "nobody will ever answer for \"$host\"" },
+        }
+    }
+    if waiting {
+        check(
+            bot.asked == .Some(host.clone()) || bot.app.previews.queue.contains(host),
+            "nobody will ever answer for \"$host\"",
+        )?
+    }
+    check(footer.starts_with(want), "the footer of $host is \"$footer\", not \"$want\"")?
+}
+
+priv fn Bot.number(bot: Bot, name: str) -> u64 { bot.names.index_of(name) ?? 0 }
+
+priv fn Bot.answer(mut bot: Bot, answer: Answer) {
+    let .Some(host) = bot.asked.clone() else { return }
+    let at = bot.number(host)
+    bot.asked = .None
+    bot.answered.insert(host.clone(), answer)
+    bot.app.previews.answer(host, match answer {
+        .Route => .Ready(keyway.ssh.Preview.parse(
+            "user u$at\nhostname h$at.example\nport 22\nproxyjump \u{202e}ที่日本\n",
+        )),
+        .Rejected => .Failed(.Ssh { code: .Some(255), stderr: "E$at น้ำ日本 bad option" }),
+        .Timeout => .Failed(.Timeout),
+        .NoSsh => .Failed(.Spawn(.NotFound)),
+    })
+}
+
+priv fn named(input: Input) -> str {
+    match input {
+        .Paste(text) => "the paste \"$text\"",
+        .Resize { cols, rows } => "the size ${cols}x$rows",
+        .Key(.Char(c)) => "the letter \"${std.text.from_scalar(c)}\"",
+        .Key(.Ctrl(c)) => "ctrl+${std.text.from_scalar(c.to_u32())}",
+        .Key(.Enter) => "Enter",
+        .Key(_) => "a key",
+    }
+}
+
+priv fn Bot.input(mut bot: Bot, input: Input) fails { Broken } {
+    let before = bot.picker.query.clone()
+    let from = bot.picker.cursor
+    let last = bot.picker.matches.len().saturating_sub(1)
+    let help = bot.picker.help_open()
+    let page = std.num.max(bot.page, 1)
+    let query = before.clone()
+    let to = from
+    let quits = false
+    let entered = false
+    let up = if from == 0 { last } else { from - 1 }
+    let down = if from == last { 0 } else { from + 1 }
+    match input {
+        .Resize { .. } => {}
+        .Paste(text) => query.push(keyway.text.trim_end(keyway.text.printable(text))),
+        .Key(key) => match key {
+            .Ctrl(c) => match c {
+                'c' | 'g' | 'q' => quits = true,
+                'd' => quits = query.is_empty(),
+                'u' => query = "",
+                'w' => {
+                    let kept = keyway.text.trim_end(query).to_owned()
+                    let letters = keyway.text.scalars(kept)
+                    while letters.len() > 0 && !keyway.unicode.is_whitespace(letters[letters.len() - 1]) {
+                        let _ = letters.try_pop()
+                    }
+                    query = of_scalars(letters)
+                }
+                'h' => query = without_last(query),
+                'p' | 'k' => to = up,
+                'n' | 'j' => to = down,
+                _ => {}
+            },
+            .Backspace => query = without_last(query),
+            .Up => to = up,
+            .Down => to = down,
+            .PageUp => to = from.saturating_sub(page),
+            .PageDown => to = std.num.min(from + page, last),
+            .Home => to = 0,
+            .End => to = last,
+            .Esc => quits = !help,
+            .Enter => entered = true,
+            .Char(c) => if !(c == '?' && query.is_empty()) && !keyway.unicode.is_control(c) { query.push_scalar(c) },
+            .F(_) => {}
+        },
+    }
+    if query != before {
+        to = 0
+        bot.ahead = bot.shown != .Some((query.clone(), to))
+    }
+    if entered && bot.ahead && bot.guessed() { entered = false }
+    let outcome = match input {
+        .Resize { cols, rows } => {
+            bot.size = (cols, rows)
+            let space = keyway.tui.Space.reported(cols, rows)
+            bot.glass.resize(space)
+            bot.app.resize(mut bot.picker, space)
+            bot.page = keyway.tui.plan(space, bot.picker.help_open()).list
+            Option<keyway.picker.Outcome>.None
+        }
+        .Paste(text) => bot.app.apply(mut bot.picker, .Paste(text.clone())),
+        .Key(key) => bot.app.apply(mut bot.picker, .Key(key)),
+    }
+    // Enter may wait for a frame when it would take a near name that no frame has shown yet.
+    let hidden = entered && bot.guessed() && (from < bot.rows.0 || from >= bot.rows.1)
+    if hidden && outcome is .None { entered = false }
+    check(
+        quits == (outcome is .Some(.Cancel))
+            && entered == (outcome is .Some(.Pick(_)) || outcome is .Some(.NoMatch)),
+        "${named(input)} left the picker, or did not",
+    )?
+    check(bot.picker.query == query, "${named(input)} made \"$before\" \"${bot.picker.query}\", not \"$query\"")?
+    check(bot.picker.cursor == to, "${named(input)} moved $from to ${bot.picker.cursor} of ${last + 1}, not $to")?
+}
+
+priv fn Bot.leave(mut bot: Bot) fails { Broken } {
+    bot.settle()?
+    for _ in 0..keyway.keymap.KEYS + 1 {
+        if bot.picker.help_open() {
+            bot.input(.Key(.F(1)))?
+            bot.frame()?
+        }
+    }
+    check(!bot.picker.help_open(), "f1 never closes the help")?
+    bot.input(.Key(.F(1)))?
+    bot.input(.Key(.Ctrl('u')))?
+    bot.frame()?
+    check(bot.picker.matches.len() == bot.names.len(), "ctrl+u does not list every host")?
+    bot.input(.Key(.Esc))?
+    bot.frame()?
+    bot.input(.Key(.Esc))?
+}
+
+/// A mark is with its letter, unless it has none and stands after a blank.
+priv fn marks(grid: keyway.tui.Grid) fails { Broken } {
+    for at in 1..grid.cells.len() {
+        let text = grid.cells[at].text
+        if text.len() < 2 || at % grid.space.cols == 0 || without_first_marks(text) == text { continue }
+        let before = grid.cells[at - 1].text
+        if before != " " { fail Broken { why: "the mark in \"$text\" left its letter \"$before\"" } }
+    }
+}
+
+priv fn frame_of(grid: keyway.tui.Grid, outer: keyway.tui.Area, border: bool) fails { Broken } {
+    let blank = keyway.tui.Cell { text: " ", look: keyway.tui.Look {} }
+    let right = outer.right().saturating_sub(1)
+    let bottom = outer.bottom().saturating_sub(1)
+    for y in 0..grid.space.rows {
+        for x in 0..grid.space.cols {
+            let cell = grid.cells[y * grid.space.cols + x]
+            if x < outer.left || x > right || y < outer.top || y > bottom {
+                if cell != blank { fail Broken { why: "\"${cell.text}\" at $x,$y is outside the panel" } }
+                continue
+            }
+            if !border { continue }
+            let (at_left, at_right) = (x == outer.left, x == right)
+            let across = y == outer.top || y == bottom || y + 2 == bottom
+            if !across && !at_left && !at_right { continue }
+            let want: str = if !across {
+                "│"
+            } else if y == outer.top {
+                if at_left { "╭" } else if at_right { "╮" } else { "─" }
+            } else if y == bottom {
+                if at_left { "╰" } else if at_right { "╯" } else { "─" }
+            } else {
+                if at_left { "├" } else if at_right { "┤" } else { "─" }
+            }
+            if cell.text != want { fail Broken { why: "the border at $x,$y is \"${cell.text}\", not \"$want\"" } }
+        }
+    }
+}
+
+priv fn without_cut(drawn: str) -> Option<str> {
+    if drawn.ends_with("…") { .Some(drawn[0..drawn.len() - 3].clone()) } else { .None }
+}
+
+priv fn is_cut(drawn: str, whole: str) -> bool {
+    if drawn == keyway.text.trim(whole).to_owned() { return true }
+    // The mark at the end keeps the blanks before it, which a cut can show.
+    without_cut(drawn) is .Some(kept) && keyway.text.trim("$whole|").to_owned().starts_with(kept)
+}
+
+priv fn plain(text: str) -> str { keyway.text.printable(text).replace("\u{fe0f}", "") }
+
+priv fn said(runs: Vec<keyway.Run>) -> str {
+    let text = ""
+    for run in runs { text.push(run.text) }
+    plain(text)
+}
+
+priv fn ignored(reading: keyway.picker.Reading) -> Option<str> {
+    let parts: Vec<str> = match reading {
+        .Pasted(command) => command.ignored.clone(),
+        .Near(.Some(command)) => command.ignored.clone(),
+        _ => [],
+    }
+    if parts.is_empty() { .None } else { .Some(plain(std.text.join(parts, ", "))) }
+}
+
+priv fn says_how(reading: keyway.picker.Reading, line: str, cols: u64) fails { Broken } {
+    let ignored = ignored(reading)
+    let starts = match reading {
+        .Typed => {
+            check(line.is_empty(), "\"$line\" on the blank row")?
+            return
+        }
+        .Pasted(_) => if ignored is .Some(_) { "Ignoring " } else { "Hosts for " },
+        .Near(_) => "Near names: ",
+    }
+    if cols < 20 { return }
+    let whole = match ignored {
+        .Some(ignored) => line.contains(keyway.text.trim_end(ignored)),
+        .None => true,
+    }
+    check(line.starts_with(starts) && (whole || line.ends_with("…")), "\"$line\" does not say how")?
+}
+
+priv fn row_says(row: keyway.picker.Row, line: str, cols: u64) fails { Broken } {
+    if cols < 5 { return }
+    let (host, what, env) = (said(row.host), said(row.what), said(row.env))
+    let host = keyway.text.trim_end(host).to_owned()
+    let rest = ""
+    if line == host || line.starts_with("$host ") {
+        rest = line[host.len()..line.len()].clone()
+    } else {
+        let cut = line.find("…") catch { NotFound { .. } => fail Broken { why: "\"$line\" is not \"$host\"" } }
+        let kept = line[0..cut].clone()
+        check(host.starts_with(kept), "\"$line\" is not \"$host\"")?
+        check(cols < 16 || keyway.text.columns(kept) >= 6, "HOST keeps too little: \"$line\"")?
+        rest = line[cut + 3..line.len()].clone()
+    }
+    check(rest.is_empty() || rest.starts_with(" "), "no gap after HOST: \"$line\"")?
+    let rest = keyway.text.trim(rest).to_owned()
+    if keyway.text.columns(env) > 0 && cols >= 24 {
+        rest = before_env(rest, env) catch { NotFound { .. } => fail Broken { why: "\"$line\" does not end in ENV \"$env\"" } }
+    } else if !keyway.text.trim(env).is_empty() {
+        return
+    }
+    let rest = keyway.text.trim(rest).to_owned()
+    if !row.last.is_empty() && rest.ends_with(row.last) {
+        rest = keyway.text.trim(rest[0..rest.len() - row.last.len()]).to_owned()
+    }
+    check(rest.is_empty() || is_cut(rest, what), "between HOST and ENV is \"$rest\", not \"$what\"")?
+}
+
+/// What is before the ENV at the end of `rest`. ENV can hold a double space itself, or end in
+/// blanks that a cut keeps, so every gap is tried.
+priv fn before_env(rest: str, env: str) -> str fails { NotFound } {
+    let shown = keyway.text.trim(env)
+    if rest.ends_with(shown) { return rest[0..rest.len() - shown.len()].clone() }
+    for at in 0..rest.len() {
+        if at > 0 && !(rest.byte(at) == ' ' && at + 1 < rest.len() && rest.byte(at + 1) == ' ') { continue }
+        if is_cut(keyway.text.trim(rest[at..rest.len()]).to_owned(), env) { return rest[0..at].clone() }
+    }
+    fail NotFound {}
+}
+
+pub fn of_scalars(letters: Vec<u32>) -> str {
+    let out = ""
+    for c in letters { out.push_scalar(c) }
+    out
+}
+
+priv fn without_last(text: str) -> str {
+    let letters = keyway.text.scalars(text)
+    let _ = letters.try_pop()
+    of_scalars(letters)
+}
+
+const BITS: [str; 34] = [
+    "web", "db", "prod", "stg", "1", "2", "-", ".", "a", "Z", "x", "_", "^", "$$", "\\", "'", "@", "ก็", "กี่", "ที่ปรึกษา",
+    "น้ำ", "日本", "語", "한국", "👩\u{200d}💻", "❤\u{fe0f}", "🇹🇭", "שלום", "السلام", "ｶﾞ", "e\u{301}", "\u{202e}", "\u{200b}",
+    "\u{200d}",
+]
+
+priv fn one_of(mut t: std.Tape, from: Vec<str>) -> str { from[t.pick(from.len())].clone() }
+
+priv fn word(mut t: std.Tape) -> str {
+    // Half the words are plain, so that filters match and exotic text is not everywhere.
+    let from: u64 = if t.pick(2) == 0 { 11 } else { 34 }
+    let out = ""
+    for _ in 0..1 + t.pick(4) { out.push(BITS[t.pick(from)]) }
+    if t.pick(25) == 24 { out.repeat(60) } else { out }
+}
+
+priv fn some_words(mut t: std.Tape, most: u64) -> str {
+    let words: Vec<str> = []
+    for _ in 0..t.pick(most + 1) { words.push(word(mut t)) }
+    std.text.join(words, " ")
+}
+
+/// A name with a slip, an ssh command, or both.
+priv fn lure(mut t: std.Tape, names: Vec<str>) -> str {
+    let name = keyway.text.scalars(one_of(mut t, names))
+    let command = t.pick(2) == 0
+    if !command || t.pick(3) == 0 {
+        let at = t.pick(name.len())
+        match t.pick(4) {
+            0 => { let _ = try name.insert(at, 'q') }
+            1 => { let _ = try name.remove(at) }
+            2 if at + 1 < name.len() => name.swap(at, at + 1),
+            _ => name[at] = 'q',
+        }
+    }
+    if !command { return of_scalars(name) }
+    let before = one_of(mut t, ["", "", "-p 22 ", "-J a,b ", "-- ", "root@", "-o 'A b' ก@"])
+    let after = one_of(mut t, ["", "", " -v", " uptime -p", " 'ที่ \u{202e}日本", " -p", " -Z"])
+    "ssh $before${of_scalars(name)}$after"
+}
+
+priv fn some_text(mut t: std.Tape, names: Vec<str>) -> str {
+    let kind = t.pick(2000)
+    if kind == 1999 { return "日本ก็".repeat(12_000) }
+    if kind >= 1939 { return "web\r\n" }
+    if kind >= 1879 { return "\u{1b}[31m\t\u{7}" }
+    if kind >= 1819 { return "   " }
+    if kind >= 1300 { lure(mut t, names) } else { some_words(mut t, 2) }
+}
+
+priv fn some_size(mut t: std.Tape) -> (u64, u64) {
+    match t.pick(20) {
+        0 => (0, 0),
+        1 => (1, 1),
+        2 => (80, 24),
+        _ => {
+            let cols: Vec<u64> = [82, 6, 20, 59, 61, 130, 400]
+            let rows: Vec<u64> = [20, 3, 8, 12, 45]
+            (1 + t.pick(cols[t.pick(cols.len())]), 1 + t.pick(rows[t.pick(rows.len())]))
+        }
+    }
+}
+
+priv fn some_input(mut t: std.Tape, names: Vec<str>) -> Input {
+    let key: keyway.picker.Key = match t.pick(16) {
+        0 | 1 | 2 | 3 | 4 => match t.pick(6) {
+            0 => .Down, 1 => .Up, 2 => .PageUp, 3 => .PageDown, 4 => .Home, _ => .End,
+        },
+        5 | 6 => {
+            let letters = keyway.text.scalars(BITS[t.pick(34)])
+            let at = t.pick(3)
+            .Char(if at < letters.len() { letters[at] } else { 'b' })
+        }
+        7 => {
+            let odd: Vec<u32> = ['?', ' ', '!', 7, 'w', '1']
+            .Char(odd[t.pick(odd.len())])
+        }
+        8 | 9 => .Ctrl('a' + t.pick(26).to_u8()),
+        10 => .Backspace,
+        11 => .F(1),
+        12 => match t.pick(3) { 0 => .Enter, 1 => .Esc, _ => .F(5) },
+        13 => .Ctrl('u'),
+        14 => return .Paste(some_text(mut t, names)),
+        _ => {
+            let (cols, rows) = some_size(mut t)
+            return .Resize { cols, rows }
+        }
+    }
+    .Key(key)
+}
+
+priv fn some_answer(mut t: std.Tape) -> Answer {
+    match t.pick(5) { 0 | 1 => .Route, 2 => .Rejected, 3 => .Timeout, _ => .NoSsh }
+}
+
+priv fn some_step(mut t: std.Tape, names: Vec<str>) -> Step {
+    match t.pick(14) {
+        0 | 1 => .Answer(some_answer(mut t)),
+        2 => .Unread(some_answer(mut t)),
+        3 => {
+            let (cols, rows) = some_size(mut t)
+            .There { cols, rows }
+        }
+        4 => .Peek,
+        // Typed on an empty filter, now and then with Enter ahead of the frame.
+        5 => {
+            let text = lure(mut t, names)
+            let keys: Vec<Input> = [.Key(.Ctrl('u'))]
+            let letters = keyway.text.scalars(text)
+            // Each key is a search, so nobody types a name of 600 letters.
+            if letters.len() > 80 {
+                keys.push(.Paste(text))
+            } else {
+                for c in letters { keys.push(.Key(.Char(c))) }
+            }
+            if t.pick(3) == 0 { keys.push(.Key(.Enter)) }
+            .Batch(move keys)
+        }
+        // A letter typed and deleted, then Enter, all ahead of the frame.
+        6 => .Batch([.Key(.Char('z')), .Key(.Backspace), .Key(.Enter)]),
+        _ => {
+            let inputs: Vec<Input> = []
+            for _ in 0..1 + t.pick(4) { inputs.push(some_input(mut t, names)) }
+            .Batch(move inputs)
+        }
+    }
+}
+
+priv fn some_game(mut t: std.Tape, most: u64, steps: u64) -> Game {
+    let pool: Vec<str> = []
+    for _ in 0..8 {
+        let name = word(mut t)
+        // A name of joiners and marks alone has nothing to draw.
+        if keyway.text.columns(plain(name).replace(" ", "")) == 0 { name.push("h") }
+        pool.push(move name)
+    }
+    let counts: Vec<u64> = [2, 0, 1, 6, 12, 40]
+    let hosts = std.num.min(counts[t.pick(counts.len())], most)
+    let config: Vec<(str, str)> = []
+    let root = ""
+    for at in 0..1 + t.pick(3) {
+        root.push("Include f$at\n")
+        let text = "# ${some_words(mut t, 2)}\n\n"
+        for n in 0..hosts {
+            let name = one_of(mut t, pool)
+            if t.pick(2) == 1 { name.push("$n") }
+            if t.pick(5) == 4 { name = "$name ${one_of(mut t, pool)}" }
+            // A runbook line: a pasted command matches it as typed.
+            let what = if t.pick(8) == 7 { "ssh ${one_of(mut t, pool)}" } else { some_words(mut t, 3) }
+            if !what.is_empty() { text.push("# $what\n") }
+            text.push("Host $name\n")
+        }
+        config.push(("f$at", move text))
+    }
+    config.push(("config", move root))
+    let recents: Vec<(str, u64)> = []
+    for _ in 0..t.pick(6) { recents.push((one_of(mut t, pool), t.pick(100_000_000))) }
+    let query = if t.pick(3) == 2 { some_text(mut t, pool) } else { "" }
+    let suggest = t.pick(4) == 3
+    let color = t.pick(2) == 1
+    let size = some_size(mut t)
+    let played: Vec<Step> = []
+    for _ in 0..t.pick(steps) { played.push(some_step(mut t, pool)) }
+    Game { config: move config, recents: move recents, query: move query, suggest, color, size, steps: move played }
+}
+
+// Shrunk games that once broke the picker, one for each cause.
+
+/// A config of these `(WHAT, HOST)` lines under the label LAB.
+priv fn hosts(list: Vec<(str, str)>, size: (u64, u64), steps: Vec<Step>) -> Game {
+    let text = "# LAB\n\n"
+    for (what, name) in list {
+        if !what.is_empty() { text.push("# $what\n") }
+        text.push("Host $name\n")
+    }
+    Game {
+        config: [("config", move text)],
+        recents: [],
+        query: "",
+        suggest: false,
+        color: false,
+        size,
+        steps: steps.clone(),
+    }
+}
+
+priv fn typed(text: str) -> Step {
+    let inputs: Vec<Input> = []
+    for c in keyway.text.scalars(text) { inputs.push(.Key(.Char(c))) }
+    .Batch(inputs)
+}
+
+priv fn pressed(key: keyway.picker.Key) -> Step { .Batch([.Key(key)]) }
+
+priv fn broken(game: Game) -> str {
+    try { play(game)?; "" } catch { Broken { why } => why }
+}
+
+test "a name is drawn to its last letter" {
+    for name in ["eb\u{ff76}\u{ff9e}s", "السلا", "لاd"] {
+        std.test.assert_eq_str("alone", broken(hosts([("", name.clone())], (80, 24), [])), "")
+        std.test.assert_eq_str("matched", broken(hosts([("", name.clone())], (80, 24), [typed("d")])), "")
+        std.test.assert_eq_str("one row", broken(hosts([("", name.clone())], (12, 1), [])), "")
+    }
+}
+
+test "an ENV of wide marks is drawn whole" {
+    let game = hosts([("", "b")], (108, 4), [])
+    let game = Game { config: [("config", "# لاb\u{ff9e}\n\nHost b\n")], ..game }
+    std.test.assert_eq_str("env", broken(game), "")
+}
+
+test "a name or a query with a direction character cannot move the text" {
+    std.test.assert_eq_str("name", broken(hosts([("", "\u{202e}w\u{200b}")], (80, 24), [])), "")
+    std.test.assert_eq_str("typed", broken(hosts([("", "w")], (80, 24), [typed("\u{202e}x")])), "")
+    let game = Game { query: "\u{1b}[31m\u{202e}", ..hosts([("", "w")], (40, 4), []) }
+    std.test.assert_eq_str("query", broken(game), "")
+}
+
+test "a match on a letter keeps its marks on it, and a selector does not shift the line" {
+    std.test.assert_eq_str("thai", broken(hosts([("กี่น", "ที่น้ำ")], (80, 24), [typed("ท")])), "")
+    std.test.assert_eq_str("joined", broken(hosts([("👩\u{200d}💻", "1")], (80, 24), [typed("👩")])), "")
+    let list: Vec<(str, str)> = [("", "aaaaaa"), ("⚠\u{fe0f} prod", "❤\u{fe0f}bbbb")]
+    std.test.assert_eq_str("selector", broken(hosts(list, (80, 24), [typed("b")])), "")
+}
+
+test "the cursor follows the last letter of a query, wide or very long" {
+    for cols in 5u64..20 {
+        let paste: Step = .Batch([.Paste("日本語ｶﾞ한국")])
+        std.test.assert_eq_str("$cols columns", broken(hosts([("", "w")], (cols, 15), [paste])), "")
+    }
+    for cols in 1u64..5 {
+        std.test.assert_eq_str("$cols columns", broken(hosts([("", "w")], (cols, 1), [typed("x")])), "")
+    }
+    let paste: Step = .Batch([.Paste("${"a".repeat(70_000)}end")])
+    std.test.assert_eq_str("70,003 columns", broken(hosts([("", "w")], (80, 24), [paste])), "")
+}
+
+test "a resize there and back, or a look at the help, shows the same hosts" {
+    let four: Vec<(str, str)> = [("", "b"), ("", "a"), ("", "0"), ("", "@")]
+    std.test.assert_eq_str("wider", broken(hosts(four, (6, 4), [pressed(.PageDown), .There { cols: 57, rows: 6 }])), "")
+    std.test.assert_eq_str("lower", broken(hosts(four, (6, 5), [pressed(.PageDown), .There { cols: 6, rows: 3 }])), "")
+    let seven: Vec<(str, str)> = [("", "5"), ("", "d"), ("", "b"), ("", "x"), ("", "e"), ("", "f"), ("", "g")]
+    std.test.assert_eq_str("help", broken(hosts(seven, (5, 9), [pressed(.Down), .Peek])), "")
+    // Both sizes arrive before the next frame, as in a quick drag.
+    let drag: Step = .Batch([.Resize { cols: 20, rows: 5 }, .Resize { cols: 80, rows: 24 }])
+    std.test.assert_eq_str("drag", broken(hosts([("build box", "web-1")], (80, 24), [drag])), "")
+}
+
+test "the cursor keeps its cell beside what a fallback says" {
+    for query in ["qbZ", "ssh -v b"] {
+        for cols in 1u64..30 {
+            for rows in 1u64..7 {
+                std.test.assert_eq_str("$query", broken(hosts([("", "bZ")], (cols, rows), [typed(query)])), "")
+            }
+        }
+    }
+}
+
+test "enter takes a near name only from the screen" {
+    let ahead: Step = .Batch([
+        .Key(.Char('w')), .Key(.Char('b')), .Key(.Char('e')), .Key(.Char('-')), .Key(.Char('1')), .Key(.Enter),
+    ])
+    std.test.assert_eq_str("ahead", broken(hosts([("", "web-1")], (80, 24), [ahead, pressed(.Enter)])), "")
+    let again: Step = .Batch([.Key(.Char('z')), .Key(.Backspace), .Key(.Enter)])
+    std.test.assert_eq_str("again", broken(hosts([("", "web-1")], (80, 24), [typed("wbe-1"), again])), "")
+}
+
+test "a long name on the prompt row says it is cut" {
+    std.test.assert_eq_str("cut", broken(hosts([("", "a-very-long-host-name")], (14, 1), [])), "")
+}
+
+// A property test runs on the VM, which is far slower but shrinks what it finds, so the bots play
+// both ways: many big games natively, a few small ones there.
+
+priv fn asked(name: str) -> Option<u64> needs { std.sys.Env } {
+    (try std.num.parse_u64(std.sys.Env.var(name) ?? "")).ok()
+}
+
+@timeout(ms: 120000)
+test "bots never break the picker" {
+    let from = provide { std.sys.SystemEnv } { asked("KEYWAY_BOT") ?? 0 }
+    let count = provide { std.sys.SystemEnv } { asked("KEYWAY_BOTS") ?? BOTS }
+    let failed = ""
+    for seed in from..from + count {
+        let t = std.tape.fresh(seed)
+        try { play(some_game(mut t, 40, 24))? } catch {
+            Broken { why } => if failed.len() < 20_000 { failed.push("seed $seed, $why\n\n") },
+        }
+    }
+    std.test.assert_eq_str("bots", failed, "")
+}
+
+test "bots never break a small picker" (_seed: u64, mut t: std.Tape) {
+    let game = some_game(mut t, 2, 5)
+    let why = try { play(game)?; "" } catch { Broken { why } => "$why\n${game.config[0].1}" }
+    std.test.assert_eq_str("bots", why, "")
+}

@@ -1,0 +1,273 @@
+/// Text helpers for all of Unicode where Blood's std stops at ASCII, and the two ways keyway makes
+/// text safe to show.
+namespace keyway.text
+
+pub fn trim_end(s: str) -> view str { s[0..end_of_text(s, 0)] }
+
+/// `s` without leading or trailing Unicode white space.
+pub fn trim(s: str) -> view str {
+    let from = skip_space(s)
+    s[from..end_of_text(s, from)]
+}
+
+priv fn skip_space(s: str) -> u64 {
+    let at: u64 = 0
+    while at < s.len() {
+        let c = std.text.scalar_at(s, at)
+        if !keyway.unicode.is_whitespace(c) { break }
+        at += scalar_len(c)
+    }
+    at
+}
+
+priv fn end_of_text(s: str, from: u64) -> u64 {
+    let end = s.len()
+    while end > from {
+        let before = std.text.char_start_before(s, end)
+        if !keyway.unicode.is_whitespace(std.text.scalar_at(s, before)) { break }
+        end = before
+    }
+    end
+}
+
+pub fn trim_spaces(s: str) -> view str {
+    s[s.skip_bytes(0, { b => b == ' ' })..s.len()]
+}
+
+pub fn scalar_len(c: u32) -> u64 {
+    if c < 0x80 { 1 } else if c < 0x800 { 2 } else if c < 0x10000 { 3 } else { 4 }
+}
+
+pub fn scalars(s: str) -> Vec<u32> {
+    let out: Vec<u32> = Vec.with_capacity(s.len())
+    for c in s.chars() {
+        let scalar: u32 = c
+        out.push(scalar)
+    }
+    out
+}
+
+pub fn words(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let start: Option<u64> = .None
+    for (at, c) in s.char_indices() {
+        if keyway.unicode.is_whitespace(c) {
+            if start is .Some(from) { out.push(s[from..at].clone()) }
+            start = .None
+        } else if start is .None {
+            start = .Some(at)
+        }
+    }
+    if start is .Some(from) { out.push(s[from..s.len()].clone()) }
+    out
+}
+
+/// Turns every control character into a space, so text from the config or from ssh cannot drive
+/// a terminal when it is shown. Bidi controls, line and paragraph separators, the zero-width
+/// space and the BOM become spaces too, so a line cannot reorder or hide itself and pass for
+/// another host. The joiners stay: emoji and Indic scripts need them. For display only: what
+/// reaches `ssh` is the text as written.
+pub fn printable(s: str) -> str {
+    let out = std.text.with_capacity(s.len())
+    for c in s.chars() { out.push_scalar(if hides(c) { ' ' } else { c }) }
+    out
+}
+
+pub fn hides(c: u32) -> bool {
+    keyway.unicode.is_control(c)
+        || c == 0x061c || c == 0x200b || c == 0x200e || c == 0x200f
+        || c == 0x2028 || c == 0x2029
+        || (c >= 0x202a && c <= 0x202e)
+        || (c >= 0x2066 && c <= 0x2069)
+        || c == 0xfeff
+}
+
+pub fn os_error(kind: std.sys.IoKind) -> str {
+    if kind is .UnexpectedEof { return "failed to fill whole buffer" }
+    errno_text(std.os.Errno { code: os_code(kind) })
+}
+
+pub fn errno_text(errno: std.os.Errno) -> str { "${unnamed(errno.code) ?? errno.message()} (os error ${errno.code})" }
+
+/// What `strerror` says for the codes a file or a program can fail with and std has no text for.
+priv fn unnamed(code: i32) -> Option<str> {
+    let linux = std.os.linux()
+    match code {
+        6 => .Some(if linux { "No such device or address" } else { "Device not configured" }),
+        7 => .Some("Argument list too long"),
+        8 => .Some("Exec format error"),
+        14 => .Some("Bad address"),
+        19 => .Some(if linux { "No such device" } else { "Operation not supported by device" }),
+        26 => .Some("Text file busy"),
+        61 if linux => .Some("No data available"),
+        74 if linux => .Some("Bad message"),
+        75 if linux => .Some("Value too large for defined data type"),
+        80 if linux => .Some("Accessing a corrupted shared library"),
+        116 if linux => .Some("Stale file handle"),
+        117 if linux => .Some("Structure needs cleaning"),
+        121 if linux => .Some("Remote I/O error"),
+        122 if linux => .Some("Disk quota exceeded"),
+        126 if linux => .Some("Required key not available"),
+        _ => .None,
+    }
+}
+
+pub fn os_code(kind: std.sys.IoKind) -> i32 {
+    match kind {
+        .NotFound => std.os.ENOENT,
+        .Denied => std.os.EACCES,
+        .NotPermitted => std.os.EPERM,
+        .Exists => std.os.EEXIST,
+        .NotDir => std.os.ENOTDIR,
+        .IsDir => std.os.EISDIR,
+        .Invalid => std.os.EINVAL,
+        .NotEmpty => std.os.ENOTEMPTY,
+        .TimedOut => std.os.ETIMEDOUT,
+        .BrokenPipe => std.os.EPIPE,
+        .WouldBlock => std.os.EAGAIN,
+        .UnexpectedEof => std.os.EIO,
+        .Other(code) => code,
+    }
+}
+
+/// One letter with its marks, as a terminal draws it: `text[from..to]` in `cells` columns.
+@derive(Copy)
+pub struct Cluster {
+    from: u64,
+    to: u64,
+    cells: u64,
+}
+
+pub fn clusters(s: str) -> Vec<Cluster> {
+    let out: Vec<Cluster> = Vec.with_capacity(s.len())
+    let at: u64 = 0
+    for cluster in keyway.unicode.clusters(s) {
+        let to = at + cluster.len
+        if !has_control(s[at..to]) { out.push(Cluster { from: at, to, cells: cluster.cells }) }
+        at = to
+    }
+    out
+}
+
+priv fn has_control(s: str) -> bool {
+    for c in s.chars() {
+        if keyway.unicode.is_control(c) { return true }
+    }
+    false
+}
+
+pub fn letter_columns(letter: str) -> u64 {
+    if letter.len() == 1 { return 1 }
+    keyway.unicode.columns(letter)
+}
+
+pub fn columns(s: str) -> u64 {
+    if is_plain(s) { return s.len() }
+    let total: u64 = 0
+    for cluster in clusters(s) { total += cluster.cells }
+    total
+}
+
+priv fn is_plain(s: str) -> bool {
+    for i in 0..s.len() {
+        let byte = s.byte(i)
+        if byte < ' ' || byte > '~' { return false }
+    }
+    true
+}
+
+/// `s` for the picker's screen: `printable`, without the emoji variation selector. Terminals
+/// disagree on whether `⚠` with it is one column or two.
+pub fn drawable(s: str) -> str {
+    if is_plain(s) { return s.clone() }
+    let out = std.text.with_capacity(s.len())
+    for c in s.chars() {
+        if c != 0xfe0f { out.push_scalar(if hides(c) { ' ' } else { c }) }
+    }
+    out
+}
+
+pub fn run_columns(runs: Vec<keyway.Run>) -> u64 {
+    let total: u64 = 0
+    for run in runs { total += columns(run.text) }
+    total
+}
+
+/// `runs` as `drawable` text. A cluster is never split between two runs, which would draw its
+/// marks on the next letter: it is matched when any character of it is.
+pub fn drawable_runs(runs: Vec<keyway.Run>) -> Vec<keyway.Run> {
+    let raw = ""
+    let ends: Vec<u64> = []
+    let end: u64 = 0
+    for run in runs {
+        raw.push(run.text)
+        end += drawable(run.text).len()
+        ends.push(end)
+    }
+    let text = drawable(raw)
+    let out: Vec<keyway.Run> = []
+    let next: u64 = 0
+    for cluster in clusters(text) {
+        while next < ends.len() && ends[next] <= cluster.from { next += 1 }
+        let matched = false
+        let at = next
+        while at < ends.len() {
+            if runs[at].matched && (at == 0 || ends[at] > ends[at - 1]) { matched = true }
+            if ends[at] >= cluster.to { break }
+            at += 1
+        }
+        let n = out.len()
+        if n > 0 && out[n - 1].matched == matched {
+            out[n - 1].text.push(text[cluster.from..cluster.to])
+        } else {
+            out.push(keyway.Run { text: text[cluster.from..cluster.to].clone(), matched })
+        }
+    }
+    out
+}
+
+pub fn tail(s: str, room: u64) -> view str {
+    if is_plain(s) { return s[s.len() - std.num.min(room, s.len())..s.len()] }
+    let from = s.len()
+    let used: u64 = 0
+    let letters = clusters(s)
+    letters.reverse()
+    for cluster in letters {
+        used += cluster.cells
+        if used > room { break }
+        from = cluster.from
+    }
+    s[from..s.len()]
+}
+
+/// How much of `s` fits in `room` columns, in bytes, and the columns it takes.
+priv fn head(s: str, room: u64) -> (u64, u64) {
+    let used: u64 = 0
+    for cluster in clusters(s) {
+        if used + cluster.cells > room { return (cluster.from, used) }
+        used += cluster.cells
+    }
+    (s.len(), used)
+}
+
+pub fn fit(runs: Vec<keyway.Run>, limit: u64) -> Vec<keyway.Run> {
+    if run_columns(runs) <= limit { return runs.clone() }
+    let out: Vec<keyway.Run> = []
+    if limit == 0 { return out }
+    let left = limit - 1
+    for run in runs {
+        let (end, used) = head(run.text, left)
+        if end > 0 { out.push(keyway.Run { text: run.text[0..end].clone(), matched: run.matched }) }
+        if end < run.text.len() { break }
+        left -= used
+    }
+    out.push(keyway.Run { text: "…", matched: false })
+    out
+}
+
+pub fn cut(s: str, limit: u64) -> str {
+    if columns(s) <= limit { return s.clone() }
+    if limit == 0 { return "" }
+    let (end, _) = head(s, limit - 1)
+    "${s[0..end]}…"
+}

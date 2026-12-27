@@ -1,0 +1,51 @@
+namespace keyway.home
+
+/// The account database. On macOS it is not a file, so only the C library can read it.
+pub extern service Accounts {
+    fn uid() -> u32 = "getuid";
+    fn by_uid(uid: u32, mut account: Account, mut text: [u8], mut found: Found) -> i32 = "getpwuid_r";
+    fn copied(@ptr mut to: [u8], from: u64, size: u64) -> u64 = "strncpy";
+}
+
+/// C's `struct passwd` as words. The home directory's address is the fifth on Linux and the
+/// seventh on macOS, which has two more fields before it.
+@repr(C)
+pub struct Account {
+    words: [u64; 10]
+}
+
+@repr(C)
+pub struct Found {
+    account: u64
+}
+
+/// `.None` when neither knows one, or it is not UTF-8, which no path here can hold.
+pub fn dir() -> Option<str> needs { std.sys.Env, Accounts } {
+    if std.sys.Env.var_bytes("HOME") is .Some(home) && !home.is_empty() { return text(home) }
+    of_account()
+}
+
+priv fn of_account() -> Option<str> needs { Accounts } {
+    // `account` points into it, which the compiler cannot see.
+    let strings: Vec<u8> = Vec.filled(16_384, 0)
+    defer keep(strings)
+    let account = Account { words: [0; 10] }
+    let found = Found { account: 0 }
+    let failed = Accounts.by_uid(Accounts.uid(), mut account, mut strings, mut found)
+    if failed != 0 || found.account == 0 { return .None }
+    let at = account.words[if std.os.linux() { 4 } else { 6 }]
+    if at == 0 { return .None }
+    let path: Vec<u8> = Vec.filled(4096, 0)
+    let _ = Accounts.copied(mut path, at, 4095)
+    let end = path.index_of(0) ?? 0
+    if end == 0 { .None } else { text(path[0..end]) }
+}
+
+priv fn keep(_strings: Vec<u8>) {}
+
+priv fn text(path: [u8]) -> Option<str> {
+    match (try std.text.from_utf8(path.to_vec())) {
+        .Ok(path) => .Some(path),
+        .Err(_) => .None,
+    }
+}

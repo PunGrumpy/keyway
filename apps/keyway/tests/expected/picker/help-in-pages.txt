@@ -1,0 +1,95 @@
+keyway
+80x16
+
+  1|  ╭──────────────────────────────────────────────────────────────────────────╮
+  2|  │  Search host, ENV or what                                       5 hosts  │
+  3|  │                                                                          │
+  4|  │  lab-a           LAB — personal VMs                                 LAB  │
+  5|  │  lab-b           build box                                          LAB  │
+  6|  │  newstg-consul1  consul server 1 — mgmt                     NEW STAGING  │
+  7|  │  newstg-consul2                                             NEW STAGING  │
+  8|  │  newstg-bastion  bastion                                    NEW STAGING  │
+  9|  │                                                                          │
+ 10|  │                                                                          │
+ 11|  │                                                                          │
+ 12|  ├──────────────────────────────────────────────────────────────────────────┤
+ 13|  │  ops@lab-a.example:22 via gate,two runs tmux atta…  Keys ?    Connect ↵  │
+ 14|  ╰──────────────────────────────────────────────────────────────────────────╯
+  1: 2-77 245 dim
+  2: 2 245 dim, 4 on 236, 5-28 245 on 236, 29-67 on 236, 68-74 245 on 236, 75 on 236, 77 245 dim
+  3: 2 245 dim, 77 245 dim
+  4: 2 245 dim, 4-75 blue reverse, 77 245 dim
+  5: 2 245 dim, 21-29 245, 72-74 245, 77 245 dim
+  6: 2 245 dim, 21-42 245, 64-74 245, 77 245 dim
+  7: 2 245 dim, 64-74 245, 77 245 dim
+  8: 2 245 dim, 21-27 245, 64-74 245, 77 245 dim
+  9-11: 2 245 dim, 77 245 dim
+  12: 2-77 245 dim
+  13: 2 245 dim, 5-53 245, 56-59 245, 60-62 250 on 236, 66-72 245, 73-75 250 on 236, 77 245 dim
+  14: 2-77 245 dim
+cursor 5,2
+
+> f1
+  5|  │                                                                          │
+  6|  │  enter                        ssh to the selected host                   │
+  7|  │  esc, ctrl+c, ctrl+g, ctrl+q  quit (exit 130); esc closes the help first │
+  8|  │  up, ctrl+p, ctrl+k           previous host; wraps to the last           │
+  9|  │  down, ctrl+n, ctrl+j         next host; wraps to the first              │
+ 10|  │  pgup, pgdn                   previous or next page; stops at the ends   │
+ 11|  │  1/3 · f1 next                                                           │
+ 13|  │  ops@lab-a.example:22 via gate,two runs tmux a…  Close esc    Connect ↵  │
+  5: 2 245 dim, 77 245 dim
+  6: 2 245 dim, 34-57 245, 77 245 dim
+  7: 2 245 dim, 34-75 245, 77 245 dim
+  8: 2 245 dim, 34-65 245, 77 245 dim
+  9: 2 245 dim, 34-62 245, 77 245 dim
+  10: 2 245 dim, 34-73 245, 77 245 dim
+  11: 2 245 dim, 3-17 245, 77 245 dim
+  13: 2 245 dim, 5-50 245, 53-57 245, 58-62 250 on 236, 66-72 245, 73-75 250 on 236, 77 245 dim
+cursor 5,2
+
+> f1
+  6|  │  home, end                    first or last host                         │
+  7|  │  type                         filter; 'exact ^prefix suffix$ !not        │
+  8|  │  backspace, ctrl+h            delete the last character                  │
+  9|  │  ctrl+u                       clear the filter                           │
+ 10|  │  ctrl+w                       delete the last word                       │
+ 11|  │  2/3 · f1 next                                                           │
+  6: 2 245 dim, 34-51 245, 77 245 dim
+  7: 2 245 dim, 34-68 245, 77 245 dim
+  8: 2 245 dim, 34-58 245, 77 245 dim
+  9: 2 245 dim, 34-49 245, 77 245 dim
+  10: 2 245 dim, 34-53 245, 77 245 dim
+  11: 2 245 dim, 3-17 245, 77 245 dim
+cursor 5,2
+
+> f1
+  6|  │  ctrl+d                       quit when the filter is empty              │
+  7|  │  ?, f1                        toggle help; ? only on an empty filter     │
+  8|  │                                                                          │
+  9|  │                                                                          │
+ 10|  │                                                                          │
+ 11|  │  3/3 · f1 closes                                                         │
+  6: 2 245 dim, 34-62 245, 77 245 dim
+  7: 2 245 dim, 34-71 245, 77 245 dim
+  8-10: 2 245 dim, 77 245 dim
+  11: 2 245 dim, 3-19 245, 77 245 dim
+cursor 5,2
+
+> f1
+  5|  │  lab-b           build box                                          LAB  │
+  6|  │  newstg-consul1  consul server 1 — mgmt                     NEW STAGING  │
+  7|  │  newstg-consul2                                             NEW STAGING  │
+  8|  │  newstg-bastion  bastion                                    NEW STAGING  │
+ 11|  │                                                                          │
+ 13|  │  ops@lab-a.example:22 via gate,two runs tmux atta…  Keys ?    Connect ↵  │
+  5: 2 245 dim, 21-29 245, 72-74 245, 77 245 dim
+  6: 2 245 dim, 21-42 245, 64-74 245, 77 245 dim
+  7: 2 245 dim, 64-74 245, 77 245 dim
+  8: 2 245 dim, 21-27 245, 64-74 245, 77 245 dim
+  11: 2 245 dim, 77 245 dim
+  13: 2 245 dim, 5-53 245, 56-59 245, 60-62 250 on 236, 66-72 245, 73-75 250 on 236, 77 245 dim
+cursor 5,2
+
+> esc
+exit code 130
