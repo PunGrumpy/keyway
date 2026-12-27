@@ -22,6 +22,7 @@ from picker import CLEAR, ENTER, ESC, Wrong  # noqa: E402
 
 SSH = picker.SSH.replace("exit 5", 'read -r line; echo "read $line"\nexit 5')
 F9 = b"\x1b[20~"
+CAUGHT = " after a parent that caught signals"
 PLACEHOLDER = "Search host, ENV or what"
 
 
@@ -165,6 +166,8 @@ def cases(given):
         checks.append(("a trap", traps))
     out = [(name, check, False) for name, check in checks]
     out += [(f"{name} while ssh -G runs", check, True) for name, check in checks]
+    if sys.platform == "darwin":
+        out += [(name + CAUGHT, check, False) for name, check in checks]
     return [case for case in [*out, ("the key ctrl+z", suspend_key, False)] if given.filter in case[0]]
 
 
@@ -173,7 +176,7 @@ def attempt(given, where, bin_dir, at):
     binary = given.trapping if check is traps else given.keyway
     game = picker.Game(picker.hosts(("", "slowpoke" if slow else "web"), ("", "db")))
     try:
-        with picker.Session(pathlib.Path(binary).resolve(), where, game, bin_dir) as session:
+        with picker.Session(pathlib.Path(binary).resolve(), where, game, bin_dir, name.endswith(CAUGHT)) as session:
             if check is traps:
                 session.screen = TrappedScreen(80, 24)
             check(session, slow)

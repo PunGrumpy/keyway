@@ -43,7 +43,8 @@ pub struct Woken {
 priv fn code_of(result: i64) -> std.os.Errno { std.os.Errno { code: (-result).to_i32() } }
 
 pub fn Terminal.enter(surface: keyway.interaction.Surface) -> Terminal
-needs { std.os.Libc, std.sys.Fs } fails { std.os.Errno } {
+needs { std.os.Libc, std.sys.Fs, std.sys.ProcSys } fails { std.os.Errno } {
+    if !std.os.linux() { forget_the_parents_flags() }
     let output = match surface {
         .Stdout => 1,
         .Tty => dev_tty()?,
@@ -56,6 +57,19 @@ needs { std.os.Libc, std.sys.Fs } fails { std.os.Errno } {
         fail std.os.Errno { code: modes }
     }
     Terminal { output }
+}
+
+/// macOS keeps the flags of a signal that the parent caught through `exec`. std reads `SA_SIGINFO` as
+/// a handler of someone else's, and would leave the terminal as it is when that signal comes.
+priv fn forget_the_parents_flags() needs { std.sys.ProcSys } {
+    for signal in [std.os.SIGHUP, std.os.SIGINT, std.os.SIGQUIT, std.os.SIGTERM, std.os.SIGTSTP] {
+        let plain = std.os.DarwinSigaction { handler: std.os.SIG_DFL, mask: 0, flags: 0 }
+        let now = plain
+        let asked = try std.sys.ProcSys.darwin_sigaction(signal, .None, mut now)
+        if asked is .Ok(_) && now.handler == std.os.SIG_DFL {
+            let _ = try std.sys.ProcSys.darwin_sigaction(signal, .Some(plain), mut now)
+        }
+    }
 }
 
 priv fn dev_tty() -> i32 needs { std.sys.Fs } fails { std.os.Errno } {

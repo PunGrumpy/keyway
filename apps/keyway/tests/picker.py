@@ -13,6 +13,7 @@ HOME is always a new temporary directory, and the first `ssh` on PATH is one thi
 import argparse
 import concurrent.futures
 import contextlib
+import ctypes
 import fcntl
 import functools
 import itertools
@@ -314,13 +315,26 @@ def as_at_a_terminal():
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
 
 
+def catch_signals():
+    """What a program that catches signals with SA_SIGINFO, as Go and .NET do, leaves to what it
+    starts: on macOS `exec` drops the handler and keeps the flag."""
+
+    class Action(ctypes.Structure):
+        _fields_ = [("handler", ctypes.c_void_p), ("mask", ctypes.c_uint32), ("flags", ctypes.c_int)]
+
+    libc = ctypes.CDLL(None)
+    caught = Action(ctypes.cast(libc.getpid, ctypes.c_void_p).value, 0, 0x40)
+    for sig in (*SIGNALS, signal.SIGTSTP):
+        libc.sigaction(int(sig), ctypes.byref(caught), None)
+
+
 class Session:
     """keyway in the foreground of a terminal, started by a session leader that waits for it as a
     shell does. The leader outlives it: macOS takes the terminal away when a leader ends."""
 
     number = itertools.count()
 
-    def __init__(self, binary, where, game, bin_dir):
+    def __init__(self, binary, where, game, bin_dir, caught=False):
         # A new directory each time: an `ssh -G` of the last game can still write in its own.
         self.home = home = where / f"h{os.getpid()}-{next(self.number)}"
         self.bin_dir, self.piped = bin_dir, game.piped
@@ -347,14 +361,14 @@ class Session:
                 for fd in {int(name) for name in os.listdir("/dev/fd")} - {0, 1, 2, self.follow, say, heard, out}:
                     with contextlib.suppress(OSError):
                         os.close(fd)
-                self.wait_as_a_shell([str(binary), *game.argv], env, home, say, heard, out if game.piped else None)
+                self.wait_as_a_shell([str(binary), *game.argv], env, home, say, heard, out if game.piped else None, caught)
             finally:
                 os._exit(1)
         for fd in (say, heard, out):
             os.close(fd)
         self.pid = struct.unpack("ci", os.read(self.said, 8))[1]
 
-    def wait_as_a_shell(self, argv, env, home, say, heard, out):
+    def wait_as_a_shell(self, argv, env, home, say, heard, out, caught):
         os.login_tty(self.follow)
         as_at_a_terminal()
         signal.signal(signal.SIGTTOU, signal.SIG_IGN)
@@ -366,6 +380,8 @@ class Session:
             signal.signal(signal.SIGTTOU, signal.SIG_DFL)
             if out is not None:
                 os.dup2(out, 1)
+            if caught:
+                catch_signals()
             os.execve(argv[0], argv, env)
         if out is not None:
             os.close(out)
