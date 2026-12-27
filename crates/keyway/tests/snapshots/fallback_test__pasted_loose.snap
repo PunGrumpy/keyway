@@ -1,0 +1,6 @@
+---
+source: crates/keyway/tests/fallback_test.rs
+expression: stderr(&out)
+---
+Error: 1 host matches "postgres" in the ssh command, and the picker needs an interactive terminal
+Fix: connect with `keyway db-prod`, or list candidates with `keyway ls postgres`.

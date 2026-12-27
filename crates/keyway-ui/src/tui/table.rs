@@ -1,4 +1,4 @@
-use keyway_core::{Entry, HINT_GAP, Hint, Row, Run, Slot, View, counter, hint, spread};
+use keyway_core::{Entry, HINT_GAP, Hint, Row, Run, Slot, View, counter, hint, note, spread};
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::Line;
@@ -13,6 +13,7 @@ pub(super) const MARGIN: u16 = 1;
 /// Blank columns inside the bar, before its first and after its last character.
 pub(super) const PADDING: u16 = 1;
 const GAP: u16 = 2;
+const CURSOR: u16 = 1;
 /// `now`, `59m`, `23h`, `13d`, `52w` and `99y` all fit in 4 columns.
 const LAST_WIDTH: u16 = 4;
 /// WHAT is left out entirely when it would keep fewer columns than this — or fewer than the
@@ -197,13 +198,12 @@ fn cells(theme: Theme, runs: &[Run<'_>], columns: Cols, role: Role) -> Line<'sta
 /// column in, is the query, or the placeholder while the query is empty, and the host count at
 /// the right end. The count goes when the query — or, with an empty filter, the placeholder —
 /// would not keep the cursor's cell and a two-column gap before it.
-/// `host` is for a block with no host row: the selected host, in the count's place.
 pub(super) fn prompt_row(
     frame: &mut Frame,
     area: Rect,
     view: &View<'_>,
     theme: Theme,
-    host: Option<&str>,
+    aside: Option<&str>,
 ) {
     let strip = Rect::new(
         area.x.saturating_add(MARGIN),
@@ -217,10 +217,15 @@ pub(super) fn prompt_row(
         .set_style(strip, theme.style(Role::Field));
 
     let query = drawable(view.query);
-    let right = match host {
-        Some(host) => {
-            let room = usize::from(strip.width.saturating_sub(PADDING));
-            Some((cut(&drawable(host), room), Role::Typed))
+    let right = match aside {
+        Some(aside) => {
+            let room = if view.rows.is_empty() {
+                strip.width.saturating_sub(PADDING)
+            } else {
+                strip.width.saturating_sub(PADDING + CURSOR + GAP + PADDING) / 2
+            };
+            let text = cut(&drawable(aside), usize::from(room));
+            (!text.is_empty()).then_some((text, Role::Typed))
         }
         None => {
             let text = counter(view);
@@ -269,6 +274,14 @@ pub(super) fn prompt_row(
     let cursor = input.x.saturating_add(width(typed));
     let last = area.right().saturating_sub(1);
     frame.set_cursor_position((cursor.min(last), input.y));
+}
+
+pub(super) fn note_row(frame: &mut Frame, area: Rect, view: &View<'_>, theme: Theme) {
+    if let Some(note) = note(view) {
+        let at = place(area, area.y, 1, Cols::inside(area.width));
+        let text = cut(&drawable(&note), usize::from(at.width));
+        write(frame, at, &span_line(theme, text, Role::Fg), Side::Left);
+    }
 }
 
 /// Where the selected host goes at the left of the row, and `Keys ?`, `Quit esc` and `Connect ↵`

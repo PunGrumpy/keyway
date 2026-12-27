@@ -7,6 +7,7 @@ use nucleo_matcher::{Config, Matcher, Utf32Str, chars};
 
 use crate::config::Entry;
 use crate::history::{Last, Recents};
+use crate::typo::is_typo;
 
 #[derive(Debug)]
 pub(crate) struct Ranker {
@@ -329,6 +330,11 @@ fn user_at_host(token: &str) -> Option<(&str, &str)> {
     (!user.is_empty() && !host.is_empty()).then_some((user, host))
 }
 
+fn host_after_user(query: &str) -> Option<&str> {
+    let (user, host) = user_at_host(query)?;
+    (!user.contains(' ')).then_some(host)
+}
+
 /// The query split at spaces, as nucleo splits it: `\ ` is a space inside a word.
 fn tokens(query: &str) -> impl Iterator<Item = &str> {
     let mut escaped = false;
@@ -385,8 +391,47 @@ impl Ranker {
     /// `Reverse(None)` sorts after every `Reverse(Some(_))`. With no history both keys are the
     /// keys this function had before, so the order is unchanged.
     pub(crate) fn rank(&mut self, query: &str) -> Vec<Match> {
+        self.rank_naming(query, query)
+    }
+
+    pub(crate) fn rank_text(&mut self, text: &str) -> Vec<Match> {
+        let mut query = text.replace(' ', "\\ ");
+        if query.starts_with(['!', '^', '\'']) {
+            query.insert(0, '\\');
+        }
+        if query.ends_with('$') {
+            query.insert(query.len() - 1, '\\');
+        }
+        self.rank_naming(&query, text)
+    }
+
+    pub(crate) fn near(&mut self, typed: &str) -> Vec<Match> {
+        self.words.clear();
+        if !Word::parse(typed).iter().all(Word::is_plain) {
+            return Vec::new();
+        }
+        let typed = typed.trim();
+        let typed = host_after_user(typed).unwrap_or(typed);
+        let fold_case = !typed.chars().any(char::is_uppercase);
+        let typed: Vec<char> = typed.chars().collect();
+        let slipped = |name: &str| {
+            let name: Vec<char> = if fold_case {
+                name.chars().flat_map(char::to_lowercase).collect()
+            } else {
+                name.chars().collect()
+            };
+            is_typo(&typed, &name)
+        };
+        let mut near: Vec<usize> = (0..self.items.len())
+            .filter(|&item| self.items[item].entry.names().any(slipped))
+            .collect();
+        near.sort_by_key(|&item| self.items[item].last_at());
+        near.into_iter().map(|item| Match { item }).collect()
+    }
+
+    fn rank_naming(&mut self, query: &str, name: &str) -> Vec<Match> {
         self.words = self.words(query);
-        let named = self.named(query);
+        let named = self.named(name);
         if self.words.is_empty() {
             let mut order: Vec<usize> = (0..self.items.len()).collect();
             order.sort_by_key(|&item| (Some(item) != named, self.items[item].last_at()));
@@ -414,7 +459,11 @@ impl Ranker {
     fn named(&self, query: &str) -> Option<usize> {
         let query = query.trim();
         self.with_name(query)
-            .or_else(|| self.with_name(user_at_host(query)?.1))
+            .or_else(|| self.with_name(host_after_user(query)?))
+    }
+
+    pub(crate) fn exactly(&self, name: &str) -> Option<&Entry> {
+        self.with_name(name).map(|item| &self.items[item].entry)
     }
 
     fn with_name(&self, name: &str) -> Option<usize> {

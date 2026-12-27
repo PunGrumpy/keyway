@@ -76,6 +76,86 @@ looks in the `HostName` and `User` written under each `Host` and in the target o
 `RemoteCommand`, so `10.13.1.9`, `ubuntu` and `ubuntu@10.13.1.9` find the host. Those, like aliases, are never bold. [Search](commands.md#search)
 has the full rules.
 
+### When nothing matches
+
+A query that matches no host as typed is read in two more ways, in this order. Each is tried only
+when the one before it finds nothing, so a query that matches is never changed by them. The row
+under the prompt says which one found the hosts.
+
+**A pasted ssh command.** `ssh -p 22 deploy@lab-a uptime` searches for `lab-a`. The command is read
+by ssh's own rules: options and their values, `--`, `user@host` or `ssh://user@host:port`, then a
+remote command. keyway still connects with `ssh -- <host>`, so it uses none of the rest, and the row
+names what it ignores:
+
+```text
+~/work $ keyway 'ssh -p 22 deploy@lab-a uptime'
+╭──────────────────────────────────────────────────────────────────────────╮
+│  ssh -p 22 deploy@lab-a uptime                                    1 / 5  │
+│  Ignoring -p 22, user deploy, command uptime from the ssh command        │
+│  lab-a           LAB — personal VMs                                 LAB  │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+├──────────────────────────────────────────────────────────────────────────┤
+│  ubuntu@10.11.212.191:22 via newstg-bastion        Keys f1    Connect ↵  │
+╰──────────────────────────────────────────────────────────────────────────╯
+```
+
+**Near names.** If there is still nothing, the picker lists the hosts with a name or alias one
+typing slip away: a letter too many, missing or wrong, or two neighbours swapped. They are not
+matches, and the count says `2 near` instead of `2 / 5`:
+
+```text
+~/work $ keyway newstg-consul9
+╭──────────────────────────────────────────────────────────────────────────╮
+│  newstg-consul9                                                  2 near  │
+│  Near names: no host matches "newstg-consul9"                            │
+│  newstg-consul1  consul server 1 — mgmt                     NEW STAGING  │
+│  newstg-consul2                                             NEW STAGING  │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+│                                                                          │
+├──────────────────────────────────────────────────────────────────────────┤
+│  ubuntu@10.11.212.191:22 via newstg-bastion        Keys f1    Connect ↵  │
+╰──────────────────────────────────────────────────────────────────────────╯
+```
+
+Near names need a query of three characters or more: a slip in a shorter one leaves at most one
+letter in common, so nearly every short name would be near. Case counts only when the query has a
+capital, a query with an operator such as `!web` has no near names, and a near name is never bold.
+In a pasted command the destination is what is compared.
+
+Enter connects to the selected host, as always, but only once the picker has drawn it. An Enter
+typed ahead, right behind a typo, shows the near names and waits for a second one.
+
+The row is the blank one under the prompt, so no host moves. It is cut with `…` in a narrow panel.
+A panel too short for that row says it at the right of the prompt instead, in up to half the
+strip: `2 near`, or `ignoring -p 22`. One with no room for a host says it with the name: `near
+lab-a`, or `lab-a, ignoring -p 22`.
+
 Config warnings are not drawn in the picker. `keyway` prints each one as a `! …` line on stderr
 before the picker opens, once, on every path, so it is on the shell's screen when the picker
 closes.
@@ -156,9 +236,9 @@ The panel reads top-down. The first row is the prompt, a strip a little lighter 
 the same margin at each side as the selection bar. On it, one column in, is the query, or the
 placeholder `Search host, ENV or what` while the query is empty — the same text as
 `integrations/rex/keyway.lua` — and at its right end the count: `5 hosts` on an empty filter, `2 /
-5` of them matched on a query. The count is left out when the query — or, with an empty filter, the
+5` of them matched on a query, or `2 near` when only [near names](#when-nothing-matches) are listed. The count is left out when the query — or, with an empty filter, the
 placeholder — would not fit beside it. A panel with no room for the selected host shows its name on
-the strip instead. A blank row follows, then the list, best match first. There is no header row.
+the strip instead. A blank row follows, which holds a note when nothing matched as typed, then the list, best match first. There is no header row.
 
 Every host is one line: HOST at the left, WHAT after it, then LAST, then ENV right-aligned at the
 far right. WHAT and LAST are muted, and a host with no WHAT leaves that span blank. When a line is
@@ -218,7 +298,7 @@ none) the bar is reverse video. The other colours come from the fixed xterm grey
 
 | Part                                                                                  | Colour                          | Without colour |
 |---------------------------------------------------------------------------------------|---------------------------------|----------------|
-| the HOST of unselected hosts                                                          | the default                     | the default    |
+| the HOST of unselected hosts, and the note under the prompt                           | the default                     | the default    |
 | the prompt strip                                                                      | dark grey (236) background      | the default    |
 | the query, and the selected host's name on the strip                                  | light grey (255) on grey (236)  | the default    |
 | the placeholder, and the count at the strip's right                                   | grey (245) on grey (236)        | dim            |
@@ -233,7 +313,7 @@ ENV, on the bar or off it. A word is bold in every column it matches, so `con` i
 `newstg-consul1` and in its WHAT `consul server 1 — mgmt`. They are never dim. There is no other
 bold except the keys.
 
-When nothing matches, the first list row shows a muted `No host matches "zzzz"`. LAST is drawn
+When nothing matches, the first list row shows a muted `No host matches "zzzz"`, unless there are [near names](#when-nothing-matches). LAST is drawn
 once some host has history.
 
 A shorter terminal gets fewer rows of the same panel, never another layout. A terminal of ten

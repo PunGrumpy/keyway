@@ -6,10 +6,11 @@ use serde::Serialize;
 use super::args::UsageError;
 use super::spec;
 use super::suggest;
-use crate::commands::{WarningView, doctor, inspect, list, pick};
+use crate::commands::{WarningView, doctor, inspect, list, pick, to_connect};
 
 const CONFIG_DOCS: &str =
     "https://github.com/PunGrumpy/keyway/blob/main/docs/configuration.md#config-conventions";
+const NEAR_NAMED: usize = 5;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Exit {
@@ -44,6 +45,7 @@ pub(crate) enum Error {
     NoMatch {
         query: String,
         did_you_mean: Option<String>,
+        near: Vec<String>,
         warnings: Vec<Warning>,
     },
     #[error("cannot write to stdout: {0}")]
@@ -209,10 +211,8 @@ impl Error {
                 })
             }
             Error::NoMatch {
-                did_you_mean: Some(command),
-                ..
-            } => Some(format!("did you mean `keyway {command}`?")),
-            Error::NoMatch { .. } => Some("list every host with `keyway ls`.".to_owned()),
+                did_you_mean, near, ..
+            } => Some(meant(did_you_mean.as_deref(), near)),
             Error::Pick(error) => error.fix(),
             Error::Inspect(error) => error.fix(),
             Error::NoHosts { .. } => {
@@ -232,6 +232,23 @@ impl Error {
             Error::Load(error) if missing(error) => Some(CONFIG_DOCS),
             _ => None,
         }
+    }
+}
+
+fn meant(command: Option<&str>, near: &[String]) -> String {
+    let command = command.map(|command| format!("`keyway {command}`"));
+    let hosts = near.iter().take(NEAR_NAMED);
+    let hosts = hosts.map(|host| format!("`{}`", to_connect("keyway", host)));
+    let more = near.len().saturating_sub(NEAR_NAMED);
+    let more = (more > 0).then(|| format!("one of {more} more near names"));
+    let mut choices: Vec<String> = command.into_iter().chain(hosts).chain(more).collect();
+    let Some(last) = choices.pop() else {
+        return "list every host with `keyway ls`.".to_owned();
+    };
+    if choices.is_empty() {
+        format!("did you mean {last}?")
+    } else {
+        format!("did you mean {} or {last}?", choices.join(", "))
     }
 }
 

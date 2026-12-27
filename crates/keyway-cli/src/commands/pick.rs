@@ -2,14 +2,16 @@ use std::io::{self, Write};
 use std::time::SystemTime;
 
 use keyway_core::{
-    Entry, Finish, History, Host, Outcome, Picker, Previews, Refusal, Resolution, Ssh,
+    Entry, Finish, History, Host, Outcome, Picker, Previews, Reading, Refusal, Resolution, Ssh,
+    SshCommand,
 };
 use keyway_ui::Screen;
 
-use super::{CommandBase, HostView, did_you_mean, interaction, spawn_fix, with_query, write_json};
+use super::{
+    CommandBase, HostView, did_you_mean, interaction, spawn_fix, to_connect, with_query, write_json,
+};
 use crate::cli;
 use crate::cli::Exit;
-use crate::cli::spec;
 
 /// How a pick ends, from argv: `--print` and `--json`. `--json` alone is a usage error, so
 /// there is no JSON without printing.
@@ -34,10 +36,11 @@ impl Landing {
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum Error {
-    #[error("{}", several(.count, .query, .refusal))]
+    #[error("{}", several(.count, .query, .pasted, .refusal))]
     Several {
         count: usize,
         query: String,
+        pasted: Option<SshCommand>,
         names: Vec<String>,
         refusal: Refusal,
     },
@@ -56,36 +59,45 @@ pub(crate) enum Error {
 impl Error {
     pub(crate) fn fix(&self) -> Option<String> {
         match self {
+            Error::Several { query, names, .. }
+                if matches!(&names[..], [_]) || names.first() == Some(query) =>
+            {
+                names.first().map(|host| {
+                    format!(
+                        "connect with `{}`, or list candidates with `{}`.",
+                        to_connect("keyway", host),
+                        with_query("keyway ls", query)
+                    )
+                })
+            }
             Error::Several { query, .. } => Some(format!(
                 "narrow the query to one host, or list them with `{}`.",
                 with_query("keyway ls", query)
             )),
-            Error::Loose { query, nearest } => {
-                // A host named like a command is only a query after `pick`.
-                let connect = if spec::command(nearest).is_some() {
-                    "keyway --non-interactive pick"
-                } else {
-                    "keyway --non-interactive"
-                };
-                Some(format!(
-                    "connect with `{}`, or list candidates with `{}`.",
-                    with_query(connect, nearest),
-                    with_query("keyway ls", query)
-                ))
-            }
+            Error::Loose { query, nearest } => Some(format!(
+                "connect with `{}`, or list candidates with `{}`.",
+                to_connect("keyway --non-interactive", nearest),
+                with_query("keyway ls", query)
+            )),
             Error::Exec(error) => spawn_fix(error),
             Error::Previews(_) | Error::Terminal(_) | Error::Write(_) => None,
         }
     }
 }
 
-fn several(count: &usize, query: &str, refusal: &Refusal) -> String {
-    let who = if query.is_empty() {
-        format!("{count} hosts to choose from")
-    } else {
-        format!("{count} hosts match \"{query}\"")
+fn several(count: &usize, query: &str, pasted: &Option<SshCommand>, refusal: &Refusal) -> String {
+    let mut text = match count {
+        _ if query.is_empty() => format!("{count} hosts to choose from"),
+        1 => format!("1 host matches \"{query}\""),
+        _ => format!("{count} hosts match \"{query}\""),
     };
-    format!("{who}, and {}", refusal.why())
+    if let Some(SshCommand { ignored, .. }) = pasted {
+        text.push_str(" in the ssh command");
+        if !ignored.is_empty() {
+            text.push_str(&format!(", keyway would ignore {}", ignored.join(", ")));
+        }
+    }
+    format!("{text}, and {}", refusal.why())
 }
 
 /// Under `--print --json` the warnings, a history that cannot be saved among them, are dropped:
@@ -98,7 +110,7 @@ pub(crate) fn run(base: &CommandBase, query: &str, landing: Landing) -> Result<E
     let history = History::open(&base.home, &interaction);
     let screen = Screen::new(&loaded.entries, base.output.picker_colors(surface));
     let recents = history.recents(SystemTime::now());
-    let mut picker = Picker::new(loaded.entries, query, &recents);
+    let mut picker = Picker::with_fallbacks(loaded.entries, query, &recents);
     let suggestion = did_you_mean(query);
     if let Some(command) = &suggestion {
         picker.suggest(format!("keyway {command}"));
@@ -118,18 +130,21 @@ pub(crate) fn run(base: &CommandBase, query: &str, landing: Landing) -> Result<E
             return Err(cli::Error::NoMatch {
                 query: query.to_owned(),
                 did_you_mean: suggestion,
+                near: names(&picker),
                 warnings: Vec::new(),
             });
         }
         (Resolution::Many(count), Some(refusal)) => {
+            let pasted = match picker.found_by() {
+                Reading::Pasted(command) => Some(command.clone()),
+                Reading::Typed | Reading::Near(_) => None,
+            };
+            let searched = pasted.as_ref().map(|command| command.destination.as_str());
             return Err(Error::Several {
                 count,
-                query: query.to_owned(),
-                names: picker
-                    .listing()
-                    .iter()
-                    .map(|entry| entry.host.to_string())
-                    .collect(),
+                query: searched.unwrap_or(query).to_owned(),
+                pasted,
+                names: names(&picker),
                 refusal,
             }
             .into());
@@ -147,10 +162,16 @@ pub(crate) fn run(base: &CommandBase, query: &str, landing: Landing) -> Result<E
         Ok(Outcome::NoMatch) => Err(cli::Error::NoMatch {
             query: picker.query().to_owned(),
             did_you_mean: did_you_mean(picker.query()),
+            near: Vec::new(),
             warnings: Vec::new(),
         }),
         Err(error) => Err(Error::Terminal(error).into()),
     }
+}
+
+fn names(picker: &Picker) -> Vec<String> {
+    let listing = picker.listing();
+    listing.iter().map(|entry| entry.host.to_string()).collect()
 }
 
 /// The one place a pick ends: ssh, or the host on stdout and exit 0. Either way a person chose

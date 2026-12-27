@@ -134,6 +134,7 @@ pub(crate) fn run(
             return Err(cli::Error::NoMatch {
                 query: query.to_owned(),
                 did_you_mean: did_you_mean(query),
+                near: Vec::new(),
                 warnings: loaded.warnings,
             });
         }

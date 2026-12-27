@@ -134,6 +134,15 @@ pub(crate) fn with_query(command: &str, query: &str) -> String {
     keyway_core::shell_command(command, query.split_whitespace())
 }
 
+pub(crate) fn to_connect(keyway: &str, host: &str) -> String {
+    let pick = if spec::command(host).is_some() {
+        " pick"
+    } else {
+        ""
+    };
+    with_query(&format!("{keyway}{pick}"), host)
+}
+
 /// What to do when `ssh` cannot be started, by why it could not.
 pub(crate) fn spawn_fix(error: &io::Error) -> Option<String> {
     let fix = match error.kind() {

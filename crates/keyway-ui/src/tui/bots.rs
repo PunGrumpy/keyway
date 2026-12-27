@@ -9,8 +9,8 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use crossterm::event::{Event, KeyCode, KeyEvent, KeyModifiers};
 use keyway_core::{
-    BINDINGS, Entry, Host, Outcome, Picker, Preview, Previews, Recents, Reply, ResolveError,
-    Worker, printable,
+    BINDINGS, Entry, Host, Outcome, Picker, Preview, Previews, Reading, Recents, Reply, Resolution,
+    ResolveError, SshCommand, Worker, printable,
 };
 use ratatui::layout::Rect;
 use ratatui::style::Modifier;
@@ -97,6 +97,10 @@ struct Bot<'a> {
     asked: Vec<Host>,
     answered: HashMap<String, Answer>,
     page: usize,
+    entries: Vec<Entry>,
+    recents: &'a Recents,
+    ahead: bool,
+    shown: Option<(String, usize)>,
 }
 
 struct Home(PathBuf);
@@ -163,7 +167,7 @@ impl Game {
         };
         let screen = Screen::new(&entries, colors);
         let names: Vec<String> = entries.iter().map(|e| e.host.to_string()).collect();
-        let mut picker = Picker::new(entries, &self.query, &recents);
+        let mut picker = Picker::with_fallbacks(entries.clone(), &self.query, &recents);
         if self.suggest {
             picker.suggest("keyway list".to_owned());
         }
@@ -178,6 +182,10 @@ impl Game {
             asked: Vec::new(),
             answered: HashMap::new(),
             page: 0,
+            entries,
+            recents: &recents,
+            ahead: true,
+            shown: None,
         };
         bot.frame().map_err(|why| format!("first frame || {why}"))?;
         for (at, step) in self.steps.iter().enumerate() {
@@ -262,7 +270,32 @@ impl Bot<'_> {
     fn frame(&mut self) -> Checked {
         self.app.draw(&mut self.terminal).unwrap();
         self.page = usize::from(self.app.plan().list);
+        if std::mem::take(&mut self.ahead) {
+            self.fallen_back()?;
+        }
+        self.shown = Some((self.app.picker.query().to_owned(), self.cursor()));
         self.look()
+    }
+
+    fn fallen_back(&self) -> Checked {
+        let query = self.app.picker.query();
+        let typed = Picker::new(self.entries.clone(), query, self.recents);
+        let typed = typed.listing();
+        let listed = self.app.picker.listing();
+        let as_typed = *self.app.picker.found_by() == Reading::Typed;
+        check!(
+            as_typed == (listed == typed) && (as_typed || typed.is_empty() && !listed.is_empty()),
+            "{query:?} matches {} hosts and lists {} by {:?}",
+            typed.len(),
+            listed.len(),
+            self.app.picker.found_by()
+        );
+        Ok(())
+    }
+
+    fn guessed(&self) -> bool {
+        *self.app.picker.found_by() != Reading::Typed
+            && !matches!(self.app.picker.resolve(), Resolution::One(_))
     }
 
     fn look(&mut self) -> Checked {
@@ -411,6 +444,10 @@ impl Bot<'_> {
         }
 
         self.prompt(glass, inner, &view)?;
+        if plan.gap {
+            let line = glass.text(left, right, inner.y + 1);
+            says_how(view.reading, line.trim_end(), inner.width)?;
+        }
         if plan.hint && inner.width >= 40 {
             self.route(glass.text(left, right, inner.bottom() - 1).trim_end())?;
         }
@@ -432,7 +469,14 @@ impl Bot<'_> {
         if view.rows.is_empty()
             && let Some(host) = self.app.picker.selected()
         {
+            let near = matches!(view.reading, Reading::Near(_));
             let name = plain(host.as_str()).trim().to_owned();
+            let name = format!(
+                "{}{name}{}",
+                if near { "near " } else { "" },
+                ignored(view.reading).map_or(String::new(), |i| format!(", ignoring {i}"))
+            );
+            let name = name.trim_end();
             let said = line.trim();
             if inner.width >= 12 {
                 let cut = said
@@ -461,9 +505,14 @@ impl Bot<'_> {
         if wide(&query) == 0 {
             return Ok(());
         }
+        let near = matches!(view.reading, Reading::Near(_));
+        check!(
+            !near || self.app.plan().gap || inner.width < 28 || line.contains(" near"),
+            "the prompt does not say the names are near: {line:?}"
+        );
         let typed = glass.text(inner.x + 2, x, y);
         check!(
-            query.ends_with(&typed) && (!typed.is_empty() || inner.width < 8),
+            query.ends_with(&typed) && (!typed.is_empty() || inner.width < 16),
             "before the cursor is {typed:?}, not the end of {query:?}"
         );
         check!(
@@ -589,8 +638,10 @@ impl Bot<'_> {
         };
         if query != before {
             to = 0;
+            self.ahead = self.shown != Some((query.clone(), to));
         }
         let entered = matches!(input, Input::Key(KeyCode::Enter, _));
+        let entered = entered && !(self.ahead && self.guessed());
         let outcome = self.app.apply(event);
         check!(
             quits == matches!(outcome, Some(Outcome::Cancel))
@@ -691,6 +742,36 @@ fn said(runs: &[keyway_core::Run<'_>]) -> String {
     plain(&text)
 }
 
+fn ignored(reading: &Reading) -> Option<String> {
+    let (Reading::Pasted(command) | Reading::Near(Some(command))) = reading else {
+        return None;
+    };
+    let SshCommand { ignored, .. } = command;
+    (!ignored.is_empty()).then(|| plain(&ignored.join(", ")))
+}
+
+fn says_how(reading: &Reading, line: &str, width: u16) -> Checked {
+    let ignored = ignored(reading);
+    let starts = match (reading, &ignored) {
+        (Reading::Typed, _) => {
+            check!(line.is_empty(), "{line:?} on the blank row");
+            return Ok(());
+        }
+        (Reading::Pasted(_), Some(_)) => "Ignoring ",
+        (Reading::Pasted(_), None) => "Hosts for ",
+        (Reading::Near(_), _) => "Near names: ",
+    };
+    if width < 20 {
+        return Ok(());
+    }
+    let whole = ignored.is_none_or(|ignored| line.contains(ignored.trim_end()));
+    check!(
+        line.starts_with(starts) && (whole || line.ends_with('…')),
+        "{line:?} does not say {reading:?}"
+    );
+    Ok(())
+}
+
 fn row_says(row: &keyway_core::Row<'_>, line: &str, width: u16) -> Checked {
     let (host, what, env) = (said(&row.host), said(&row.what), said(&row.env));
     if width < 5 {
@@ -747,7 +828,10 @@ fn row_says(row: &keyway_core::Row<'_>, line: &str, width: u16) -> Checked {
     Ok(())
 }
 
-struct Dice(u64);
+struct Dice {
+    seed: u64,
+    names: Vec<String>,
+}
 
 const BITS: [&str; 34] = [
     "web",
@@ -787,9 +871,45 @@ const BITS: [&str; 34] = [
 ];
 
 impl Dice {
+    fn new(seed: u64) -> Dice {
+        Dice {
+            seed,
+            names: Vec::new(),
+        }
+    }
+
+    fn lure(&mut self) -> String {
+        let mut name: Vec<char> = self.pick(&self.names.clone()).chars().collect();
+        let command = self.one_in(2);
+        if !command || self.one_in(3) {
+            let at = self.below(name.len());
+            match self.below(4) {
+                0 => name.insert(at, 'q'),
+                1 => drop(name.remove(at)),
+                2 if at + 1 < name.len() => name.swap(at, at + 1),
+                _ => name[at] = 'q',
+            }
+        }
+        let name = String::from_iter(name);
+        if !command {
+            return name;
+        }
+        let before = self.pick(&["", "", "-p 22 ", "-J a,b ", "-- ", "root@", "-o 'A b' ก@"]);
+        let after = self.pick(&[
+            "",
+            "",
+            " -v",
+            " uptime -p",
+            " 'ที่ \u{202e}日本",
+            " -p",
+            " -Z",
+        ]);
+        format!("ssh {before}{name}{after}")
+    }
+
     fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9e37_79b9_7f4a_7c15);
-        let mut z = self.0;
+        self.seed = self.seed.wrapping_add(0x9e37_79b9_7f4a_7c15);
+        let mut z = self.seed;
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         z ^ (z >> 31)
@@ -853,6 +973,7 @@ impl Dice {
                 name.push('h');
             }
         }
+        self.names.clone_from(&pool);
         let hosts = self.pick(&[0, 1, 2, 6, 12, 40]);
         let mut files = Vec::new();
         for _ in 0..=self.below(3) {
@@ -865,7 +986,12 @@ impl Dice {
                     if self.one_in(5) {
                         name = format!("{name} {}", self.pick(&pool));
                     }
-                    (self.words(3), name)
+                    let what = if self.one_in(8) {
+                        format!("ssh {}", self.pick(&pool))
+                    } else {
+                        self.words(3)
+                    };
+                    (what, name)
                 })
                 .collect();
             files.push(File {
@@ -897,6 +1023,7 @@ impl Dice {
             1..=60 => "web\r\n".to_owned(),
             61..=120 => "\u{1b}[31m\t\u{7}".to_owned(),
             121..=180 => "   ".to_owned(),
+            181..=700 => self.lure(),
             _ => self.words(2),
         }
     }
@@ -910,7 +1037,7 @@ impl Dice {
             Answer::NoSsh,
             Answer::Superseded,
         ];
-        match self.below(12) {
+        match self.below(14) {
             0 | 1 => Step::Answer(self.below(9), self.pick(&answers)),
             2 => Step::Unread(self.below(9), self.pick(&answers)),
             3 => {
@@ -918,6 +1045,24 @@ impl Dice {
                 Step::There(cols, rows)
             }
             4 => Step::Peek,
+            5 => {
+                let clear = Input::Key(KeyCode::Char('u'), KeyModifiers::CONTROL);
+                let key = |code| Input::Key(code, KeyModifiers::NONE);
+                let text = self.lure();
+                let mut keys = vec![clear];
+                if text.chars().count() > 80 {
+                    keys.push(Input::Paste(text));
+                } else {
+                    keys.extend(text.chars().map(KeyCode::Char).map(key));
+                }
+                keys.extend(self.one_in(3).then(|| key(KeyCode::Enter)));
+                Step::Batch(keys)
+            }
+            6 => Step::Batch(
+                [KeyCode::Char('z'), KeyCode::Backspace, KeyCode::Enter]
+                    .map(|code| Input::Key(code, KeyModifiers::NONE))
+                    .to_vec(),
+            ),
             _ => Step::Batch((0..=self.below(4)).map(|_| self.input()).collect()),
         }
     }
@@ -1089,7 +1234,7 @@ fn bots_never_break_the_picker() {
                         if seed >= to {
                             return failed;
                         }
-                        if let Some(why) = Dice(seed).game().fails() {
+                        if let Some(why) = Dice::new(seed).game().fails() {
                             failed.push((seed, kind(&why)));
                         }
                     }
@@ -1111,7 +1256,7 @@ fn bots_never_break_the_picker() {
         let first = seeds.iter().min();
         println!("{:>5} like {first:?}: {kind}", seeds.len());
     }
-    let (game, why) = shrink(Dice(*seed).game());
+    let (game, why) = shrink(Dice::new(*seed).game());
     panic!(
         "{} of {} bots broke the picker; KEYWAY_BOT={seed} is one: {why}\n{game:#?}",
         failed.len(),
@@ -1243,6 +1388,41 @@ mod replays {
     fn a_resize_there_and_back_between_two_frames_redraws_what_the_terminal_dropped() {
         let drag = Step::Batch(vec![Input::Resize(20, 5), Input::Resize(80, 24)]);
         holds(&hosts(&[("build box", "web-1")], (80, 24), &[drag]));
+    }
+
+    #[test_case("qbZ"; "a near name")]
+    #[test_case("ssh -v b"; "a pasted command")]
+    fn the_cursor_keeps_its_cell_beside_what_a_fallback_says(query: &str) {
+        for cols in 1..30 {
+            for rows in 1..7 {
+                holds(&hosts(&[("", "bZ")], (cols, rows), &[typed(query)]));
+            }
+        }
+    }
+
+    #[test]
+    fn enter_typed_ahead_of_the_frame_does_not_take_a_near_name() {
+        let enter = Step::Batch(vec![key(KeyCode::Enter)]);
+        let typo = Step::Batch(
+            "wbe-1"
+                .chars()
+                .map(KeyCode::Char)
+                .chain([KeyCode::Enter])
+                .map(key)
+                .collect(),
+        );
+        holds(&hosts(&[("", "web-1")], (80, 24), &[typo, enter]));
+    }
+
+    #[test]
+    fn enter_after_a_letter_typed_and_deleted_takes_the_near_name_on_the_screen() {
+        let typo = Step::Batch("wbe-1".chars().map(KeyCode::Char).map(key).collect());
+        let again = [KeyCode::Char('z'), KeyCode::Backspace, KeyCode::Enter].map(key);
+        holds(&hosts(
+            &[("", "web-1")],
+            (80, 24),
+            &[typo, Step::Batch(again.to_vec())],
+        ));
     }
 
     #[test]

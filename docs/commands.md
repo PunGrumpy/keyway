@@ -85,6 +85,28 @@ name as another row's alias. An alias that several rows share selects none of th
 the matches as it does for any other query.
 Any other query that leaves one row connects on a terminal, and exits 1 under `--non-interactive`.
 
+When a query matches nothing, `keyway` (`pick`) reads it in two more ways, first as a pasted ssh
+command and then as a name with a typing slip. [Picker](picker.md#when-nothing-matches) describes
+both. `ls` and `inspect` never do: `keyway ls <typo>` prints no rows and exits 1.
+
+| Query                         | On a terminal                              | Without the picker                          |
+|-------------------------------|--------------------------------------------|---------------------------------------------|
+| `'ssh web'`                   | connects, as `web` does                    | connects                                    |
+| `'ssh -p 22 me@web uptime'`   | opens the picker, which says what it ignores | exits 2 and names what it would ignore    |
+| `'ssh we'`, not a whole name  | opens the picker, even with one match      | exits 2 with the matches                    |
+| `wbe`, one slip from `web`    | opens the picker, even with one near name  | exits 1; the `Fix:` line names the near hosts |
+
+A pasted command connects at once only when its destination is a whole host name, or an alias of one
+host, and there is nothing in it for keyway to ignore. A near name never does. "Without the picker"
+is `--non-interactive`, a pipe or `TERM=dumb`, with `--print` and `--json` too:
+
+    $ keyway 'ssh -p 22 stg-consul1' < /dev/null
+    Error: 1 host matches "stg-consul1" in the ssh command, keyway would ignore -p 22, and the picker needs an interactive terminal
+    Fix: connect with `keyway stg-consul1`, or list candidates with `keyway ls stg-consul1`.
+
+Quote the command, or put `--` before it: `keyway -- ssh -p 22 web`. Without either, `-p` is an
+option of keyway's own.
+
 There is no `a | b` OR.
 
 An argument that starts with `-` is an option. To search for text that starts with `-`, put

@@ -1,4 +1,4 @@
-const MIN_LENGTH: usize = 3;
+use keyway_core::is_typo;
 
 /// The one candidate that `input` is a single edit away from, or `None`. A candidate is a
 /// `(word, answer)` pair: aliases share an answer, so `lst` suggests `list` even though `ls` is
@@ -6,16 +6,13 @@ const MIN_LENGTH: usize = 3;
 /// candidate is never corrected, and nothing under three characters is guessed at.
 pub(crate) fn closest<'a>(input: &str, candidates: &[(&str, &'a str)]) -> Option<&'a str> {
     let input: Vec<char> = input.trim_start_matches('-').chars().collect();
-    if input.len() < MIN_LENGTH {
-        return None;
-    }
     let mut found = None;
     for (word, answer) in candidates {
         let word: Vec<char> = word.trim_start_matches('-').chars().collect();
         if word == input {
             return None;
         }
-        if one_edit_apart(&input, &word) {
+        if is_typo(&input, &word) {
             match found {
                 Some(other) if other != *answer => return None,
                 _ => found = Some(*answer),
@@ -23,27 +20,6 @@ pub(crate) fn closest<'a>(input: &str, candidates: &[(&str, &'a str)]) -> Option
         }
     }
     found
-}
-
-fn one_edit_apart(a: &[char], b: &[char]) -> bool {
-    match a.len().abs_diff(b.len()) {
-        0 => {
-            let differing: Vec<usize> = (0..a.len()).filter(|&at| a[at] != b[at]).collect();
-            match differing[..] {
-                [_] => true,
-                [first, second] => {
-                    second == first + 1 && a[first] == b[second] && a[second] == b[first]
-                }
-                _ => false,
-            }
-        }
-        1 => {
-            let (long, short) = if a.len() > b.len() { (a, b) } else { (b, a) };
-            let shared = long.iter().zip(short).take_while(|(x, y)| x == y).count();
-            long[shared + 1..] == short[shared..]
-        }
-        _ => false,
-    }
 }
 
 #[cfg(test)]
@@ -139,7 +115,7 @@ mod tests {
                 .collect();
             all.extend(words.clone());
         }
-        for word in all.iter().filter(|word| word.len() >= MIN_LENGTH) {
+        for word in all.iter().filter(|word| word.len() >= 3) {
             let near = edits(word, &letters);
             for candidate in &all {
                 let want = (word != candidate && near.contains(candidate)).then_some("it");

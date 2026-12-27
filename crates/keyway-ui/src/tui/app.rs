@@ -108,6 +108,7 @@ impl<'a> App<'a> {
         let selected = self.picker.selected().cloned();
         let slot = selected.as_ref().map(|host| self.previews.fetch(host));
         terminal.draw(|frame| self.screen.draw(frame, self.picker, slot, plan))?;
+        self.picker.drawn();
         self.stale = false;
         Ok(())
     }

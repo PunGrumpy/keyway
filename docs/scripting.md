@@ -103,7 +103,7 @@ every other reason.
 |-------------------|-------------------|--------------------------------------------------------------|
 | `usage`           | `action_required` | unknown option or command, a missing query, a stray argument |
 | `no_match`        | `action_required` | no host matches the query                                    |
-| `several_matches` | `action_required` | several hosts match where one is needed                      |
+| `several_matches` | `action_required` | several hosts match where one is needed, or a [pasted ssh command](commands.md#search) needs a person to look |
 | `no_hosts`        | `error`           | the config has no `Host` lines                               |
 | `config_error`    | `error`           | the config cannot be read, or there is no home directory     |
 | `ssh_failed`      | `error`           | `ssh` could not be run, or `ssh -G` failed with an error     |
@@ -131,7 +131,9 @@ command's own.
 matches exit 2, none exit 1, and exactly one still connects.
 
 A near-miss gets one suggestion, only when it is a single edit from a command or option:
-`keyway help lst` says ``did you mean `keyway help list`?``.
+`keyway help lst` says ``did you mean `keyway help list`?``. A query that matches no host names the
+hosts one slip away the same way, up to five of them. It still exits 1 with `no_match`, and nothing
+connects.
 
 A pipe gets no escape bytes unless `CLICOLOR_FORCE` is set. Colour is decided per stream, in this
 order:
@@ -242,6 +244,7 @@ scripts; `detail` and `fix` are for people and may be reworded.
 | `ssh`'s own | after a pick (keyway becomes `ssh`)                                        |
 | 1           | Enter with no match, or no match without the picker (`ls`, `inspect`)       |
 | 2           | config error, no hosts found, unknown option or command, a failed `ssh -G`, |
-|             | a failed `doctor` check, or several matches where one is needed             |
+|             | a failed `doctor` check, several matches where one is needed, or a pasted   |
+|             | ssh command that says more than a host                                      |
 | 127         | `ssh` could not be run                                                      |
 | 130         | cancelled                                                                   |

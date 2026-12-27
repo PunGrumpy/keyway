@@ -4,7 +4,8 @@
 //! keys of what is left, without their labels. `?` is offered only while the filter is empty; it
 //! is a filter character otherwise.
 
-use crate::picker::View;
+use crate::pasted::SshCommand;
+use crate::picker::{Reading, View};
 
 /// Columns between one cap and the next.
 pub const HINT_GAP: usize = 3;
@@ -66,8 +67,11 @@ pub fn spread(caps: &[Cap]) -> usize {
 }
 
 /// What the prompt strip says at its right: every host while the filter is empty, the matches of
-/// the whole while it is not.
+/// the whole while it is not, and how many near names there are when nothing matches.
 pub fn counter(view: &View<'_>) -> String {
+    if let Reading::Near(_) = view.reading {
+        return format!("{} near", view.matched);
+    }
     if view.query.is_empty() {
         match view.total {
             1 => "1 host".to_owned(),
@@ -76,6 +80,53 @@ pub fn counter(view: &View<'_>) -> String {
     } else {
         format!("{} / {}", view.matched, view.total)
     }
+}
+
+/// The row between the prompt and the hosts: how a fallback found them, and what Enter leaves
+/// out. What matters most is first, because a narrow panel cuts the end.
+pub fn note(view: &View<'_>) -> Option<String> {
+    let (command, searched) = match view.reading {
+        Reading::Typed => return None,
+        Reading::Pasted(command) => {
+            return Some(match ignoring(command) {
+                Some(ignoring) => format!("Ignoring {ignoring} from the ssh command"),
+                None => format!("Hosts for \"{}\" in the ssh command", command.destination),
+            });
+        }
+        Reading::Near(Some(command)) => (Some(command), command.destination.as_str()),
+        Reading::Near(None) => (None, view.query),
+    };
+    let mut note = format!("Near names: no host matches \"{searched}\"");
+    if let Some(ignoring) = command.and_then(ignoring) {
+        note.push_str(&format!(" \u{b7} ignoring {ignoring}"));
+    }
+    if let Some(command) = view.suggestion {
+        note.push_str(&format!(" \u{b7} did you mean {command}?"));
+    }
+    Some(note)
+}
+
+/// What the prompt strip says instead of the counter in a panel too short for the note or for a
+/// row of the selected `host`. `None` leaves the counter.
+pub fn aside(view: &View<'_>, host: Option<&str>) -> Option<String> {
+    let (near, command) = match view.reading {
+        Reading::Typed => (false, None),
+        Reading::Pasted(command) => (false, Some(command)),
+        Reading::Near(command) => (true, command.as_ref()),
+    };
+    let listed = match host {
+        Some(host) if near => Some(format!("near {host}")),
+        Some(host) => Some(host.to_owned()),
+        None => near.then(|| counter(view)),
+    };
+    let ignoring = command.and_then(ignoring);
+    let ignoring = ignoring.map(|ignoring| format!("ignoring {ignoring}"));
+    let parts: Vec<String> = listed.into_iter().chain(ignoring).collect();
+    (!parts.is_empty()).then(|| parts.join(", "))
+}
+
+fn ignoring(command: &SshCommand) -> Option<String> {
+    (!command.ignored.is_empty()).then(|| command.ignored.join(", "))
 }
 
 /// Left to right: help, leave and accept, so the key that drops first is at the left.
@@ -125,6 +176,7 @@ mod tests {
     fn view(matched: usize, query: &str, help: bool) -> View<'_> {
         View {
             query,
+            reading: &Reading::Typed,
             matched,
             total: matched.max(5),
             rows: Vec::new(),
@@ -284,6 +336,7 @@ mod tests {
     fn the_counter_counts(matched: usize, total: usize, query: &str) -> String {
         let view = View {
             query,
+            reading: &Reading::Typed,
             matched,
             total,
             rows: Vec::new(),
@@ -293,5 +346,65 @@ mod tests {
             suggestion: None,
         };
         counter(&view)
+    }
+
+    fn command(ignored: &[&str]) -> SshCommand {
+        SshCommand {
+            destination: "web".to_owned(),
+            ignored: ignored.iter().map(|part| (*part).to_owned()).collect(),
+        }
+    }
+
+    #[track_caller]
+    fn says(reading: Reading, note: Option<&str>, asides: [Option<&str>; 2]) {
+        let view = View {
+            reading: &reading,
+            ..view(2, "typed", false)
+        };
+        assert_eq!(super::note(&view).as_deref(), note);
+        let got = [aside(&view, None), aside(&view, Some("web-2"))];
+        assert_eq!(got.each_ref().map(Option::as_deref), asides);
+    }
+
+    #[test]
+    fn the_note_says_how_the_hosts_were_found_and_what_is_ignored() {
+        says(Reading::Typed, None, [None, Some("web-2")]);
+        says(
+            Reading::Pasted(command(&[])),
+            Some("Hosts for \"web\" in the ssh command"),
+            [None, Some("web-2")],
+        );
+        says(
+            Reading::Pasted(command(&["-p 22", "user bob"])),
+            Some("Ignoring -p 22, user bob from the ssh command"),
+            [
+                Some("ignoring -p 22, user bob"),
+                Some("web-2, ignoring -p 22, user bob"),
+            ],
+        );
+        says(
+            Reading::Near(None),
+            Some("Near names: no host matches \"typed\""),
+            [Some("2 near"), Some("near web-2")],
+        );
+        says(
+            Reading::Near(Some(command(&["-v"]))),
+            Some("Near names: no host matches \"web\" \u{b7} ignoring -v"),
+            [Some("2 near, ignoring -v"), Some("near web-2, ignoring -v")],
+        );
+    }
+
+    #[test]
+    fn near_names_are_counted_as_near_and_keep_the_suggested_command() {
+        let view = View {
+            reading: &Reading::Near(None),
+            suggestion: Some("keyway list"),
+            ..view(1, "lsx", false)
+        };
+        assert_eq!(counter(&view), "1 near");
+        assert_eq!(
+            note(&view).as_deref(),
+            Some("Near names: no host matches \"lsx\" \u{b7} did you mean keyway list?")
+        );
     }
 }

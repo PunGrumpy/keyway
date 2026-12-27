@@ -1,4 +1,4 @@
-use keyway_core::{Entry, Host, Picker, Slot};
+use keyway_core::{Entry, Host, Picker, Slot, aside};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 
@@ -6,7 +6,7 @@ use super::help::help;
 use super::panel::{border, rule};
 use super::plan::{Plan, Space, plan};
 use super::style::Theme;
-use super::table::{HostTable, hint_row, prompt_row};
+use super::table::{HostTable, hint_row, note_row, prompt_row};
 use crate::ColorConfig;
 
 #[derive(Debug)]
@@ -45,7 +45,7 @@ impl Screen {
         } else {
             outer
         };
-        let [prompt, _gap, list_area, help_area, rule_area, hint_area] = Layout::vertical([
+        let [prompt, gap, list_area, help_area, rule_area, hint_area] = Layout::vertical([
             Constraint::Length(1),
             Constraint::Length(u16::from(plan.gap)),
             Constraint::Length(plan.list),
@@ -66,7 +66,12 @@ impl Screen {
             .selected()
             .filter(|_| view.rows.is_empty())
             .map(Host::as_str);
-        prompt_row(frame, prompt, &view, self.theme, unseen);
+        let aside = match (unseen, plan.gap) {
+            (None, true) => None,
+            (host, _) => aside(&view, host),
+        };
+        prompt_row(frame, prompt, &view, self.theme, aside.as_deref());
+        note_row(frame, gap, &view, self.theme);
         self.table.list(frame, list_area, &view, self.theme);
         if let Some(page) = view.help_page {
             help(frame, help_area, self.theme, page);
@@ -89,7 +94,7 @@ mod tests {
         Block, bold, cell, dim, is_bar, is_bar_match, is_fail, is_field, is_keycap, is_match,
         is_muted, is_muted_match, is_placeholder, is_plain, is_stroke, is_typed, ready,
         recently_used, recently_what, render, render_panel, reversed, screen_cell, screen_lines,
-        setup, setup_colored, setup_with, shown, styles, terminal,
+        setup, setup_colored, setup_lenient, setup_with, shown, styles, terminal,
     };
 
     /// A footer's keys, as the tests spell them: the caps of the widest rung.
@@ -594,6 +599,17 @@ mod tests {
             Some(narrowed.iter().map(String::as_str).collect()),
             "a query"
         );
+
+        for (query, command) in [
+            (TYPO, "~/work $ keyway newstg-consul9"),
+            (COMMAND, "~/work $ keyway 'ssh -p 22 deploy@lab-a uptime'"),
+        ] {
+            let (screen, mut picker) = setup_lenient("ui", query);
+            let drawn = render_panel(&mut terminal(80, 24), &screen, &mut picker, &ready());
+            let shown = sample(&text, command);
+            let drawn = drawn.iter().map(String::as_str).collect();
+            assert_eq!(shown, Some(drawn), "{command}");
+        }
 
         let (screen, mut picker) = setup_with("ui", "", &recently_used());
         let recent = render_panel(&mut terminal(80, 24), &screen, &mut picker, &ready());
@@ -1224,6 +1240,38 @@ mod tests {
         picker.handle(Key::Char('z'));
         let lines = render(&mut wide, &screen, &mut picker, &ready());
         assert_eq!(lines[2], "  No host matches \"lsxz\"");
+    }
+
+    const TYPO: &str = "newstg-consul9";
+    const COMMAND: &str = "ssh -p 22 deploy@lab-a uptime";
+
+    #[test_case(TYPO, "near"; "a typo")]
+    #[test_case(COMMAND, "pasted"; "a pasted command")]
+    fn a_fallback_is_named_between_the_prompt_and_the_hosts(query: &str, name: &str) {
+        for (cols, rows) in [(80, 24), (36, 10), (80, 10), (60, 1)] {
+            let (screen, mut picker) = setup_lenient("ui", query);
+            let mut terminal = terminal(cols, rows);
+            render(&mut terminal, &screen, &mut picker, &ready());
+            assert_snapshot!(format!("{name}_{cols}x{rows}"), shown(&terminal));
+        }
+    }
+
+    #[test]
+    fn the_note_is_plain_text_and_moves_no_host() {
+        let (screen, mut picker) = setup_lenient("ui", "newstg-consul");
+        let mut terminal = terminal(80, 24);
+        let matched = render(&mut terminal, &screen, &mut picker, &ready());
+        assert_eq!(matched[1], "", "nothing to say about a match");
+        picker.handle(Key::Char('9'));
+        let near = render(&mut terminal, &screen, &mut picker, &ready());
+        assert_eq!(near[1], "  Near names: no host matches \"newstg-consul9\"");
+        assert!((2..46).all(|x| is_plain(&cell(&terminal, x, 1))));
+        let hosts = |lines: &[String]| {
+            let rows = lines.iter().map(|line| line.starts_with("  newstg-consul"));
+            rows.collect::<Vec<bool>>()
+        };
+        assert_eq!(hosts(&near), hosts(&matched), "the hosts keep their rows");
+        assert!(near[0].ends_with("2 near"), "{near:#?}");
     }
 
     #[test]

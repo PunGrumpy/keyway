@@ -1,0 +1,5 @@
+---
+source: crates/keyway/tests/fallback_test.rs
+expression: stderr(&out)
+---
+{"status":"action_required","reason":"no_match","message":"no host matches \"newstg-consl1\"","fix":"did you mean `keyway newstg-consul1`?"}
