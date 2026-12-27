@@ -48,6 +48,9 @@ Compare the count with the hosts you expect, and check `keyway ls <name>`. Then 
   below.
 - The name is a pattern. `Host *.corp` and `Host !web` are not hosts, so they are skipped; list
   a literal name on the `Host` line to get a row.
+- A pattern on the same line excludes the name: `Host web-1 !web*` never applies to `web-1`.
+- The `Include` is inside a `Host` block, so ssh reads that file only for that host. Move the
+  `Include` above the first `Host`.
 - The file is hidden. Like ssh, an `Include` with a wildcard skips files that start with a dot.
 - The name already has a row. A second `Host web` line adds nothing.
 
@@ -71,6 +74,18 @@ on stderr. Only the file or pattern it names is lost; the rest of the config is 
 
 A `%` token other than `%d` and `%%` depends on the host, so keyway cannot expand it. ssh itself
 stops at 16 levels of `Include`.
+
+## A `Host` name that ssh does not use
+
+The host is listed, but ssh ignores its settings or refuses to connect:
+
+```text
+[warn] include: Host ops@web: ssh looks up web instead, so the settings under this name are not used; name it web, and set User and Port under it
+[warn] include: Host we$b: OpenSSH 9.6 and later refuse a host name with $ in it; give it another name
+```
+
+The other commands print the same text as a `! …` line on stderr, once for each name.
+The page on [Configuration](configuration.md#config-conventions) lists the characters ssh refuses.
 
 ## `ssh -G` fails or is slow
 
@@ -177,7 +192,8 @@ The picker lists hosts in the order of the config and has no LAST column. Look f
   cannot be written. Make it writable, or point `XDG_STATE_HOME` at a directory you own.
 - `XDG_STATE_HOME` is empty or relative. Only an absolute path counts. Otherwise the history is in
   `~/.local/state/keyway/history`.
-- `history` is a link to `/dev/null`, which keeps nothing. Remove the link to start again.
+- `history` is a link to `/dev/null`, which keeps nothing, or it is a FIFO or a socket. Remove it to
+  start again.
 - The host was renamed and its old name is no longer on the `Host` line.
 - You typed a query. Last use only orders hosts that match equally well, so a better match stays
   above a host you used more recently.

@@ -4,7 +4,7 @@ use std::fmt;
 use std::fs;
 use std::io;
 use std::mem;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use crate::label;
 
@@ -13,7 +13,8 @@ const MAX_DEPTH: usize = 16;
 
 /// A literal `Host` token: the alias you type, and the only thing keyway ever passes to `ssh`.
 ///
-/// Invariant: non-empty, no whitespace, no `*` or `?`, not negated with `!`. Only the config
+/// Invariant: non-empty, no whitespace, no `*` or `?`, not negated with `!`, nothing [`printable`]
+/// would change and no U+FFFD, which stands for bytes that were not UTF-8. Only the config
 /// walker builds one, so free text such as the query can never reach `ssh -G` (which "resolves"
 /// any string to defaults and exits 0) or `exec`.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -45,7 +46,7 @@ pub struct Loaded {
     /// Rows in ssh's read order: lines in file order, each `Include` expanded in place, glob
     /// matches in byte order (`10.conf` before `9.conf`). No two rows have the same name.
     pub entries: Vec<Entry>,
-    /// What cost rows without stopping the run.
+    /// What cost rows, or names a host ssh will not reach by that name, without stopping the run.
     pub warnings: Vec<Warning>,
     /// How many files an `Include` led to and were read; the root file is not counted.
     pub included: usize,
@@ -68,6 +69,13 @@ pub enum Warning {
     Cycle { path: PathBuf },
     #[error("Include {}: skipped, {}", printable(.arg), printable(.reason))]
     BadInclude { arg: String, reason: String },
+    /// A name ssh does not use as written. Its row stays, and it is still what `ssh` is given.
+    #[error("Host {name}: {reason}; {fix}")]
+    BadHost {
+        name: Host,
+        reason: String,
+        fix: String,
+    },
 }
 
 pub fn config_path(home: &Path) -> PathBuf {
@@ -97,7 +105,9 @@ impl Host {
         let literal = !token.is_empty()
             && !token.starts_with('!')
             && !token.contains(['*', '?'])
-            && !token.contains(|c: char| c.is_whitespace() || c.is_control());
+            && !token.contains(|c: char| {
+                c.is_whitespace() || c == char::REPLACEMENT_CHARACTER || hides(c)
+            });
         literal.then(|| Host(token.to_owned()))
     }
 }
@@ -108,12 +118,25 @@ impl fmt::Display for Host {
     }
 }
 
+/// An `Include` inside a `Host` block. ssh applies the files it names only to the hosts that block
+/// matches.
+struct Scope {
+    block: Vec<String>,
+    include: String,
+    warned: bool,
+}
+
 struct Walk<'a> {
     home: &'a Path,
     var: &'a dyn Fn(&str) -> Option<OsString>,
     seen: HashSet<String>,
     rows: HashSet<String>,
+    bad: HashSet<Host>,
     chain: Vec<PathBuf>,
+    /// Files whose Includes lead back to an open file or too deep. ssh refuses such a config
+    /// whole, so each is read once: files that all include each other have factorially many paths.
+    looping: HashSet<PathBuf>,
+    scopes: Vec<Scope>,
     out: Loaded,
 }
 
@@ -124,7 +147,10 @@ impl<'a> Walk<'a> {
             var,
             seen: HashSet::new(),
             rows: HashSet::new(),
+            bad: HashSet::new(),
             chain: Vec::new(),
+            looping: HashSet::new(),
+            scopes: Vec::new(),
             out: Loaded {
                 entries: Vec::new(),
                 warnings: Vec::new(),
@@ -146,12 +172,17 @@ impl<'a> Walk<'a> {
     fn included(&mut self, path: &Path, depth: usize) {
         if depth > MAX_DEPTH {
             let path = path.to_path_buf();
+            self.looping.extend(self.chain.iter().cloned());
             self.out.warnings.push(Warning::TooDeep { path });
             return;
         }
         if self.chain.iter().any(|open| open == path) {
             let path = path.to_path_buf();
+            self.looping.extend(self.chain.iter().cloned());
             self.out.warnings.push(Warning::Cycle { path });
+            return;
+        }
+        if self.looping.contains(path) {
             return;
         }
         let text = match read(path) {
@@ -181,6 +212,7 @@ impl<'a> Walk<'a> {
         let mut in_heading_block = false;
         // The row this file's current `Host` block added, if it added one.
         let mut row = None;
+        let mut block = None;
         for line in text.lines() {
             if line.trim().is_empty() {
                 (what, heading, after_blank) = ("", "", true);
@@ -199,10 +231,20 @@ impl<'a> Walk<'a> {
                     continue;
                 }
                 Line::Include(args) => {
+                    let scope = block.clone().map(|block| Scope {
+                        block,
+                        include: args.join(" "),
+                        warned: false,
+                    });
+                    let scoped = scope.is_some();
+                    self.scopes.extend(scope);
                     for arg in &args {
                         for file in self.expand(arg) {
                             self.included(&file, depth + 1);
                         }
+                    }
+                    if scoped {
+                        self.scopes.pop();
                     }
                 }
                 Line::Host(tokens) => {
@@ -212,8 +254,9 @@ impl<'a> Walk<'a> {
                         heading = "";
                     }
                     row = self.host(&tokens, what, env);
+                    block = Some(tokens);
                 }
-                Line::Match => row = None,
+                Line::Match => (row, block) = (None, None),
                 Line::HostName(value) => {
                     if let Some(entry) = row.and_then(|row| self.out.entries.get_mut(row)) {
                         entry.hostname.get_or_insert(value);
@@ -242,11 +285,7 @@ impl<'a> Walk<'a> {
         let Some(pattern) = self.pattern(arg) else {
             return Vec::new();
         };
-        let options = glob::MatchOptions {
-            require_literal_leading_dot: true,
-            ..glob::MatchOptions::new()
-        };
-        let paths = match glob::glob_with(&pattern, options) {
+        let paths = match glob::glob(&pattern) {
             Ok(paths) => paths,
             Err(error) => {
                 let (arg, reason) = (arg.to_owned(), error.to_string());
@@ -254,10 +293,10 @@ impl<'a> Walk<'a> {
                 return Vec::new();
             }
         };
-        let mut files = Vec::new();
+        let mut files: Vec<PathBuf> = Vec::new();
         for found in paths {
             match found {
-                Ok(path) if path.is_file() => files.push(path),
+                Ok(path) if path.is_file() && !is_hidden(&pattern, &path) => files.push(path),
                 Ok(_) => {}
                 Err(error) => {
                     let path = error.path().to_path_buf();
@@ -266,6 +305,8 @@ impl<'a> Walk<'a> {
                 }
             }
         }
+        // ssh sorts whole paths, so `a-b/x` comes before `a/x`; glob sorts one directory at a time.
+        files.sort_by(|a, b| a.as_os_str().cmp(b.as_os_str()));
         files
     }
 
@@ -301,10 +342,17 @@ impl<'a> Walk<'a> {
                 };
                 pattern.push_str(&value.to_string_lossy());
                 rest = after;
+            } else if let Some(escaped) = rest.strip_prefix('\\').and_then(|r| r.chars().next()) {
+                pattern.push_str(&glob::Pattern::escape(escaped.encode_utf8(&mut [0; 4])));
+                rest = &rest[1 + escaped.len_utf8()..];
             } else {
                 pattern.push(c);
                 rest = &rest[c.len_utf8()..];
             }
+        }
+        // To ssh `**` is `*`; to glob it crosses directories, or is an error.
+        while pattern.contains("**") {
+            pattern = pattern.replace("**", "*");
         }
         if pattern.starts_with('/') {
             Some(pattern)
@@ -319,12 +367,62 @@ impl<'a> Walk<'a> {
         None
     }
 
+    fn in_scope(&mut self, name: &Host) -> bool {
+        let closed = self
+            .scopes
+            .iter_mut()
+            .find(|scope| !applies(&scope.block, name.as_str()));
+        let Some(scope) = closed else {
+            return true;
+        };
+        if !mem::replace(&mut scope.warned, true) {
+            let arg = scope.include.clone();
+            let reason = format!(
+                "ssh reads it only for the Host line above it, so {name} never matches; move it above the first Host"
+            );
+            self.out.warnings.push(Warning::BadInclude { arg, reason });
+        }
+        false
+    }
+
+    fn judge(&mut self, name: &Host, tokens: &[String]) {
+        let rename = || "give it another name".to_owned();
+        let (reason, fix) = match looked_up(name.as_str()) {
+            None => ("ssh finds no host to connect to in it".to_owned(), rename()),
+            Some(host) => {
+                if let Some(reason) = refused(host) {
+                    (reason, rename())
+                } else if host == name.as_str()
+                    || applies(tokens, host) && self.scopes.iter().all(|s| applies(&s.block, host))
+                {
+                    return;
+                } else {
+                    (
+                        format!(
+                            "ssh looks up {host} instead, so the settings under this name are not used"
+                        ),
+                        format!("name it {host}, and set User and Port under it"),
+                    )
+                }
+            }
+        };
+        if self.bad.insert(name.clone()) {
+            let name = name.clone();
+            let warning = Warning::BadHost { name, reason, fix };
+            self.out.warnings.push(warning);
+        }
+    }
+
     /// The index of the row this `Host` line adds. The row is named after the line's first
     /// literal no earlier line used, or else its first literal if no row has that name yet, so a
     /// name an earlier line kept only as an alias still gets its own row. `None` when neither
     /// holds.
     fn host(&mut self, tokens: &[String], what: &str, env: &str) -> Option<usize> {
-        let literals: Vec<Host> = tokens.iter().filter_map(|t| Host::literal(t)).collect();
+        let mut literals: Vec<Host> = tokens.iter().filter_map(|t| Host::literal(t)).collect();
+        literals.retain(|name| applies(tokens, name.as_str()) && self.in_scope(name));
+        for name in &literals {
+            self.judge(name, tokens);
+        }
         let host = literals
             .iter()
             .find(|literal| !self.seen.contains(literal.as_str()))
@@ -355,6 +453,111 @@ impl<'a> Walk<'a> {
     }
 }
 
+/// The host name ssh takes from its destination argument, which is what it compares with `Host`
+/// lines: the part after the last `@`, or the host of an `ssh://` URI. `None` when there is none.
+/// A port that is not a number may be the name of a service, so it is let through.
+fn looked_up(name: &str) -> Option<&str> {
+    let host = if let Some(uri) = name.strip_prefix("ssh://") {
+        let address = match uri.split_once('@') {
+            Some((user, _)) if user.is_empty() || user.starts_with(';') => return None,
+            Some((_, address)) => address,
+            None => uri,
+        };
+        let end = address.find([':', '/']).unwrap_or(address.len());
+        let (host, rest) = address.split_at(end);
+        let (port, path) = match rest.strip_prefix(':') {
+            Some(rest) => rest.split_once('/').map_or((rest, ""), |(port, path)| {
+                // `a2port` turns an empty port away only when a slash follows it.
+                (if port.is_empty() { "0" } else { port }, path)
+            }),
+            None => ("", rest.strip_prefix('/').unwrap_or_default()),
+        };
+        let is_number = !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit());
+        let is_no_port = is_number && !port.parse::<u16>().is_ok_and(|port| port > 0);
+        if is_no_port || !path.is_empty() || !is_domain(host) {
+            return None;
+        }
+        host.strip_suffix('.').unwrap_or(host)
+    } else {
+        match name.rsplit_once('@') {
+            Some(("", _)) => return None,
+            Some((_, host)) => host,
+            None => name,
+        }
+    };
+    (!host.is_empty()).then_some(host)
+}
+
+/// OpenSSH's `valid_domain`, which only the host of a URI has to pass.
+fn is_domain(host: &str) -> bool {
+    host.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        && !host.contains("..")
+        && host
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+}
+
+/// Why ssh refuses `host`, by OpenSSH's `valid_hostname`. 9.6 brought the check, and 10.0 added the
+/// comma. It also refuses spaces and control characters, which no [`Host`] has.
+fn refused(host: &str) -> Option<String> {
+    if host.starts_with('-') {
+        return Some("OpenSSH 9.6 and later refuse a host name that starts with -".to_owned());
+    }
+    let (since, c) = match host.chars().find(|&c| "'`\"$\\;&<>|(){}".contains(c)) {
+        Some(c) => ("9.6", c),
+        None => ("10.0", host.chars().find(|&c| c == ',')?),
+    };
+    Some(format!(
+        "OpenSSH {since} and later refuse a host name with {c} in it"
+    ))
+}
+
+/// Whether a wildcard in `pattern` matched a leading dot, which ssh asks to be written out. glob's
+/// own `require_literal_leading_dot` also hides the files of a pattern that does write it, as in
+/// `.work*`, and panics on a file name that is not UTF-8.
+fn is_hidden(pattern: &str, path: &Path) -> bool {
+    let starts = |part: Component<'_>| part.as_os_str().as_encoded_bytes().starts_with(b".");
+    let pattern = Path::new(pattern).components();
+    pattern
+        .zip(path.components())
+        .any(|(wanted, found)| starts(found) && !starts(wanted))
+}
+
+fn applies(tokens: &[String], name: &str) -> bool {
+    let mut applies = false;
+    for token in tokens {
+        match token.strip_prefix('!') {
+            Some(negated) if matches(negated.as_bytes(), name.as_bytes()) => return false,
+            Some(_) => {}
+            None => applies |= matches(token.as_bytes(), name.as_bytes()),
+        }
+    }
+    applies
+}
+
+/// ssh's pattern match, byte by byte: `*` is any run, `?` any one byte.
+fn matches(pattern: &[u8], name: &[u8]) -> bool {
+    let (mut p, mut n) = (0, 0);
+    let mut star = None;
+    while n < name.len() {
+        match pattern.get(p) {
+            Some(b'*') => {
+                p += 1;
+                star = Some((p, n));
+            }
+            Some(&c) if c == b'?' || c == name[n] => (p, n) = (p + 1, n + 1),
+            _ => match star {
+                Some((after, from)) => {
+                    star = Some((after, from + 1));
+                    (p, n) = (after, from + 1);
+                }
+                None => return false,
+            },
+        }
+    }
+    pattern[p..].iter().all(|&c| c == b'*')
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum Line<'a> {
     Comment(&'a str),
@@ -367,17 +570,26 @@ enum Line<'a> {
     Other,
 }
 
+/// What separates words to ssh. Other Unicode spaces are part of a word.
+const BLANK: [char; 3] = [' ', '\t', '\r'];
+
 fn classify(line: &str) -> Line<'_> {
-    let line = line.trim();
-    if let Some(comment) = line.strip_prefix('#') {
+    if let Some(comment) = line.trim().strip_prefix('#') {
         return Line::Comment(comment.trim_start_matches(' '));
     }
-    let (keyword, rest) = line.split_at(
-        line.find(|c: char| c.is_whitespace() || c == '=')
-            .unwrap_or(line.len()),
-    );
-    let rest = rest.trim_start();
-    let rest = rest.strip_prefix('=').unwrap_or(rest).trim_start();
+    let line = line
+        .trim_end_matches(|c| BLANK.contains(&c) || c == '\u{c}')
+        .trim_start_matches(BLANK);
+    let quoted = line.strip_prefix('"').and_then(|rest| rest.split_once('"'));
+    let (keyword, rest) = if let Some((keyword, rest)) = quoted {
+        (keyword, rest.trim_start_matches(BLANK))
+    } else {
+        let end = line.find(|c| BLANK.contains(&c) || c == '=');
+        let (keyword, rest) = line.split_at(end.unwrap_or(line.len()));
+        let rest = rest.trim_start_matches(BLANK);
+        let rest = rest.strip_prefix('=').unwrap_or(rest);
+        (keyword, rest.trim_start_matches(BLANK))
+    };
     if keyword.eq_ignore_ascii_case("host") {
         Line::Host(arguments(rest))
     } else if keyword.eq_ignore_ascii_case("include") {
@@ -404,29 +616,35 @@ fn classify(line: &str) -> Line<'_> {
     }
 }
 
+/// Splits as ssh does: `"` and `'` group, and `\` escapes a quote, a backslash or, outside quotes, a
+/// space.
 fn arguments(text: &str) -> Vec<String> {
     let mut args = Vec::new();
     let mut token = String::new();
     let mut begun = false;
-    let mut quoted = false;
-    for c in text.chars() {
+    let mut quote = None;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
         match c {
-            '"' => {
-                quoted = !quoted;
-                begun = true;
-            }
-            '#' if !quoted && !begun => break,
-            c if c.is_whitespace() && !quoted => {
+            '#' if !begun => break,
+            ' ' | '\t' if quote.is_none() => {
                 if begun {
-                    args.push(std::mem::take(&mut token));
+                    args.push(mem::take(&mut token));
                     begun = false;
                 }
+                continue;
             }
-            c => {
-                token.push(c);
-                begun = true;
+            '"' | '\'' if quote.is_none() => quote = Some(c),
+            c if quote == Some(c) => quote = None,
+            '\\' => {
+                let escaped = chars.next_if(|&next| {
+                    matches!(next, '"' | '\'' | '\\') || (next == ' ' && quote.is_none())
+                });
+                token.push(escaped.unwrap_or(c));
             }
+            c => token.push(c),
         }
+        begun = true;
     }
     if begun {
         args.push(token);
@@ -450,6 +668,7 @@ fn hides(c: char) -> bool {
         || matches!(
             c,
             '\u{200b}'
+                | '\u{61c}'
                 | '\u{200e}'
                 | '\u{200f}'
                 | '\u{2028}'
@@ -928,5 +1147,35 @@ mod tests {
         fs::write(&path, b"\xef\xbb\xbf# a\xff b\n").unwrap();
         assert_eq!(read(&path).unwrap(), "# a\u{fffd} b\n");
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_host_is_always_safe_to_print_and_to_pass_on() {
+        for c in '\0'..=char::MAX {
+            if let Some(host) = Host::literal(&format!("a{c}b")) {
+                assert_eq!(
+                    printable(host.as_str()),
+                    host.as_str(),
+                    "U+{:04X}",
+                    u32::from(c)
+                );
+                assert!(
+                    !c.is_whitespace() && !c.is_control(),
+                    "U+{:04X}",
+                    u32::from(c)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn no_bidi_control_is_printable() {
+        let controls = ['\u{61c}', '\u{200e}', '\u{200f}']
+            .into_iter()
+            .chain('\u{202a}'..='\u{202e}')
+            .chain('\u{2066}'..='\u{2069}');
+        for c in controls {
+            assert_eq!(printable(&c.to_string()), " ", "U+{:04X}", u32::from(c));
+        }
     }
 }

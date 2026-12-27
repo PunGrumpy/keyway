@@ -18,4 +18,5 @@ nucleo-matcher = { workspace = true }
 thiserror = { workspace = true }
 
 [dev-dependencies]
+nix = { workspace = true, features = ["fs"] }
 test-case = { workspace = true }

@@ -83,6 +83,7 @@ impl WarningView {
             Warning::TooDeep { path } => ("too_deep", Some(path)),
             Warning::Cycle { path } => ("cycle", Some(path)),
             Warning::BadInclude { .. } => ("bad_include", None),
+            Warning::BadHost { .. } => ("bad_host", None),
         };
         WarningView {
             kind,
@@ -338,6 +339,11 @@ mod tests {
             Warning::BadInclude {
                 arg: "${X}".to_owned(),
                 reason: "${X} is not set".to_owned(),
+            },
+            Warning::BadHost {
+                name: entries().remove(0).host,
+                reason: "ssh finds no host to connect to in it".to_owned(),
+                fix: "give it another name".to_owned(),
             },
         ];
         let mut coded: Vec<&str> = warnings.iter().map(|w| WarningView::of(w).kind).collect();
