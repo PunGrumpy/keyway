@@ -208,25 +208,30 @@ def on_terminal(argv, env, home, case, seconds):
     lead, follow = os.openpty()
     fcntl.ioctl(follow, termios.TIOCSWINSZ, struct.pack("HHHH", 24, case.tty, 0, 0))
     before = settings(lead)
-    child = subprocess.Popen(
-        argv, env=env, cwd=home, stdin=follow, stdout=follow if case.stdout_tty else subprocess.PIPE,
-        stderr=follow if case.stderr_tty else subprocess.PIPE,
-        start_new_session=True, preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0),
-    )
+    said, say = os.pipe()
+    ends = {name: os.pipe() for name in ("stdout", "stderr") if not getattr(case, f"{name}_tty")}
+    shell = os.fork()
+    if shell == 0:
+        try:
+            for fd in (lead, said, *(reader for reader, _ in ends.values())):
+                os.close(fd)
+            wait_as_a_shell(argv, env, home, follow, say, {name: writer for name, (_, writer) in ends.items()})
+        finally:
+            os._exit(1)
     # With no other copy of the follower open, the lead says when all output has come.
-    os.close(follow)
-    got = {lead: b""}
-    names = {}
-    for name in ("stdout", "stderr"):
-        if pipe := getattr(child, name):
-            names[name] = pipe.fileno()
-            got[pipe.fileno()] = b""
+    for fd in (follow, say, *(writer for _, writer in ends.values())):
+        os.close(fd)
+    pid = struct.unpack("i", os.read(said, 4))[0]
+    names = {name: reader for name, (reader, _) in ends.items()}
+    got = {lead: b"", **{fd: b"" for fd in names.values()}}
     waiting, until, status = set(got), time.monotonic() + seconds, None
     while waiting:
         ready = select.select(list(waiting), [], [], max(until - time.monotonic(), 0))[0]
         if not ready:
-            status = "timed out" if child.poll() is None else "left a process at the terminal"
-            child.kill()
+            ended = select.select([said], [], [], 0)[0]
+            status = "left a process at the terminal" if ended else "timed out"
+            for each in (shell,) if ended else (pid, shell):
+                os.kill(each, signal.SIGKILL)
             break
         for fd in ready:
             try:
@@ -236,19 +241,32 @@ def on_terminal(argv, env, home, case, seconds):
             got[fd] += chunk
             if not chunk:
                 waiting.remove(fd)
-    code = child.wait()
+    code = status or struct.unpack("i", os.read(said, 4))[0]
+    os.waitpid(shell, 0)
     # The follower cannot be asked: macOS takes it away with the session's leader.
     restored = settings(lead) == before
     # A write longer than the terminal's buffer can come out with a CR twice before a newline, in one
     # run of the same binary and not in the next: that is the terminal's doing.
     text = {fd: re.sub(rb"\r+\n", b"\r\n", chunk) if fd == lead else chunk for fd, chunk in got.items()}
-    for pipe in (child.stdout, child.stderr):
-        if pipe:
-            pipe.close()
-    os.close(lead)
+    for fd in (said, *got):
+        os.close(fd)
     out = text[names.get("stdout", lead)]
     err = text[names["stderr"]] if "stderr" in names else b"" if case.stdout_tty else text[lead]
-    return Result(code if status is None else status, out, err, child.pid, restored=restored)
+    return Result(code, out, err, pid, restored=restored)
+
+
+def wait_as_a_shell(argv, env, home, follow, say, streams):
+    """Leads the session, and ends when the output has been read: macOS 15 throws away what is still
+    in a terminal when its session's leader ends."""
+    os.login_tty(follow)
+    child = subprocess.Popen(argv, env=env, cwd=home, **streams)
+    for fd in streams.values():
+        os.close(fd)
+    os.write(say, struct.pack("i", child.pid))
+    code = child.wait()
+    termios.tcdrain(0)
+    os.write(say, struct.pack("i", code))
+    os._exit(0)
 
 
 def settings(fd):
