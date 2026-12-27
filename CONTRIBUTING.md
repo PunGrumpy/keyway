@@ -60,6 +60,11 @@ a failure stops the push. Without `make setup`, run `make quality` yourself befo
 hook does not run `make web`: run it when you change `apps`, `scripts` or the root JS/TS/JSON
 config.
 
+Some suites play random input and print the seed of a failure. `KEYWAY_BOTS=10000 cargo test -p
+keyway-ui bots` plays that many picker sessions and `KEYWAY_BOT=<seed>` replays one. For the sessions on a real
+terminal in `bots_test.rs` the names are `KEYWAY_SESSIONS` and `KEYWAY_SESSION`. The suites in `keyway-core` take
+`KEYWAY_TEST_CASES` and `KEYWAY_TEST_SEED`.
+
 Tests read `crates/*/tests/fixtures`, never your `~/.ssh`, and put a fake `ssh` first on `PATH`.
 Help text, usage errors and rendered frames are [insta](https://insta.rs) snapshots. After a
 change, run `INSTA_UPDATE=always cargo test` and read the `.snap` diffs before you commit.

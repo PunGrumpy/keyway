@@ -1,5 +1,10 @@
 mod app;
+#[cfg(test)]
+mod bots;
+#[cfg(test)]
+mod glass;
 mod help;
+mod ink;
 mod input;
 mod panel;
 mod plan;

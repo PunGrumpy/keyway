@@ -1,5 +1,7 @@
-use keyway_core::{Entry, Row, Run};
-use ratatui::text::Line;
+use keyway_core::{Entry, Row, Run, printable};
+use ratatui::buffer::CellWidth;
+use ratatui::style::Style;
+use ratatui::text::Span;
 
 const CUT: &str = "…";
 
@@ -54,8 +56,78 @@ pub(crate) fn width(text: &str) -> u16 {
     u16::try_from(columns(text)).unwrap_or(u16::MAX)
 }
 
+/// The cells ratatui draws `text` in: a cell or two for each cluster of characters, which is not
+/// what `Line::width` says of an Arabic lam-alef or a halfwidth katakana sound mark.
 pub(crate) fn columns(text: &str) -> usize {
-    Line::from(text).width()
+    if text.bytes().all(|byte| matches!(byte, b' '..=b'~')) {
+        return text.len();
+    }
+    clusters(text).map(|(_, cells)| cells).sum()
+}
+
+fn clusters(text: &str) -> impl Iterator<Item = (String, usize)> {
+    let span = Span::raw(text);
+    let clusters: Vec<_> = span
+        .styled_graphemes(Style::default())
+        .map(|cluster| {
+            let cells = usize::from(cluster.symbol.cell_width());
+            (cluster.symbol.to_owned(), cells)
+        })
+        .collect();
+    clusters.into_iter()
+}
+
+/// `text` for the picker's screen: [`printable`], without the emoji variation selector. Terminals
+/// disagree on whether `⚠` with it is one column or two, and in those that say two ratatui draws
+/// the rest of the line a column off.
+pub(crate) fn drawable(text: &str) -> String {
+    printable(text).replace('\u{fe0f}', "")
+}
+
+pub(crate) fn drawable_runs(runs: &[Run]) -> Vec<(String, bool)> {
+    let text: String = runs.iter().map(|run| run.text).collect();
+    let mut ends = runs.iter().scan(0, |end, run| {
+        *end += drawable(run.text).len();
+        Some((*end, run.matched))
+    });
+    let mut run = ends.next();
+    let mut at = 0;
+    let mut out: Vec<(String, bool)> = Vec::new();
+    for (cluster, _) in clusters(&drawable(&text)) {
+        let end = at + cluster.len();
+        let mut matched = false;
+        while let Some((run_end, run_matched)) = run {
+            matched |= run_matched && at < run_end;
+            if run_end > end {
+                break;
+            }
+            at = run_end;
+            run = ends.next();
+            if run_end == end {
+                break;
+            }
+        }
+        at = end;
+        match out.last_mut() {
+            Some((text, same)) if *same == matched => text.push_str(&cluster),
+            _ => out.push((cluster, matched)),
+        }
+    }
+    out
+}
+
+pub(crate) fn tail(text: &str, room: usize) -> &str {
+    let clusters: Vec<_> = clusters(text).collect();
+    let mut from = text.len();
+    let mut used = 0;
+    for (cluster, cells) in clusters.iter().rev() {
+        used += cells;
+        if used > room {
+            break;
+        }
+        from -= cluster.len();
+    }
+    &text[from..]
 }
 
 pub(crate) fn run_columns(runs: &[Run]) -> usize {
@@ -129,9 +201,10 @@ pub(crate) fn fit_parts<'a, T: Copy>(
     let mut kept = Vec::new();
     let mut used = 0;
     'parts: for &(text, tag) in parts {
-        for (start, c) in text.char_indices() {
-            let end = start + c.len_utf8();
-            let cells = columns(&text[start..end]);
+        let mut end = 0;
+        for (cluster, cells) in clusters(text) {
+            let start = end;
+            end += cluster.len();
             if used + cells > budget {
                 if start > 0 {
                     kept.push((&text[..start], tag));

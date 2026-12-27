@@ -83,12 +83,28 @@ pub struct Frame {
     pub cursor: (u16, u16),
     pub alternate: bool,
     pub cursor_hidden: bool,
+    #[allow(
+        dead_code,
+        reason = "each test file compiles this module and not all read the bar"
+    )]
+    pub bar: Option<String>,
 }
 
 impl Frame {
     fn of(parser: &vt100::Parser) -> Frame {
         let screen = parser.screen();
-        let (_, cols) = screen.size();
+        let (height, cols) = screen.size();
+        let barred = |row, col| screen.cell(row, col).filter(|cell| cell.inverse());
+        let bar = (0..height).find_map(|row| {
+            let text: String = (0..cols)
+                .filter_map(|col| barred(row, col))
+                .map(|cell| match cell.contents() {
+                    "" => " ",
+                    text => text,
+                })
+                .collect();
+            (!text.is_empty()).then(|| text.trim().to_owned())
+        });
         Frame {
             rows: screen
                 .rows(0, cols)
@@ -97,6 +113,7 @@ impl Frame {
             cursor: screen.cursor_position(),
             alternate: screen.alternate_screen(),
             cursor_hidden: screen.hide_cursor(),
+            bar,
         }
     }
 

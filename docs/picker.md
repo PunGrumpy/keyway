@@ -242,7 +242,8 @@ border goes and every row is the picker's. Then the blank row under the prompt g
 and the footer outlasts every host but one. Past 110 columns a wider terminal only has wider
 margins; a narrower one gives the panel
 its width and cuts lines instead. A panel with no room for the selected host shows its name at
-the right of the prompt row, so Enter is never blind. A resize clears the screen and draws it
-again.
+the right of the prompt row, cut with `…` when it does not fit, so Enter is never blind. A resize
+clears the screen and draws it again; back at the old size, the list shows the hosts it showed
+before.
 
 There is no animation or fade, by design. Each key press is one redraw.

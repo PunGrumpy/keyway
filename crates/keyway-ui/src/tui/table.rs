@@ -2,11 +2,11 @@ use keyway_core::{Entry, HINT_GAP, Hint, Row, Run, Slot, View, counter, hint, sp
 use ratatui::Frame;
 use ratatui::layout::Rect;
 use ratatui::text::Line;
-use ratatui::widgets::Paragraph;
 
+use super::ink::{Side, write};
 use super::route;
 use super::style::{Role, Theme};
-use crate::text::{ColumnWidths, columns, cut, fit, width};
+use crate::text::{ColumnWidths, columns, cut, drawable, drawable_runs, fit, tail, width};
 
 /// Blank columns at each side of the list, and of every other row but the help.
 pub(super) const MARGIN: u16 = 1;
@@ -53,9 +53,13 @@ impl HostTable {
     pub(super) fn new(entries: &[Entry]) -> HostTable {
         let widths = ColumnWidths::of(entries);
         let cells = |n: usize| u16::try_from(n).unwrap_or(u16::MAX);
+        let host = entries
+            .iter()
+            .map(|entry| columns(&drawable(entry.host.as_str())))
+            .max();
         HostTable {
             env: widths.env.map_or(0, cells),
-            host: cells(widths.host),
+            host: cells(host.unwrap_or(0).max(widths.host)),
             what: cells(widths.what),
         }
     }
@@ -64,7 +68,7 @@ impl HostTable {
     pub(super) fn list(&self, frame: &mut Frame, area: Rect, view: &View<'_>, theme: Theme) {
         if view.matched == 0 {
             if view.total > 0 {
-                let query = view.query;
+                let query = drawable(view.query);
                 let text = match view.suggestion {
                     Some(command) => {
                         format!("No host matches \"{query}\" \u{b7} did you mean {command}?")
@@ -72,10 +76,8 @@ impl HostTable {
                     None => format!("No host matches \"{query}\""),
                 };
                 let at = place(area, area.y, 1, Cols::inside(area.width));
-                frame.render_widget(
-                    span_line(theme, cut(&text, usize::from(at.width)), Role::Muted),
-                    at,
-                );
+                let line = span_line(theme, cut(&text, usize::from(at.width)), Role::Muted);
+                write(frame, at, &line, Side::Left);
             }
             return;
         }
@@ -163,35 +165,45 @@ fn draw(frame: &mut Frame, area: Rect, y: u16, row: &Row<'_>, shape: &Shape, the
         (Role::Fg, Role::Muted)
     };
     let at = |columns| place(area, y, 1, columns);
-    frame.render_widget(cells(theme, &row.host, shape.host, text), at(shape.host));
+    let host = cells(theme, &row.host, shape.host, text);
+    write(frame, at(shape.host), &host, Side::Left);
     if let Some(columns) = shape.what {
-        frame.render_widget(cells(theme, &row.what, columns, context), at(columns));
+        let what = cells(theme, &row.what, columns, context);
+        write(frame, at(columns), &what, Side::Left);
     }
     if let Some(columns) = shape.last {
         let last = theme.span(row.last, context);
-        frame.render_widget(Line::from(last).right_aligned(), at(columns));
+        write(frame, at(columns), &Line::from(last), Side::Right);
     }
     if let Some(columns) = shape.env {
         let env = cells(theme, &row.env, columns, context);
-        frame.render_widget(env.right_aligned(), at(columns));
+        write(frame, at(columns), &env, Side::Right);
     }
 }
 
-fn cells<'a>(theme: Theme, runs: &[Run<'a>], columns: Cols, role: Role) -> Line<'a> {
-    theme.cell(&fit(runs, usize::from(columns.len)), role)
+fn cells(theme: Theme, runs: &[Run<'_>], columns: Cols, role: Role) -> Line<'static> {
+    let whole = drawable_runs(runs);
+    let runs: Vec<_> = whole
+        .iter()
+        .map(|(text, matched)| Run {
+            text,
+            matched: *matched,
+        })
+        .collect();
+    theme.cell(&fit(&runs, usize::from(columns.len)), role)
 }
 
 /// The prompt row is a strip with the same margin at each side as the selection bar. On it, one
 /// column in, is the query, or the placeholder while the query is empty, and the host count at
 /// the right end. The count goes when the query — or, with an empty filter, the placeholder —
 /// would not keep the cursor's cell and a two-column gap before it.
-/// `tail` is for a block with no host row: the selected host, in the count's place.
+/// `host` is for a block with no host row: the selected host, in the count's place.
 pub(super) fn prompt_row(
     frame: &mut Frame,
     area: Rect,
     view: &View<'_>,
     theme: Theme,
-    tail: Option<(String, Role)>,
+    host: Option<&str>,
 ) {
     let strip = Rect::new(
         area.x.saturating_add(MARGIN),
@@ -204,14 +216,18 @@ pub(super) fn prompt_row(
         .buffer_mut()
         .set_style(strip, theme.style(Role::Field));
 
-    let right = match tail {
-        Some((text, role)) => Some((text, role)),
+    let query = drawable(view.query);
+    let right = match host {
+        Some(host) => {
+            let room = usize::from(strip.width.saturating_sub(PADDING));
+            Some((cut(&drawable(host), room), Role::Typed))
+        }
         None => {
             let text = counter(view);
-            let typed = if view.query.is_empty() {
+            let typed = if query.is_empty() {
                 PLACEHOLDER
             } else {
-                view.query
+                &query
             };
             let room = usize::from(strip.width)
                 > usize::from(PADDING + GAP + PADDING) + columns(&text) + columns(typed);
@@ -236,20 +252,23 @@ pub(super) fn prompt_row(
             1,
         )
         .intersection(strip);
-        frame.render_widget(span_line(theme, text, role), at);
+        write(frame, at, &span_line(theme, text, role), Side::Left);
     }
-    let typed = width(view.query);
-    let scroll = typed.saturating_sub(input.width.saturating_sub(1));
-    if view.query.is_empty() {
+    let typed = tail(&query, usize::from(input.width.saturating_sub(1)));
+    if query.is_empty() {
         let text = PLACEHOLDER.to_owned();
-        frame.render_widget(span_line(theme, text, Role::Placeholder), input);
+        let line = span_line(theme, text, Role::Placeholder);
+        write(frame, input, &line, Side::Left);
     } else {
-        let query = Paragraph::new(view.query)
-            .style(theme.style(Role::Typed))
-            .scroll((0, scroll));
-        frame.render_widget(query, input);
+        frame
+            .buffer_mut()
+            .set_style(input, theme.style(Role::Typed));
+        let line = span_line(theme, typed.to_owned(), Role::Typed);
+        write(frame, input, &line, Side::Left);
     }
-    frame.set_cursor_position((input.x.saturating_add(typed - scroll), input.y));
+    let cursor = input.x.saturating_add(width(typed));
+    let last = area.right().saturating_sub(1);
+    frame.set_cursor_position((cursor.min(last), input.y));
 }
 
 /// Where the selected host goes at the left of the row, and `Keys ?`, `Quit esc` and `Connect ↵`
@@ -275,10 +294,8 @@ pub(super) fn hint_row(
             .width
             .saturating_sub(PADDING + GAP + u16::try_from(spread(&caps)).unwrap_or(u16::MAX));
         let at = Rect::new(inside.x.saturating_add(PADDING), inside.y, room, 1).intersection(area);
-        frame.render_widget(
-            span_line(theme, cut(&text, usize::from(at.width)), role),
-            at,
-        );
+        let line = span_line(theme, cut(&drawable(&text), usize::from(at.width)), role);
+        write(frame, at, &line, Side::Left);
     }
     let gap = " ".repeat(HINT_GAP);
     let mut spans = Vec::new();

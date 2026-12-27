@@ -4,6 +4,7 @@
 //! line, and the list fills every row the other parts do not take.
 
 use keyway_core::{BINDINGS, Panel, key_help, panel};
+use ratatui::layout::Rect;
 
 /// Prompt, the blank row under it and the hint: the rows that are not hosts or help.
 const CHROME: u16 = 3;
@@ -22,6 +23,10 @@ impl Space {
         } else {
             Space { cols, rows }
         }
+    }
+
+    pub(super) fn area(self) -> Rect {
+        Rect::new(0, 0, self.cols, self.rows)
     }
 }
 
