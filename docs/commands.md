@@ -61,9 +61,9 @@ other names on the `Host` line. A word never takes letters from two fields, so `
 | `!ui`     | hosts with no field that contains `ui`                      |
 
 A word with no operator matches as a substring when some host has it in a field. When none does,
-its letters may skip, but each must start a word (the start of the field, or after a character
-that is not a letter or digit, such as `-` or `.`) or follow the letter before it: `pdb` finds
-`prod-db-primary` and not `prod-bastion`.
+its letters may skip, but each must start a word (the start of the field, after a character that is
+not a letter or digit, such as `-` or `.`, or a digit after a letter) or follow the letter before
+it: `pdb` finds `prod-db-primary` and not `prod-bastion`, and `pc1` finds `prod-consul1`.
 
 The `HostName` and `User` written in a host's `Host` block are searchable too, so an address, part
 of one, or a user finds the host. So is the target of a `RemoteCommand` that hops on, such as
@@ -78,6 +78,8 @@ Hosts that match equally well are listed with the one you connected to last firs
 do this unless you pass `--recent`.
 
 A query equal to one host's name or alias selects that host, even when it also matches other rows.
+In the picker and in `ls` that host is the first row, above a longer name you connected to later, so
+Enter takes the host `keyway <query>` connects to. `deploy@web` puts `web` first the same way.
 A host's own name always selects it, even when another `Host` line, earlier or later, lists the
 name as another row's alias. An alias that several rows share selects none of them: keyway lists
 the matches as it does for any other query.

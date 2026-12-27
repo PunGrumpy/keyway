@@ -3,7 +3,7 @@ use std::cmp::Reverse;
 use std::ops::Range;
 
 use nucleo_matcher::pattern::{Atom, AtomKind, CaseMatching, Normalization};
-use nucleo_matcher::{Config, Matcher, Utf32Str};
+use nucleo_matcher::{Config, Matcher, Utf32Str, chars};
 
 use crate::config::Entry;
 use crate::history::{Last, Recents};
@@ -68,9 +68,11 @@ struct Word {
 enum Rule {
     /// nucleo's own match.
     Nucleo,
+    /// A substring, in a field nucleo-matcher 0.3.1 is given as [`padded`] text.
+    Substring,
     /// A plain word that no field of any host contains: fuzzy, but each matched character starts
-    /// a word or directly follows the previous one, so `pdb` finds `prod-db-1` and not
-    /// `prod-bastion`.
+    /// a word or directly follows the previous one, so `pdb1` finds `prod-db1` and not
+    /// `prod-bastion1`.
     WordStarts,
     /// A `^`, `$` or `^…$` word with a capital. nucleo-matcher 0.3.1 compares the whole field
     /// instead of the anchored slice when the field and the word are ASCII and case matters, so
@@ -132,12 +134,12 @@ impl Word {
     fn parse(query: &str) -> Vec<Word> {
         let mut words = Vec::new();
         for token in tokens(query) {
-            match token.rsplit_once('@') {
-                Some((user, host)) if !user.is_empty() && !host.is_empty() => {
+            match user_at_host(token) {
+                Some((user, host)) => {
                     let negation = if user.starts_with('!') { "!" } else { "" };
                     words.extend(Word::new(&format!("{negation}{host}")));
                 }
-                _ => words.extend(Word::new(token)),
+                None => words.extend(Word::new(token)),
             }
         }
         words
@@ -166,6 +168,7 @@ impl Word {
                     needle: needle.into(),
                 }
             }
+            (AtomKind::Substring, _) => Rule::Substring,
             _ => Rule::Nucleo,
         };
         Some(Word {
@@ -193,7 +196,7 @@ impl Word {
                 false,
             ),
             negative: false,
-            rule: Rule::Nucleo,
+            rule: Rule::Substring,
             scope: Scope::Names,
         }
     }
@@ -204,6 +207,10 @@ impl Word {
         match self.rule {
             Rule::Nucleo => {
                 let haystack = Utf32Str::new(text, &mut scratch.chars);
+                self.atom.score(haystack, &mut scratch.matcher)
+            }
+            Rule::Substring => {
+                let haystack = padded(text, self.atom.needle_text(), &mut scratch.chars);
                 self.atom.score(haystack, &mut scratch.matcher)
             }
             Rule::WordStarts | Rule::Cased { .. } => self.find(text, scratch),
@@ -219,7 +226,10 @@ impl Word {
             indices,
         } = scratch;
         indices.clear();
-        let haystack = Utf32Str::new(text, chars);
+        let haystack = match self.rule {
+            Rule::Substring => padded(text, self.atom.needle_text(), chars),
+            _ => Utf32Str::new(text, chars),
+        };
         let score = match (&self.rule, haystack) {
             (Rule::Cased { folded, needle }, Utf32Str::Ascii(bytes)) => {
                 let score = folded.indices(haystack, matcher, indices)?;
@@ -236,12 +246,87 @@ impl Word {
             let starts = indices.iter().all(|&index| {
                 let follows = previous.is_some_and(|previous| previous + 1 == index);
                 previous = Some(index);
-                follows || index == 0 || !haystack.get(index - 1).is_alphanumeric()
+                follows || starts_word(haystack, index)
             });
-            return starts.then_some(score);
+            // nucleo returns its best match, which may use a letter inside a word where a worse
+            // one starts a word: `pw1` in `prod-worker101-1`.
+            if !starts {
+                *indices = word_starts(self.atom.needle_text(), haystack)?;
+            }
         }
         Some(score)
     }
+}
+
+/// `text` for nucleo-matcher 0.3.1 to find a substring in. Its search misses a needle at the very
+/// end of a field that is not ASCII, and of any field when the needle's first letter comes after
+/// two other characters (`18a` in `db-18a`), where it also ignores no case. Its search of a
+/// field that is not ASCII is right once something follows the needle, so such a field goes there
+/// with a NUL after it, which no query can hold.
+fn padded<'a>(text: &'a str, needle: Utf32Str, chars: &'a mut Vec<char>) -> Utf32Str<'a> {
+    let first_letter = needle.chars().position(|c| c.is_ascii_lowercase());
+    if text.is_ascii() && first_letter.is_none_or(|at| at < 2) {
+        return Utf32Str::Ascii(text.as_bytes());
+    }
+    chars.clear();
+    chars.extend(text.chars().chain(['\0']));
+    Utf32Str::Unicode(chars)
+}
+
+fn starts_word(haystack: Utf32Str, index: u32) -> bool {
+    let Some(before) = index.checked_sub(1).map(|before| haystack.get(before)) else {
+        return true;
+    };
+    !before.is_alphanumeric() || haystack.get(index).is_numeric() && !before.is_numeric()
+}
+
+/// Where each letter of `needle` can go so that it starts a word or follows the letter before it,
+/// compared as nucleo compares them: smart case, and accents ignored unless the needle has one.
+fn word_starts(needle: Utf32Str, haystack: Utf32Str) -> Option<Vec<u32>> {
+    let fold_case = !needle.chars().any(chars::is_upper_case);
+    let fold_accents = needle.chars().all(|c| chars::normalize(c) == c);
+    let fold = |c: char| {
+        let c = if fold_accents { chars::normalize(c) } else { c };
+        if fold_case {
+            chars::to_lower_case(c)
+        } else {
+            c
+        }
+    };
+    let field: Vec<char> = haystack.chars().map(fold).collect();
+    let mut places: Vec<Vec<u32>> = Vec::new();
+    for letter in needle.chars() {
+        let before = places.last();
+        let fits = |at: u32| match before {
+            None => starts_word(haystack, at),
+            Some(before) => {
+                let follows = at > 0 && before.binary_search(&(at - 1)).is_ok();
+                let after = before.first().is_some_and(|&first| first < at);
+                follows || (after && starts_word(haystack, at))
+            }
+        };
+        let here = (0..).zip(&field);
+        let here = here.filter(|&(at, &c)| c == letter && fits(at));
+        let here = here.map(|(at, _)| at).collect();
+        places.push(here);
+    }
+    let mut next: Option<u32> = None;
+    let mut indices = Vec::with_capacity(places.len());
+    for here in places.iter().rev() {
+        let at = match next {
+            None => *here.last()?,
+            Some(next) => *here.iter().rfind(|&&at| at < next)?,
+        };
+        indices.push(at);
+        next = Some(at);
+    }
+    indices.reverse();
+    Some(indices)
+}
+
+fn user_at_host(token: &str) -> Option<(&str, &str)> {
+    let (user, host) = token.rsplit_once('@')?;
+    (!user.is_empty() && !host.is_empty()).then_some((user, host))
 }
 
 /// The query split at spaces, as nucleo splits it: `\ ` is a space inside a word.
@@ -294,30 +379,56 @@ impl Ranker {
     }
 
     /// An empty query lists used hosts first, the latest first, then the rest in file order. A
-    /// query sorts by `(Reverse(score), Reverse(last use), shown_len, index)`.
+    /// query puts the host it names first, then sorts by
+    /// `(Reverse(score), Reverse(last use), shown_len, index)`.
     ///
     /// `Reverse(None)` sorts after every `Reverse(Some(_))`. With no history both keys are the
     /// keys this function had before, so the order is unchanged.
     pub(crate) fn rank(&mut self, query: &str) -> Vec<Match> {
         self.words = self.words(query);
+        let named = self.named(query);
         if self.words.is_empty() {
             let mut order: Vec<usize> = (0..self.items.len()).collect();
-            order.sort_by_key(|&item| self.items[item].last_at());
+            order.sort_by_key(|&item| (Some(item) != named, self.items[item].last_at()));
             return order.into_iter().map(|item| Match { item }).collect();
         }
         let mut found = Vec::new();
         for index in 0..self.items.len() {
-            let Some(score) = self.score(index) else {
-                continue;
+            let other = Some(index) != named;
+            let score = match self.score(index) {
+                Some(score) => score,
+                None if other => continue,
+                None => 0,
             };
             let item = &self.items[index];
-            found.push((Reverse(score), item.last_at(), item.shown_len, index));
+            let last = item.last_at();
+            found.push((other, Reverse(score), last, item.shown_len, index));
         }
         found.sort_unstable();
         found
             .into_iter()
-            .map(|(_, _, _, item)| Match { item })
+            .map(|(_, _, _, _, item)| Match { item })
             .collect()
+    }
+
+    fn named(&self, query: &str) -> Option<usize> {
+        let query = query.trim();
+        self.with_name(query)
+            .or_else(|| self.with_name(user_at_host(query)?.1))
+    }
+
+    fn with_name(&self, name: &str) -> Option<usize> {
+        let mut entries = self.entries();
+        entries
+            .position(|entry| entry.host.as_str() == name)
+            .or_else(|| {
+                let carries = |entry: &Entry| entry.names().any(|other| other == name);
+                let mut aliased = (0..)
+                    .zip(self.entries())
+                    .filter(|(_, entry)| carries(entry));
+                let (index, _) = aliased.next()?;
+                aliased.next().is_none().then_some(index)
+            })
     }
 
     /// Each word looks in the name fields when some host's name fields match it, else in

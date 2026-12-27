@@ -48,6 +48,8 @@ fn one_edit_apart(a: &[char], b: &[char]) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use test_case::test_case;
 
     use super::*;
@@ -102,5 +104,48 @@ mod tests {
     fn multibyte_words_are_compared_by_character() {
         let candidates = [("café", "café")];
         assert_eq!(closest("cafe", &candidates), Some("café"));
+    }
+
+    fn edits(word: &str, letters: &[char]) -> BTreeSet<String> {
+        let word: Vec<char> = word.chars().collect();
+        let mut edited: BTreeSet<Vec<char>> = BTreeSet::new();
+        for at in 0..=word.len() {
+            let (before, after) = word.split_at(at);
+            for &letter in letters {
+                edited.insert([before, &[letter], after].concat());
+                if let [_, rest @ ..] = after {
+                    edited.insert([before, &[letter], rest].concat());
+                }
+            }
+            if let [first, rest @ ..] = after {
+                edited.insert([before, rest].concat());
+                if let [second, rest @ ..] = rest {
+                    edited.insert([before, &[*second, *first], rest].concat());
+                }
+            }
+        }
+        edited.into_iter().map(String::from_iter).collect()
+    }
+
+    #[test]
+    fn every_short_word_is_corrected_exactly_when_one_edit_away() {
+        let letters = ['a', 'b', 'c'];
+        let mut words = vec![String::new()];
+        let mut all = Vec::new();
+        for _ in 0..5 {
+            words = words
+                .iter()
+                .flat_map(|word| letters.map(|letter| format!("{word}{letter}")))
+                .collect();
+            all.extend(words.clone());
+        }
+        for word in all.iter().filter(|word| word.len() >= MIN_LENGTH) {
+            let near = edits(word, &letters);
+            for candidate in &all {
+                let want = (word != candidate && near.contains(candidate)).then_some("it");
+                let got = closest(word, &[(candidate, "it")]);
+                assert_eq!(got, want, "{word} and {candidate}");
+            }
+        }
     }
 }
