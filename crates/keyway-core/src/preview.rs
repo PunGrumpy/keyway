@@ -23,8 +23,16 @@ pub enum Slot {
     Failed(ResolveError),
 }
 
+/// The other end of [`Previews`]: it takes the requests and sends the replies. [`Previews::spawn`]
+/// runs one on a thread; a test holds one and answers late, out of order or with an error.
 #[derive(Debug)]
-enum Reply {
+pub struct Worker {
+    inbox: Receiver<Host>,
+    outbox: Sender<Reply>,
+}
+
+#[derive(Debug)]
+pub enum Reply {
     Resolved(Host, Result<Preview, ResolveError>),
     Superseded(Host),
 }
@@ -36,17 +44,24 @@ impl Previews {
     }
 
     fn start(program: OsString, timeout: Duration) -> io::Result<Previews> {
-        let (requests, inbox) = mpsc::channel();
-        let (outbox, replies) = mpsc::channel();
+        let (previews, worker) = Previews::with_worker();
         thread::Builder::new()
             .name("ssh-G".to_owned())
-            .spawn(move || serve(&inbox, &outbox, &program, timeout))?;
-        Ok(Previews {
+            .spawn(move || serve(&worker, &program, timeout))?;
+        Ok(previews)
+    }
+
+    /// Previews that nothing answers until the caller does, through the [`Worker`].
+    pub fn with_worker() -> (Previews, Worker) {
+        let (requests, inbox) = mpsc::channel();
+        let (outbox, replies) = mpsc::channel();
+        let previews = Previews {
             requests,
             replies,
             slots: HashMap::new(),
             shown: None,
-        })
+        };
+        (previews, Worker { inbox, outbox })
     }
 
     /// The slot for `host`, asking the worker first if it has none. Call it once per frame for
@@ -100,16 +115,28 @@ impl Previews {
     }
 }
 
-fn serve(inbox: &Receiver<Host>, outbox: &Sender<Reply>, program: &OsStr, timeout: Duration) {
-    while let Ok(mut host) = inbox.recv() {
-        while let Ok(newer) = inbox.try_recv() {
-            if outbox.send(Reply::Superseded(host)).is_err() {
+impl Worker {
+    /// A request that is already waiting.
+    pub fn next(&self) -> Option<Host> {
+        self.inbox.try_recv().ok()
+    }
+
+    /// False once the picker is gone.
+    pub fn send(&self, reply: Reply) -> bool {
+        self.outbox.send(reply).is_ok()
+    }
+}
+
+fn serve(worker: &Worker, program: &OsStr, timeout: Duration) {
+    while let Ok(mut host) = worker.inbox.recv() {
+        while let Some(newer) = worker.next() {
+            if !worker.send(Reply::Superseded(host)) {
                 return;
             }
             host = newer;
         }
         let result = ssh::resolve_with(program, &host, timeout);
-        if outbox.send(Reply::Resolved(host, result)).is_err() {
+        if !worker.send(Reply::Resolved(host, result)) {
             return;
         }
     }
@@ -164,7 +191,7 @@ mod tests {
             requests.send(host(name)).unwrap();
         }
         drop(requests);
-        serve(&inbox, &outbox, &fake("ssh-ok"), PATIENT);
+        serve(&Worker { inbox, outbox }, &fake("ssh-ok"), PATIENT);
         let replies: Vec<Reply> = replies.try_iter().collect();
         let [
             Reply::Superseded(a),
@@ -240,19 +267,12 @@ mod tests {
 
     #[test]
     fn a_reply_after_the_frame_keeps_busy_until_changed_reads_it() {
-        let (requests, _inbox) = mpsc::channel();
-        let (outbox, replies) = mpsc::channel();
-        let mut previews = Previews {
-            requests,
-            replies,
-            slots: HashMap::new(),
-            shown: None,
-        };
+        let (mut previews, worker) = Previews::with_worker();
         let a = host("a");
         assert_eq!(kind(previews.fetch(&a)), "waiting");
         assert!(!previews.changed(), "nothing arrived yet");
         let error = ResolveError::Spawn(io::Error::other("gone"));
-        outbox.send(Reply::Resolved(a.clone(), Err(error))).unwrap();
+        assert!(worker.send(Reply::Resolved(a.clone(), Err(error))));
         assert!(previews.busy(), "the reply is not lost before it is read");
         assert!(previews.changed(), "the frame on screen still says waiting");
         assert!(!previews.busy());
@@ -262,17 +282,10 @@ mod tests {
 
     #[test]
     fn a_superseded_reply_is_a_change() {
-        let (requests, _inbox) = mpsc::channel();
-        let (outbox, replies) = mpsc::channel();
-        let mut previews = Previews {
-            requests,
-            replies,
-            slots: HashMap::new(),
-            shown: None,
-        };
+        let (mut previews, worker) = Previews::with_worker();
         let a = host("a");
         previews.fetch(&a);
-        outbox.send(Reply::Superseded(a.clone())).unwrap();
+        assert!(worker.send(Reply::Superseded(a.clone())));
         assert!(previews.changed(), "the next frame asks for the host again");
         assert!(!previews.busy());
         assert_eq!(kind(previews.fetch(&a)), "waiting");

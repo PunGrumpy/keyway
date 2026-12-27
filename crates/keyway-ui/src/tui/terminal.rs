@@ -16,10 +16,9 @@ use crossterm::terminal::{
 };
 use keyway_core::Surface;
 use ratatui::backend::CrosstermBackend;
-use ratatui::layout::Rect;
-use ratatui::{Frame, Terminal, TerminalOptions, Viewport};
+use ratatui::{Terminal, TerminalOptions, Viewport};
 
-use super::plan::{Plan, Space};
+use super::plan::Space;
 use super::signals;
 
 /// End a frame cut short, reset the attributes, show the cursor, stop bracketing pastes and leave
@@ -34,16 +33,15 @@ static DEV_TTY: Mutex<Option<File>> = Mutex::new(None);
 
 pub(super) struct Tty {
     terminal: Terminal<CrosstermBackend<Writer>>,
-    area: Rect,
 }
 
 /// Where the picker's bytes go: stdout as it always did, or `/dev/tty` through [`DEV_TTY`].
-enum Writer {
+pub(super) enum Writer {
     Stdout(io::Stdout),
     Tty(BufWriter<DevTty>),
 }
 
-struct DevTty;
+pub(super) struct DevTty;
 
 impl Writer {
     #[expect(
@@ -124,7 +122,7 @@ impl Tty {
         clippy::disallowed_methods,
         reason = "Tty owns raw mode; restore_to turns it off"
     )]
-    pub(super) fn enter(plan: Plan, surface: Surface) -> io::Result<Tty> {
+    pub(super) fn enter(space: Space, surface: Surface) -> io::Result<Tty> {
         HOOKS.call_once(|| {
             let previous = std::panic::take_hook();
             std::panic::set_hook(Box::new(move |info| {
@@ -142,7 +140,7 @@ impl Tty {
             return Err(error);
         }
         OPEN.store(true, Ordering::SeqCst);
-        match Tty::build(plan, surface) {
+        match Tty::build(space, surface) {
             Ok(tty) => Ok(tty),
             Err(error) => {
                 restore();
@@ -151,34 +149,26 @@ impl Tty {
         }
     }
 
-    fn build(plan: Plan, surface: Surface) -> io::Result<Tty> {
+    fn build(space: Space, surface: Surface) -> io::Result<Tty> {
         let mut writer = Writer::to(surface);
         enter_modes(&mut writer)?;
-        let area = area(plan);
         // Fixed, not Fullscreen: the size comes from the resize events the picker already reads,
         // and the 80x24 that stands in for a terminal reporting 0x0.
         let terminal = Terminal::with_options(
             CrosstermBackend::new(writer),
             TerminalOptions {
-                viewport: Viewport::Fixed(area),
+                viewport: Viewport::Fixed(space.area()),
             },
         )?;
-        Ok(Tty { terminal, area })
+        Ok(Tty { terminal })
     }
 
-    /// A new size clears the screen and draws every cell again.
-    pub(super) fn fit(&mut self, plan: Plan) -> io::Result<()> {
-        let area = area(plan);
-        if self.area != area {
-            self.terminal.resize(area)?;
-            self.area = area;
-        }
-        Ok(())
-    }
-
-    pub(super) fn draw(&mut self, render: impl FnOnce(&mut Frame)) -> io::Result<()> {
+    pub(super) fn draw(
+        &mut self,
+        paint: impl FnOnce(&mut Terminal<CrosstermBackend<Writer>>) -> io::Result<()>,
+    ) -> io::Result<()> {
         execute!(self.terminal.backend_mut(), BeginSynchronizedUpdate)?;
-        let drawn = self.terminal.draw(render).map(|_| ());
+        let drawn = paint(&mut self.terminal);
         execute!(self.terminal.backend_mut(), EndSynchronizedUpdate)?;
         drawn
     }
@@ -202,10 +192,6 @@ impl Drop for Tty {
 /// newline reaches the picker as text, not as Enter.
 fn enter_modes(out: &mut impl Write) -> io::Result<()> {
     execute!(out, EnterAlternateScreen, EnableBracketedPaste)
-}
-
-fn area(plan: Plan) -> Rect {
-    Rect::new(0, 0, plan.space.cols, plan.space.rows)
 }
 
 #[expect(

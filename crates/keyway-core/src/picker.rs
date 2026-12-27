@@ -13,6 +13,7 @@ pub struct Picker {
     query: String,
     matches: Matches,
     scroll: usize,
+    rest: usize,
     /// While the help is open, the first key of the page `f1` turned to: a resize shows the page
     /// that holds it.
     help: Option<usize>,
@@ -117,6 +118,7 @@ impl Picker {
             query: query.to_owned(),
             matches,
             scroll: 0,
+            rest: 0,
             help: None,
             help_room: 0,
             page: 0,
@@ -200,12 +202,12 @@ impl Picker {
             Key::Esc if self.help.is_some() => self.help = None,
             Key::Esc | Key::Ctrl('c' | 'g' | 'q') => return Some(Outcome::Cancel),
             Key::Ctrl('d') if self.query.is_empty() => return Some(Outcome::Cancel),
-            Key::Up | Key::Ctrl('p' | 'k') => self.matches.toward_better(),
-            Key::Down | Key::Ctrl('n' | 'j') => self.matches.toward_worse(),
+            Key::Up | Key::Ctrl('p' | 'k') => self.move_by(Matches::toward_better),
+            Key::Down | Key::Ctrl('n' | 'j') => self.move_by(Matches::toward_worse),
             Key::PageUp => self.page_by(|cursor, page| cursor.saturating_sub(page)),
             Key::PageDown => self.page_by(usize::saturating_add),
-            Key::Home => self.matches.select(0),
-            Key::End => self.matches.select(usize::MAX),
+            Key::Home => self.move_by(|matches| matches.select(0)),
+            Key::End => self.move_by(|matches| matches.select(usize::MAX)),
             Key::F(1) => self.turn_help(),
             Key::Char('?') if self.query.is_empty() => self.turn_help(),
             Key::Char(c) if c.is_control() => {}
@@ -246,7 +248,7 @@ impl Picker {
     /// Scroll so that the selected host is in `room` lines, which a page key then moves by.
     pub fn follow(&mut self, room: usize) {
         self.page = room;
-        self.scroll = scroll_to_show(self.scroll, self.matches.cursor(), self.matches.len(), room);
+        self.scroll = scroll_to_show(self.rest, self.matches.cursor(), self.matches.len(), room);
     }
 
     /// The hosts that fit in `room` lines from the scroll. Every host is one row.
@@ -297,6 +299,11 @@ impl Picker {
         }
     }
 
+    fn move_by(&mut self, step: impl FnOnce(&mut Matches)) {
+        self.rest = self.scroll;
+        step(&mut self.matches);
+    }
+
     /// Move the selection a page from the cursor, stopping at the first and last match instead of
     /// wrapping, and the window as far, so the selected host keeps its line until the list ends.
     /// A page is at least one host, so a page key moves before the first frame too.
@@ -305,6 +312,7 @@ impl Picker {
         self.matches.select(to(from, self.page.max(1)));
         let at = self.matches.cursor();
         self.scroll = (self.scroll + at).saturating_sub(from);
+        self.rest = self.scroll;
     }
 
     fn edit(&mut self, edit: impl FnOnce(&mut String)) {
@@ -314,6 +322,7 @@ impl Picker {
             self.suggestion = None;
             self.matches = Matches::best_first(self.ranker.rank(&self.query));
             self.scroll = 0;
+            self.rest = 0;
         }
     }
 }
@@ -679,6 +688,28 @@ mod tests {
             (strings(&["h00", "h01", "h02", "h03", "h04"]), Some(0))
         );
         assert_eq!(picker.listing().len(), 12, "moving keeps every match");
+    }
+
+    #[test_case(3; "fewer rows")]
+    #[test_case(0; "no row at all")]
+    #[test_case(12; "every host fits")]
+    fn rows_taken_and_given_back_leave_the_window_where_it_was(room: usize) {
+        let names: Vec<String> = (0..12).map(|n| format!("h{n:02}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let mut picker = picker(&names);
+        for _ in 0..4 {
+            picker.handle(Key::Down);
+        }
+        let before = drawn(&mut picker, 5);
+        picker.follow(room);
+        assert_eq!(drawn(&mut picker, 5), before);
+        picker.follow(3);
+        picker.handle(Key::Down);
+        assert_eq!(
+            drawn(&mut picker, 3),
+            (strings(&["h03", "h04", "h05"]), Some(2)),
+            "a key moves from the window on the screen"
+        );
     }
 
     #[test]

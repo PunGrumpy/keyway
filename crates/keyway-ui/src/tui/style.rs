@@ -94,7 +94,7 @@ impl Theme {
     }
 
     /// `runs` in `base`. A matched run keeps the look of its text and is bold, never dim.
-    pub(super) fn cell<'a>(self, runs: &[Run<'a>], base: Role) -> Line<'a> {
+    pub(super) fn cell(self, runs: &[Run<'_>], base: Role) -> Line<'static> {
         runs.iter()
             .map(|run| {
                 let style = self.style(base);
@@ -103,7 +103,7 @@ impl Theme {
                 } else {
                     style
                 };
-                Span::styled(run.text, style)
+                Span::styled(run.text.to_owned(), style)
             })
             .collect()
     }

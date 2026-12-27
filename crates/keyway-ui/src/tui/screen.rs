@@ -1,11 +1,11 @@
-use keyway_core::{Entry, Picker, Slot};
+use keyway_core::{Entry, Host, Picker, Slot};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 
 use super::help::help;
 use super::panel::{border, rule};
 use super::plan::{Plan, Space, plan};
-use super::style::{Role, Theme};
+use super::style::Theme;
 use super::table::{HostTable, hint_row, prompt_row};
 use crate::ColorConfig;
 
@@ -62,11 +62,11 @@ impl Screen {
         let view = picker.view(room);
         // A block with no room for the selected host says it on the prompt row, so Enter is never
         // blind.
-        let tail = picker
+        let unseen = picker
             .selected()
             .filter(|_| view.rows.is_empty())
-            .map(|host| (host.to_string(), Role::Typed));
-        prompt_row(frame, prompt, &view, self.theme, tail);
+            .map(Host::as_str);
+        prompt_row(frame, prompt, &view, self.theme, unseen);
         self.table.list(frame, list_area, &view, self.theme);
         if let Some(page) = view.help_page {
             help(frame, help_area, self.theme, page);

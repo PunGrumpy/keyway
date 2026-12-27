@@ -23,6 +23,6 @@ pub use interaction::{Finish, Interaction, Refusal, Surface, refusal};
 pub use keymap::{BINDINGS, Binding};
 pub use panel::{Panel, panel};
 pub use picker::{Key, Outcome, Picker, Resolution, Row, Run, View};
-pub use preview::{Previews, Slot};
+pub use preview::{Previews, Reply, Slot, Worker};
 pub use shell::{shell_command, shell_line};
 pub use ssh::{Preview, ResolveError, Route, Ssh, command, resolve, version as ssh_version};
