@@ -122,7 +122,11 @@ fn a_name_the_search_reads_as_operators_is_still_that_host(name: &str) {
         .args(["--print", "--non-interactive", "--", name])
         .assert();
     let _ = fs::remove_dir_all(&home);
-    run.success().stdout(format!("{name}\n")).stderr("");
+    let run = run.success().stdout(format!("{name}\n"));
+    assert_eq!(
+        stderr(&run),
+        "! Host db$: OpenSSH 9.6 and later refuse a host name with $ in it; give it another name\n"
+    );
 }
 
 // Exit codes and reasons are pick's own, so a script reads them the same way.

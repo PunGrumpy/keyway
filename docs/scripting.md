@@ -73,11 +73,12 @@ reports them. A pick that cannot be saved to the recent hosts is left out too.
     }
 
 `env` and `what` are always there, as `""` when empty. A warning is `{"kind", "path", "message"}`
-with `kind` one of `unreadable`, `too_deep`, `cycle` or `bad_include`; `path` is left out when
-the warning has none. `inspect --json` is `{host, env, what, names, resolved, command, warnings}`,
-where `resolved` has ssh's own keys (`user`, `hostname`, `port`, `remotecommand`, `proxyjump`) and
-leaves out the ones ssh did not print, `command` is the argv that `pick` would run, and `warnings`
-is shaped as in `ls --json`. Under `--json` stderr stays empty when the command succeeds.
+with `kind` one of `unreadable`, `too_deep`, `cycle`, `bad_include` or `bad_host`; `path` is left
+out when the warning has none. `inspect --json` is `{host, env, what, names, resolved, command,
+warnings}`, where `resolved` has ssh's own keys (`user`, `hostname`, `port`, `remotecommand`,
+`proxyjump`) and leaves out the ones ssh did not print, `command` is the argv that `pick` would run,
+and `warnings` is shaped as in `ls --json`. Under `--json` stderr stays empty when the command
+succeeds.
 
 ### Errors under `--json`
 

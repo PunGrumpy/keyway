@@ -86,9 +86,18 @@ Host stg-consul1 consul1.stg
 - `stg-consul1` is the row. `consul1.stg` is searchable, so typing it finds the row.
 - `Host` follows ssh syntax: any case, tabs, `Host=x`, indentation. A name makes at most one
   row: a second `Host web` line adds nothing.
-- Control characters (a tab, an escape sequence) in comments, file names and `ssh -G` output show as
-  spaces, and a `Host` name that contains one is skipped, so nothing in a config can drive your
-  terminal.
+- A name that a `!negation` on the same line excludes is skipped: ssh does not apply
+  `Host web-1 !web*` to `web-1`.
+- A `Host` name that ssh does not use as written keeps its row, with a warning. For
+  `Host ops@web` and `Host ssh://web`, ssh looks up `web`, so the settings in that block are not
+  used unless its `Host` line matches `web` too. Write `Host web` with `User ops` under it.
+  OpenSSH 9.6 and later refuse a name that starts with `-` or has one of `` ' ` " $ \ ; & < > | ( ) { } ``
+  in it, and 10.0 and later also refuse a comma. keyway still runs ssh, which prints its own error.
+- An `Include` inside a `Host` block applies only to the hosts that block matches, as in ssh. The
+  other hosts in that file are skipped with a warning. Put `Include` lines above the first `Host`.
+- Control characters (a tab, an escape sequence) and invisible or text-reordering ones in comments,
+  file names and `ssh -G` output show as spaces, and a `Host` name that contains one, or bytes that
+  are not UTF-8, is skipped, so nothing in a config can drive your terminal.
 
 ## Recent hosts
 
@@ -108,7 +117,9 @@ pipe or with `TERM=dumb`. `inspect` and `doctor` neither read nor write the file
 unless you pass `--recent`, which reads it, wherever stdout goes, and never writes it.
 
 If keyway cannot write the file, it prints `! cannot save recent hosts to <path>: <why>` and runs
-ssh anyway.
+ssh anyway. A file it cannot read counts as no history. Both hold for a `history` that is a FIFO or a
+socket: keyway never waits for one. A character device such as `/dev/null` keeps nothing, without
+the message.
 
 ```bash
 cat ~/.local/state/keyway/history                 # one line per connection

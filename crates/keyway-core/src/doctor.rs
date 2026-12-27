@@ -207,6 +207,10 @@ fn hosts(loaded: &Loaded) -> Check {
 
 fn include(warning: &Warning) -> Check {
     let fix = match warning {
+        Warning::BadHost { name, reason, fix } => {
+            let detail = format!("Host {name}: {reason}");
+            return check(Name::Include, Status::Warn, detail, Some(fix.clone()));
+        }
         Warning::Unreadable { .. } => "make the file readable, or remove the Include that names it",
         Warning::TooDeep { .. } => "flatten the Include chain",
         Warning::Cycle { .. } => "remove the Include that points back",

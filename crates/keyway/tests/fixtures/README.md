@@ -26,6 +26,7 @@ Byte-exact inputs; `.gitattributes` and `.editorconfig` keep tools from rewritin
   second line still adds a row named `bastion` and `keyway bastion` connects to it, not to `app1`.
 - `shell/.ssh/config`: `we$b`, whose name is shell syntax, and `-dash`, whose name looks like an
   option, so a command keyway suggests or logs must quote the first and put `--` before the second.
+  ssh refuses both, so each has a warning.
 - `empty/.ssh/config`: no literal host (only `Host *`), so `keyway` has nothing to pick.
 - `tabs/.ssh/config`: a tab inside the WHAT comment, so `--list` must still print three columns.
 - `named-doctor/.ssh/config`: a host named `doctor`, so `keyway doctor` is the command and
