@@ -1,0 +1,477 @@
+=== each page
+$ keyway --help   (home)
+exit 0
+out| keyway <version>
+out|
+out|   ▌ keyway [command] [query]... [options]
+out|
+out|   Scripts and agents: ls, inspect and doctor take --json and change nothing.
+out|
+out|   Commands:
+out|     pick       Pick a host and ssh to it (default)
+out|     ls | list  List the hosts that match a query
+out|     inspect    Show where a host resolves
+out|     doctor     Check the config, ssh and this terminal
+out|     help       Show help for a command
+out|
+out|   Global Options:
+out|   -h,  --help             Output usage information
+out|        --no-color         Disable color
+out|        --non-interactive  Never open the picker; connect only to an exact host
+out|                           name or alias
+out|   -V,  --version          Output the version number
+out|
+out|   Environment:
+out|   NO_COLOR        No color; bold, dim and reverse video stay on a terminal
+out|   CLICOLOR_FORCE  Keep color when output is not a terminal
+out|   TERM            dumb: no color or bold, and the picker will not open
+out|   COLUMNS         The width of help when stdout is not a terminal (80 if unset)
+out|   XDG_STATE_HOME  An absolute path; recent hosts are kept in keyway/history
+out|                   under it (default ~/.local/state)
+out|
+out|   Exit Status:
+out|   0    Success; after a pick, ssh's own status
+out|   1    No host matches
+out|   2    Usage, config or ssh error; a failed doctor check; several matches where
+out|        one is needed
+out|   127  ssh could not be run
+out|   130  Cancelled
+out|
+out|   Examples:
+out|   Open the picker filtered to hosts matching both words
+out|     keyway new consul
+out|
+out|   Print the matching host names for a script
+out|     keyway list new consul | cut -f2
+out|
+out|   Show where a host resolves
+out|     keyway inspect stg-consul1
+out|
+out|   Learn more: https://github.com/PunGrumpy/keyway#readme
+$ keyway help pick   (home)
+exit 0
+out|
+out|   ▌ keyway pick [query]... [options]
+out|
+out|   Pick a host from ~/.ssh/config and ssh to it. Exactly one match connects at
+out|   once, without opening the picker. At a terminal the hosts you connected to
+out|   last come first.
+out|
+out|   Options:
+out|        --json   With --print, output the host as JSON
+out|        --print  Print the picked host instead of connecting
+out|
+out|   Keys:
+out|   enter                        ssh to the selected host
+out|   esc, ctrl+c, ctrl+g, ctrl+q  quit (exit 130); esc closes the help first
+out|   up, ctrl+p, ctrl+k           previous host; wraps to the last
+out|   down, ctrl+n, ctrl+j         next host; wraps to the first
+out|   pgup, pgdn                   previous or next page; stops at the ends
+out|   home, end                    first or last host
+out|   type                         filter; 'exact ^prefix suffix$ !not
+out|   backspace, ctrl+h            delete the last character
+out|   ctrl+u                       clear the filter
+out|   ctrl+w                       delete the last word
+out|   ctrl+d                       quit when the filter is empty
+out|   ?, f1                        toggle help; ? only on an empty filter
+out|
+out|   Global Options: See `keyway --help`
+out|
+out|   Examples:
+out|   Open the picker filtered to hosts matching both words
+out|     keyway new consul
+out|
+out|   Connect to one host by its exact name, and never open the picker
+out|     keyway --non-interactive stg-bastion
+out|
+out|   Search for a word that is also a command name
+out|     keyway pick list
+$ keyway help list   (home)
+exit 0
+out|
+out|   ▌ keyway list [query]... [options]
+out|
+out|   List the hosts that match a query. With --recent the hosts you connected to
+out|   last come first, as in the picker.
+out|
+out|   Options:
+out|        --json    Output as JSON
+out|        --recent  Put the hosts you connected to last first, as the picker does
+out|
+out|   Global Options: See `keyway --help`
+out|
+out|   Examples:
+out|   List the hosts matching both words
+out|     keyway list new consul
+out|
+out|   Print only the host names
+out|     keyway list | cut -f2
+out|
+out|   List the hosts as JSON
+out|     keyway list --json
+$ keyway help inspect   (home)
+exit 0
+out|
+out|   ▌ keyway inspect <query>... [options]
+out|
+out|   Show where a host resolves, as ssh sees it (ssh -G).
+out|
+out|   Options:
+out|        --json  Output as JSON
+out|
+out|   Global Options: See `keyway --help`
+out|
+out|   Examples:
+out|   Show where a host resolves
+out|     keyway inspect stg-consul1
+out|
+out|   Inspect the one host that a query matches
+out|     keyway inspect new consul
+out|
+out|   Read one field in a script
+out|     keyway inspect stg-consul1 --json | jq -r .resolved.hostname
+$ keyway help doctor   (home)
+exit 0
+out|
+out|   ▌ keyway doctor [options]
+out|
+out|   Check the ssh config, ssh itself and this terminal. Changes nothing, and exits
+out|   2 when a check fails.
+out|
+out|   Options:
+out|        --json  Output as JSON
+out|
+out|   Global Options: See `keyway --help`
+out|
+out|   Examples:
+out|   Check the setup
+out|     keyway doctor
+out|
+out|   List what is not fine, in a script
+out|     keyway doctor --json | jq -r '.checks[] | select(.status != "ok") | .detail'
+out|
+out|   Connect only when the setup is sound
+out|     keyway doctor && keyway
+$ keyway help help   (home)
+exit 0
+out|
+out|   ▌ keyway help [command]
+out|
+out|   Show help for a command.
+out|
+out|   Global Options: See `keyway --help`
+out|
+out|   Examples:
+out|   Show the usage information for the command `list`
+out|     keyway help list
+
+=== the page at a terminal
+$ keyway --help   (home, terminal 80 wide)
+exit 0
+tty| keyway <version>
+tty|
+tty|   ▌ \x1b[1mkeyway\x1b[22m [command] [query]... [options]
+tty|
+tty|   Scripts and agents: ls, inspect and doctor take --json and change nothing.
+tty|
+tty|   \x1b[1mCommands\x1b[22m:
+tty|     \x1b[36mpick\x1b[39m       Pick a host and ssh to it \x1b[1m(default)\x1b[22m
+tty|     \x1b[36mls\x1b[39m | \x1b[36mlist\x1b[39m  List the hosts that match a query
+tty|     \x1b[36minspect\x1b[39m    Show where a host resolves
+tty|     \x1b[36mdoctor\x1b[39m     Check the config, ssh and this terminal
+tty|     \x1b[36mhelp\x1b[39m       Show help for a command
+tty|
+tty|   \x1b[1mGlobal Options\x1b[22m:
+tty|   \x1b[36m-h\x1b[39m,  \x1b[36m--help\x1b[39m             Output usage information
+tty|        \x1b[36m--no-color\x1b[39m         Disable color
+tty|        \x1b[36m--non-interactive\x1b[39m  Never open the picker; connect only to an exact host
+tty|                           name or alias
+tty|   \x1b[36m-V\x1b[39m,  \x1b[36m--version\x1b[39m          Output the version number
+tty|
+tty|   \x1b[1mEnvironment\x1b[22m:
+tty|   NO_COLOR        No color; bold, dim and reverse video stay on a terminal
+tty|   CLICOLOR_FORCE  Keep color when output is not a terminal
+tty|   TERM            dumb: no color or bold, and the picker will not open
+tty|   COLUMNS         The width of help when stdout is not a terminal (80 if unset)
+tty|   XDG_STATE_HOME  An absolute path; recent hosts are kept in keyway/history
+tty|                   under it (default ~/.local/state)
+tty|
+tty|   \x1b[1mExit Status\x1b[22m:
+tty|   0    Success; after a pick, ssh's own status
+tty|   1    No host matches
+tty|   2    Usage, config or ssh error; a failed doctor check; several matches where
+tty|        one is needed
+tty|   127  ssh could not be run
+tty|   130  Cancelled
+tty|
+tty|   \x1b[1mExamples\x1b[22m:
+tty|   Open the picker filtered to hosts matching both words
+tty|     \x1b[36mkeyway new consul\x1b[39m
+tty|
+tty|   Print the matching host names for a script
+tty|     \x1b[36mkeyway list new consul | cut -f2\x1b[39m
+tty|
+tty|   Show where a host resolves
+tty|     \x1b[36mkeyway inspect stg-consul1\x1b[39m
+tty|
+tty|   Learn more: https://github.com/PunGrumpy/keyway#readme
+$ keyway ls -h   (home, terminal 80 wide)
+exit 0
+tty|
+tty|   ▌ \x1b[1mkeyway\x1b[22m \x1b[1mlist\x1b[22m [query]... [options]
+tty|
+tty|   List the hosts that match a query. With --recent the hosts you connected to
+tty|   last come first, as in the picker.
+tty|
+tty|   \x1b[1mOptions\x1b[22m:
+tty|        \x1b[36m--json\x1b[39m    Output as JSON
+tty|        \x1b[36m--recent\x1b[39m  Put the hosts you connected to last first, as the picker does
+tty|
+tty|   \x1b[1mGlobal Options\x1b[22m: See `keyway --help`
+tty|
+tty|   \x1b[1mExamples\x1b[22m:
+tty|   List the hosts matching both words
+tty|     \x1b[36mkeyway list new consul\x1b[39m
+tty|
+tty|   Print only the host names
+tty|     \x1b[36mkeyway list | cut -f2\x1b[39m
+tty|
+tty|   List the hosts as JSON
+tty|     \x1b[36mkeyway list --json\x1b[39m
+
+=== a narrow and a wide terminal
+$ keyway --help   (home, terminal 40 wide)
+exit 0
+tty| keyway <version>
+tty|
+tty|   ▌ \x1b[1mkeyway\x1b[22m [command] [query]... [options]
+tty|
+tty|   Scripts and agents: ls, inspect and
+tty|   doctor take --json and change nothing.
+tty|
+tty|   \x1b[1mCommands\x1b[22m:
+tty|     \x1b[36mpick\x1b[39m       Pick a host and ssh to it
+tty|                \x1b[1m(default)\x1b[22m
+tty|     \x1b[36mls\x1b[39m | \x1b[36mlist\x1b[39m  List the hosts that match a
+tty|                query
+tty|     \x1b[36minspect\x1b[39m    Show where a host resolves
+tty|     \x1b[36mdoctor\x1b[39m     Check the config, ssh and this
+tty|                terminal
+tty|     \x1b[36mhelp\x1b[39m       Show help for a command
+tty|
+tty|   \x1b[1mGlobal Options\x1b[22m:
+tty|   \x1b[36m-h\x1b[39m,  \x1b[36m--help\x1b[39m             Output usage
+tty|                           information
+tty|        \x1b[36m--no-color\x1b[39m         Disable color
+tty|        \x1b[36m--non-interactive\x1b[39m  Never open the
+tty|                           picker;
+tty|                           connect only
+tty|                           to an exact
+tty|                           host name or
+tty|                           alias
+tty|   \x1b[36m-V\x1b[39m,  \x1b[36m--version\x1b[39m          Output the
+tty|                           version number
+tty|
+tty|   \x1b[1mEnvironment\x1b[22m:
+tty|   NO_COLOR        No color; bold, dim
+tty|                   and reverse video stay
+tty|                   on a terminal
+tty|   CLICOLOR_FORCE  Keep color when output
+tty|                   is not a terminal
+tty|   TERM            dumb: no color or
+tty|                   bold, and the picker
+tty|                   will not open
+tty|   COLUMNS         The width of help when
+tty|                   stdout is not a
+tty|                   terminal (80 if unset)
+tty|   XDG_STATE_HOME  An absolute path;
+tty|                   recent hosts are kept
+tty|                   in keyway/history
+tty|                   under it (default
+tty|                   ~/.local/state)
+tty|
+tty|   \x1b[1mExit Status\x1b[22m:
+tty|   0    Success; after a pick, ssh's own
+tty|        status
+tty|   1    No host matches
+tty|   2    Usage, config or ssh error; a
+tty|        failed doctor check; several
+tty|        matches where one is needed
+tty|   127  ssh could not be run
+tty|   130  Cancelled
+tty|
+tty|   \x1b[1mExamples\x1b[22m:
+tty|   Open the picker filtered to hosts matching both words
+tty|     \x1b[36mkeyway new consul\x1b[39m
+tty|
+tty|   Print the matching host names for a script
+tty|     \x1b[36mkeyway list new consul | cut -f2\x1b[39m
+tty|
+tty|   Show where a host resolves
+tty|     \x1b[36mkeyway inspect stg-consul1\x1b[39m
+tty|
+tty|   Learn more: https://github.com/PunGrumpy/keyway#readme
+$ keyway help pick   (home, terminal 30 wide)
+exit 0
+tty|
+tty|   ▌ \x1b[1mkeyway\x1b[22m \x1b[1mpick\x1b[22m [query]... [options]
+tty|
+tty|   Pick a host from ~/.ssh/config and ssh
+tty|   to it. Exactly one match connects at
+tty|   once, without opening the picker. At a
+tty|   terminal the hosts you connected to
+tty|   last come first.
+tty|
+tty|   \x1b[1mOptions\x1b[22m:
+tty|        \x1b[36m--json\x1b[39m   With --print, output the
+tty|                 host as JSON
+tty|        \x1b[36m--print\x1b[39m  Print the picked host
+tty|                 instead of connecting
+tty|
+tty|   \x1b[1mKeys\x1b[22m:
+tty|   enter                        ssh to the
+tty|                                selected
+tty|                                host
+tty|   esc, ctrl+c, ctrl+g, ctrl+q  quit (exit
+tty|                                130); esc
+tty|                                closes the
+tty|                                help first
+tty|   up, ctrl+p, ctrl+k           previous
+tty|                                host;
+tty|                                wraps to
+tty|                                the last
+tty|   down, ctrl+n, ctrl+j         next host;
+tty|                                wraps to
+tty|                                the first
+tty|   pgup, pgdn                   previous
+tty|                                or next
+tty|                                page;
+tty|                                stops at
+tty|                                the ends
+tty|   home, end                    first or
+tty|                                last host
+tty|   type                         filter;
+tty|                                'exact
+tty|                                ^prefix
+tty|                                suffix$
+tty|                                !not
+tty|   backspace, ctrl+h            delete the
+tty|                                last
+tty|                                character
+tty|   ctrl+u                       clear the
+tty|                                filter
+tty|   ctrl+w                       delete the
+tty|                                last word
+tty|   ctrl+d                       quit when
+tty|                                the filter
+tty|                                is empty
+tty|   ?, f1                        toggle
+tty|                                help; ?
+tty|                                only on an
+tty|                                empty
+tty|                                filter
+tty|
+tty|   \x1b[1mGlobal Options\x1b[22m: See `keyway --help`
+tty|
+tty|   \x1b[1mExamples\x1b[22m:
+tty|   Open the picker filtered to hosts matching both words
+tty|     \x1b[36mkeyway new consul\x1b[39m
+tty|
+tty|   Connect to one host by its exact name, and never open the picker
+tty|     \x1b[36mkeyway --non-interactive stg-bastion\x1b[39m
+tty|
+tty|   Search for a word that is also a command name
+tty|     \x1b[36mkeyway pick list\x1b[39m
+$ keyway --help   (home, terminal 200 wide)
+exit 0
+tty| keyway <version>
+tty|
+tty|   ▌ \x1b[1mkeyway\x1b[22m [command] [query]... [options]
+tty|
+tty|   Scripts and agents: ls, inspect and doctor take --json and change nothing.
+tty|
+tty|   \x1b[1mCommands\x1b[22m:
+tty|     \x1b[36mpick\x1b[39m       Pick a host and ssh to it \x1b[1m(default)\x1b[22m
+tty|     \x1b[36mls\x1b[39m | \x1b[36mlist\x1b[39m  List the hosts that match a query
+tty|     \x1b[36minspect\x1b[39m    Show where a host resolves
+tty|     \x1b[36mdoctor\x1b[39m     Check the config, ssh and this terminal
+tty|     \x1b[36mhelp\x1b[39m       Show help for a command
+tty|
+tty|   \x1b[1mGlobal Options\x1b[22m:
+tty|   \x1b[36m-h\x1b[39m,  \x1b[36m--help\x1b[39m             Output usage information
+tty|        \x1b[36m--no-color\x1b[39m         Disable color
+tty|        \x1b[36m--non-interactive\x1b[39m  Never open the picker; connect only to an exact host name or alias
+tty|   \x1b[36m-V\x1b[39m,  \x1b[36m--version\x1b[39m          Output the version number
+tty|
+tty|   \x1b[1mEnvironment\x1b[22m:
+tty|   NO_COLOR        No color; bold, dim and reverse video stay on a terminal
+tty|   CLICOLOR_FORCE  Keep color when output is not a terminal
+tty|   TERM            dumb: no color or bold, and the picker will not open
+tty|   COLUMNS         The width of help when stdout is not a terminal (80 if unset)
+tty|   XDG_STATE_HOME  An absolute path; recent hosts are kept in keyway/history under it (default
+tty|                   ~/.local/state)
+tty|
+tty|   \x1b[1mExit Status\x1b[22m:
+tty|   0    Success; after a pick, ssh's own status
+tty|   1    No host matches
+tty|   2    Usage, config or ssh error; a failed doctor check; several matches where one is needed
+tty|   127  ssh could not be run
+tty|   130  Cancelled
+tty|
+tty|   \x1b[1mExamples\x1b[22m:
+tty|   Open the picker filtered to hosts matching both words
+tty|     \x1b[36mkeyway new consul\x1b[39m
+tty|
+tty|   Print the matching host names for a script
+tty|     \x1b[36mkeyway list new consul | cut -f2\x1b[39m
+tty|
+tty|   Show where a host resolves
+tty|     \x1b[36mkeyway inspect stg-consul1\x1b[39m
+tty|
+tty|   Learn more: https://github.com/PunGrumpy/keyway#readme
+
+=== COLUMNS and no terminal
+$ COLUMNS=50 keyway help list   (home)
+exit 0
+out|
+out|   ▌ keyway list [query]... [options]
+out|
+out|   List the hosts that match a query. With --recent
+out|   the hosts you connected to last come first, as
+out|   in the picker.
+out|
+out|   Options:
+out|        --json    Output as JSON
+out|        --recent  Put the hosts you connected to
+out|                  last first, as the picker does
+out|
+out|   Global Options: See `keyway --help`
+out|
+out|   Examples:
+out|   List the hosts matching both words
+out|     keyway list new consul
+out|
+out|   Print only the host names
+out|     keyway list | cut -f2
+out|
+out|   List the hosts as JSON
+out|     keyway list --json
+
+=== help wins over an unknown option and over --json
+keyway --bogus -h   (home)   exit 0   out| keyway <version>
+keyway ls --bogus --help   (home)   exit 0   out|   ▌ keyway list [query]... [options]
+keyway --help --json   (home)   exit 0   out| keyway <version>
+keyway doctor extra -h   (home)   exit 0   out|   ▌ keyway doctor [options]
+
+=== an unknown topic
+$ keyway help lst   (home)
+exit 2
+err| Error: unknown command "lst"
+err| Fix: did you mean `keyway help list`? See all commands with `keyway --help`.
+$ keyway help nosuch --json   (home)
+exit 2
+err| {"status":"action_required","reason":"usage","message":"unknown option \"--json\"","fix":"keyway help accepts --help, --no-color, --non-interactive, --version."}
+$ keyway help list extra   (home)
+exit 2
+err| Error: unexpected argument "extra" for keyway help
+err| Fix: keyway help accepts --help, --no-color, --non-interactive, --version.

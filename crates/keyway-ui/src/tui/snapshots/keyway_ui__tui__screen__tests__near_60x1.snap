@@ -1,5 +1,0 @@
----
-source: crates/keyway-ui/src/tui/screen.rs
-expression: shown(&terminal)
----
- 0|  newstg-consul9                       near newstg-consul1

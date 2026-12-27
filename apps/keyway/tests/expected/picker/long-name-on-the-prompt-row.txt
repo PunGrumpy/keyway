@@ -1,0 +1,22 @@
+keyway
+20x2
+
+  0|  Search host, ENV
+  1|  web-00  machine…
+  0: 1 on 236, 2-18 245 on 236
+  1: 1-18 blue reverse
+cursor 2,0
+
+> type "web"
+  0|  web      40 / 40
+  1|  web-00  machine…
+  0: 1 on 236, 2-8 255 on 236, 9-10 on 236, 11-17 245 on 236, 18 on 236
+  1: 1 blue reverse, 2-4 blue bold reverse, 5-18 blue reverse
+cursor 5,0
+
+> ctrl+u, type "wbe-01"
+  0|  wbe-01    1 near
+  1|  web-01  machine…
+  0: 1 on 236, 2-9 255 on 236, 10-11 on 236, 12-17 255 on 236, 18 on 236
+  1: 1-18 blue reverse
+cursor 8,0

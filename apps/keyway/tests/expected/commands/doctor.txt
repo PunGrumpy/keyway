@@ -1,0 +1,473 @@
+=== a sound setup
+$ env -u TERM keyway doctor   (ui)
+exit 0
+out| [doctor] ok=4 warn=1 fail=0
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config and 2 included files
+out| [ok] hosts: 5 hosts, 5 with an ENV label, 4 with a WHAT comment
+out| [ok] ssh: OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+out| [ok] resolve: ssh -G answered for lab-a in <n> ms
+out| [warn] terminal: TERM is not set, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+$ env -u TERM keyway doctor --json   (ui)
+exit 0
+out| {
+out|   "config": "<home>/.ssh/config",
+out|   "summary": {
+out|     "ok": 4,
+out|     "warn": 1,
+out|     "fail": 0
+out|   },
+out|   "checks": [
+out|     {
+out|       "name": "config",
+out|       "status": "ok",
+out|       "detail": "read <home>/.ssh/config and 2 included files"
+out|     },
+out|     {
+out|       "name": "hosts",
+out|       "status": "ok",
+out|       "detail": "5 hosts, 5 with an ENV label, 4 with a WHAT comment"
+out|     },
+out|     {
+out|       "name": "ssh",
+out|       "status": "ok",
+out|       "detail": "OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024"
+out|     },
+out|     {
+out|       "name": "resolve",
+out|       "status": "ok",
+out|       "detail": "ssh -G answered for lab-a in <n> ms"
+out|     },
+out|     {
+out|       "name": "terminal",
+out|       "status": "warn",
+out|       "detail": "TERM is not set, colour off (stdout is not a terminal); the picker needs an interactive terminal",
+out|       "fix": "`keyway <query>` still connects when one host matches"
+out|     }
+out|   ]
+out| }
+
+=== no hosts
+$ env -u TERM keyway doctor   (empty)
+exit 2
+out| [doctor] ok=2 warn=1 fail=1
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config
+out| [fail] hosts: no hosts found in the config or the files it Includes; add `Host` lines; ENV and WHAT come from comments
+out| [ok] ssh: OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+out| [warn] terminal: TERM is not set, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+$ env -u TERM keyway doctor --json   (empty)
+exit 2
+out| {
+out|   "config": "<home>/.ssh/config",
+out|   "summary": {
+out|     "ok": 2,
+out|     "warn": 1,
+out|     "fail": 1
+out|   },
+out|   "checks": [
+out|     {
+out|       "name": "config",
+out|       "status": "ok",
+out|       "detail": "read <home>/.ssh/config"
+out|     },
+out|     {
+out|       "name": "hosts",
+out|       "status": "fail",
+out|       "detail": "no hosts found in the config or the files it Includes",
+out|       "fix": "add `Host` lines; ENV and WHAT come from comments"
+out|     },
+out|     {
+out|       "name": "ssh",
+out|       "status": "ok",
+out|       "detail": "OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024"
+out|     },
+out|     {
+out|       "name": "terminal",
+out|       "status": "warn",
+out|       "detail": "TERM is not set, colour off (stdout is not a terminal); the picker needs an interactive terminal",
+out|       "fix": "`keyway <query>` still connects when one host matches"
+out|     }
+out|   ]
+out| }
+
+=== a skipped include
+$ keyway doctor   (cycle)
+exit 0
+out| [doctor] ok=4 warn=2 fail=0
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config
+out| [ok] hosts: 1 host, 0 with an ENV label, 0 with a WHAT comment
+out| [warn] include: <home>/.ssh/config: skipped, include cycle; remove the Include that points back
+out| [ok] ssh: OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+out| [ok] resolve: ssh -G answered for solo in <n> ms
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+$ keyway doctor --json   (cycle)
+exit 0
+out| {
+out|   "config": "<home>/.ssh/config",
+out|   "summary": {
+out|     "ok": 4,
+out|     "warn": 2,
+out|     "fail": 0
+out|   },
+out|   "checks": [
+out|     {
+out|       "name": "config",
+out|       "status": "ok",
+out|       "detail": "read <home>/.ssh/config"
+out|     },
+out|     {
+out|       "name": "hosts",
+out|       "status": "ok",
+out|       "detail": "1 host, 0 with an ENV label, 0 with a WHAT comment"
+out|     },
+out|     {
+out|       "name": "include",
+out|       "status": "warn",
+out|       "detail": "<home>/.ssh/config: skipped, include cycle",
+out|       "fix": "remove the Include that points back"
+out|     },
+out|     {
+out|       "name": "ssh",
+out|       "status": "ok",
+out|       "detail": "OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024"
+out|     },
+out|     {
+out|       "name": "resolve",
+out|       "status": "ok",
+out|       "detail": "ssh -G answered for solo in <n> ms"
+out|     },
+out|     {
+out|       "name": "terminal",
+out|       "status": "warn",
+out|       "detail": "TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal",
+out|       "fix": "`keyway <query>` still connects when one host matches"
+out|     }
+out|   ]
+out| }
+
+=== ssh -G fails
+$ keyway doctor   (broken)
+exit 2
+out| [doctor] ok=3 warn=1 fail=1
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config
+out| [ok] hosts: 1 host, 0 with an ENV label, 1 with a WHAT comment
+out| [ok] ssh: OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+out| [fail] resolve: ssh -G failed for stg-broken: /home/me/.ssh/config.d/10-staging.conf line 6: Bad configuration option: bogus; run `keyway inspect stg-broken` for ssh's full answer
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+$ keyway doctor --json   (broken)
+exit 2
+out| {
+out|   "config": "<home>/.ssh/config",
+out|   "summary": {
+out|     "ok": 3,
+out|     "warn": 1,
+out|     "fail": 1
+out|   },
+out|   "checks": [
+out|     {
+out|       "name": "config",
+out|       "status": "ok",
+out|       "detail": "read <home>/.ssh/config"
+out|     },
+out|     {
+out|       "name": "hosts",
+out|       "status": "ok",
+out|       "detail": "1 host, 0 with an ENV label, 1 with a WHAT comment"
+out|     },
+out|     {
+out|       "name": "ssh",
+out|       "status": "ok",
+out|       "detail": "OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024"
+out|     },
+out|     {
+out|       "name": "resolve",
+out|       "status": "fail",
+out|       "detail": "ssh -G failed for stg-broken: /home/me/.ssh/config.d/10-staging.conf line 6: Bad configuration option: bogus",
+out|       "fix": "run `keyway inspect stg-broken` for ssh's full answer"
+out|     },
+out|     {
+out|       "name": "terminal",
+out|       "status": "warn",
+out|       "detail": "TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal",
+out|       "fix": "`keyway <query>` still connects when one host matches"
+out|     }
+out|   ]
+out| }
+
+=== ssh -G gives no answer
+$ keyway doctor   (slow)
+exit 0
+out| [doctor] ok=3 warn=2 fail=0
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config
+out| [ok] hosts: 1 host, 0 with an ENV label, 1 with a WHAT comment
+out| [ok] ssh: OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+out| [warn] resolve: ssh -G gave no answer for stg-slow within 2 s; the picker shows a route once ssh -G answers; time `ssh -G -- stg-slow` to find the slow `Match exec` or `ProxyCommand`
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+
+=== no ssh
+$ PATH=/nonexistent-path keyway doctor   (ui)
+exit 2
+out| [doctor] ok=2 warn=1 fail=1
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config and 2 included files
+out| [ok] hosts: 5 hosts, 5 with an ENV label, 4 with a WHAT comment
+out| [fail] ssh: not found on PATH; install OpenSSH, or put `ssh` on your PATH
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+
+=== no config
+$ HOME=/nonexistent-home keyway doctor   (ui)
+exit 2
+out| [doctor] ok=1 warn=1 fail=1
+out| [doctor] config=/nonexistent-home/.ssh/config
+out| [fail] config: cannot read /nonexistent-home/.ssh/config: No such file or directory (os error 2); create `~/.ssh/config`, or make it readable
+out| [ok] ssh: OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+$ HOME=/nonexistent-home keyway doctor --json   (ui)
+exit 2
+out| {
+out|   "config": "/nonexistent-home/.ssh/config",
+out|   "summary": {
+out|     "ok": 1,
+out|     "warn": 1,
+out|     "fail": 1
+out|   },
+out|   "checks": [
+out|     {
+out|       "name": "config",
+out|       "status": "fail",
+out|       "detail": "cannot read /nonexistent-home/.ssh/config: No such file or directory (os error 2)",
+out|       "fix": "create `~/.ssh/config`, or make it readable"
+out|     },
+out|     {
+out|       "name": "ssh",
+out|       "status": "ok",
+out|       "detail": "OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024"
+out|     },
+out|     {
+out|       "name": "terminal",
+out|       "status": "warn",
+out|       "detail": "TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal",
+out|       "fix": "`keyway <query>` still connects when one host matches"
+out|     }
+out|   ]
+out| }
+
+=== names ssh refuses
+$ keyway doctor   (shell)
+exit 0
+out| [doctor] ok=4 warn=3 fail=0
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config
+out| [ok] hosts: 2 hosts, 0 with an ENV label, 0 with a WHAT comment
+out| [warn] include: Host we$b: OpenSSH 9.6 and later refuse a host name with $ in it; give it another name
+out| [warn] include: Host -dash: OpenSSH 9.6 and later refuse a host name that starts with -; give it another name
+out| [ok] ssh: OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+out| [ok] resolve: ssh -G answered for we$b in <n> ms
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+$ keyway doctor --json   (shell)
+exit 0
+out| {
+out|   "config": "<home>/.ssh/config",
+out|   "summary": {
+out|     "ok": 4,
+out|     "warn": 3,
+out|     "fail": 0
+out|   },
+out|   "checks": [
+out|     {
+out|       "name": "config",
+out|       "status": "ok",
+out|       "detail": "read <home>/.ssh/config"
+out|     },
+out|     {
+out|       "name": "hosts",
+out|       "status": "ok",
+out|       "detail": "2 hosts, 0 with an ENV label, 0 with a WHAT comment"
+out|     },
+out|     {
+out|       "name": "include",
+out|       "status": "warn",
+out|       "detail": "Host we$b: OpenSSH 9.6 and later refuse a host name with $ in it",
+out|       "fix": "give it another name"
+out|     },
+out|     {
+out|       "name": "include",
+out|       "status": "warn",
+out|       "detail": "Host -dash: OpenSSH 9.6 and later refuse a host name that starts with -",
+out|       "fix": "give it another name"
+out|     },
+out|     {
+out|       "name": "ssh",
+out|       "status": "ok",
+out|       "detail": "OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024"
+out|     },
+out|     {
+out|       "name": "resolve",
+out|       "status": "ok",
+out|       "detail": "ssh -G answered for we$b in <n> ms"
+out|     },
+out|     {
+out|       "name": "terminal",
+out|       "status": "warn",
+out|       "detail": "TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal",
+out|       "fix": "`keyway <query>` still connects when one host matches"
+out|     }
+out|   ]
+out| }
+
+=== a host named doctor
+$ keyway doctor   (named-doctor)
+exit 0
+out| [doctor] ok=4 warn=1 fail=0
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config
+out| [ok] hosts: 1 host, 0 with an ENV label, 1 with a WHAT comment
+out| [ok] ssh: OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+out| [ok] resolve: ssh -G answered for doctor in <n> ms
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+$ keyway pick doctor   (named-doctor)
+exit 0
+out| ssh -- doctor
+$ keyway -- doctor   (named-doctor)
+exit 0
+out| ssh -- doctor
+$ keyway doctor   (named-doctor, terminal 100 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m NOTE: "doctor" is also a host. Connect with `keyway pick doctor`.
+tty|   \x1b[38;5;245m✓\x1b[39m config     read <home>/.ssh/config
+tty|   \x1b[38;5;245m✓\x1b[39m hosts      1 host, 0 with an ENV label, 1 with a WHAT comment
+tty|   \x1b[38;5;245m✓\x1b[39m ssh        OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+tty|   \x1b[38;5;245m✓\x1b[39m resolve    ssh -G answered for doctor in <n> ms
+tty|   \x1b[38;5;245m✓\x1b[39m terminal   100x24, TERM=xterm-256color, colour on (stdout is a terminal); the picker can open
+tty|                here
+tty|
+tty|   \x1b[38;5;245m5 ok\x1b[39m\x1b[38;5;245m · \x1b[39m\x1b[38;5;245m0 warnings\x1b[39m\x1b[38;5;245m · \x1b[39m\x1b[38;5;245m0 failed\x1b[39m
+
+=== colour reaches only the bracketed token
+$ env -u TERM CLICOLOR_FORCE=1 keyway doctor   (empty)
+exit 2
+out| [doctor] ok=2 warn=1 fail=1
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config
+out| \x1b[31m[fail]\x1b[39m hosts: no hosts found in the config or the files it Includes; add `Host` lines; ENV and WHAT come from comments
+out| [ok] ssh: OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+out| \x1b[33m[warn]\x1b[39m terminal: TERM is not set, colour on (CLICOLOR_FORCE is set); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+$ CLICOLOR_FORCE=1 NO_COLOR=1 keyway doctor   (empty)
+exit 2
+out| [doctor] ok=2 warn=1 fail=1
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config
+out| [fail] hosts: no hosts found in the config or the files it Includes; add `Host` lines; ENV and WHAT come from comments
+out| [ok] ssh: OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+out| [warn] terminal: TERM=xterm-256color, colour off (NO_COLOR is set); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+
+=== why the picker would not open
+$ keyway --non-interactive doctor   (ui)
+exit 0
+out| [doctor] ok=4 warn=1 fail=0
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config and 2 included files
+out| [ok] hosts: 5 hosts, 5 with an ENV label, 4 with a WHAT comment
+out| [ok] ssh: OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+out| [ok] resolve: ssh -G answered for lab-a in <n> ms
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); --non-interactive never opens the picker; leave out `--non-interactive` to open the picker; with it, `keyway <host>` connects only to an exact host name or alias
+$ TERM=dumb keyway doctor   (ui)
+exit 0
+out| [doctor] ok=4 warn=1 fail=0
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config and 2 included files
+out| [ok] hosts: 5 hosts, 5 with an ENV label, 4 with a WHAT comment
+out| [ok] ssh: OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+out| [ok] resolve: ssh -G answered for lab-a in <n> ms
+out| [warn] terminal: TERM=dumb, colour off (TERM=dumb); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+
+=== a checklist at a terminal
+$ keyway doctor   (ui, terminal 100 wide)
+exit 0
+tty|   \x1b[38;5;245m✓\x1b[39m config     read <home>/.ssh/config and 2 included files
+tty|   \x1b[38;5;245m✓\x1b[39m hosts      5 hosts, 5 with an ENV label, 4 with a WHAT comment
+tty|   \x1b[38;5;245m✓\x1b[39m ssh        OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+tty|   \x1b[38;5;245m✓\x1b[39m resolve    ssh -G answered for lab-a in <n> ms
+tty|   \x1b[38;5;245m✓\x1b[39m terminal   100x24, TERM=xterm-256color, colour on (stdout is a terminal); the picker can open
+tty|                here
+tty|
+tty|   \x1b[38;5;245m5 ok\x1b[39m\x1b[38;5;245m · \x1b[39m\x1b[38;5;245m0 warnings\x1b[39m\x1b[38;5;245m · \x1b[39m\x1b[38;5;245m0 failed\x1b[39m
+$ TERM=dumb keyway doctor   (broken, terminal 80 wide)
+exit 2
+tty|   ✓ config     read <home>/.ssh/config
+tty|   ✓ hosts      1 host, 0 with an ENV label, 1 with a WHAT comment
+tty|   ✓ ssh        OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+tty|   ✗ resolve    ssh -G failed for stg-broken:
+tty|                /home/me/.ssh/config.d/10-staging.conf line 6: Bad configuration
+tty|                option: bogus
+tty|       Fix  run `keyway inspect stg-broken` for ssh's full answer
+tty|   ! terminal   80x24, TERM=dumb, colour off (TERM=dumb); the picker needs a
+tty|                terminal that moves the cursor (TERM=dumb)
+tty|       Fix  set `TERM` to your terminal's type, such as `xterm-256color`; `keyway
+tty|            <query>` still connects when one host matches
+tty|
+tty|   3 ok · 1 warning · 1 failed
+$ TERM=dumb keyway doctor   (broken, terminal 50 wide)
+exit 2
+tty|   ✓ config     read
+tty|                <home>/.ssh/co
+tty|                nfig
+tty|   ✓ hosts      1 host, 0 with an ENV label, 1 with
+tty|                a WHAT comment
+tty|   ✓ ssh        OpenSSH_9.6p1 Ubuntu-3ubuntu13.5,
+tty|                OpenSSL 3.0.13 30 Jan 2024
+tty|   ✗ resolve    ssh -G failed for stg-broken:
+tty|                /home/me/.ssh/config.d/10-staging.c
+tty|                onf line 6: Bad configuration
+tty|                option: bogus
+tty|       Fix  run `keyway inspect stg-broken` for
+tty|            ssh's full answer
+tty|   ! terminal   50x24, TERM=dumb, colour off
+tty|                (TERM=dumb); the picker needs a
+tty|                terminal that moves the cursor
+tty|                (TERM=dumb)
+tty|       Fix  set `TERM` to your terminal's type,
+tty|            such as `xterm-256color`; `keyway
+tty|            <query>` still connects when one host
+tty|            matches
+tty|
+tty|   3 ok · 1 warning · 1 failed
+$ keyway doctor   (warns, terminal 80 wide)
+exit 0
+tty|   \x1b[38;5;245m✓\x1b[39m config     read <home>/.ssh/config
+tty|   \x1b[38;5;245m✓\x1b[39m hosts      2 hosts, 0 with an ENV label, 0 with a WHAT comment
+tty|   \x1b[33m!\x1b[39m include    <home>/.ssh/config: skipped, include cycle
+tty|       \x1b[38;5;245mFix\x1b[39m  remove the Include that points back
+tty|   \x1b[38;5;245m✓\x1b[39m ssh        OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+tty|   \x1b[38;5;245m✓\x1b[39m resolve    ssh -G answered for warm-a in <n> ms
+tty|   \x1b[38;5;245m✓\x1b[39m terminal   80x24, TERM=xterm-256color, colour on (stdout is a terminal); the
+tty|                picker can open here
+tty|
+tty|   \x1b[38;5;245m5 ok\x1b[39m\x1b[38;5;245m · \x1b[39m\x1b[33m1 warning\x1b[39m\x1b[38;5;245m · \x1b[39m\x1b[38;5;245m0 failed\x1b[39m
+
+=== only one stream is a terminal
+$ keyway doctor   (broken, terminal 100 wide, stderr is a pipe)
+exit 2
+out|   \x1b[38;5;245m✓\x1b[39m config     read <home>/.ssh/config
+out|   \x1b[38;5;245m✓\x1b[39m hosts      1 host, 0 with an ENV label, 1 with a WHAT comment
+out|   \x1b[38;5;245m✓\x1b[39m ssh        OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+out|   \x1b[31m✗\x1b[39m resolve    ssh -G failed for stg-broken: /home/me/.ssh/config.d/10-staging.conf line 6: Bad
+out|                configuration option: bogus
+out|       \x1b[38;5;245mFix\x1b[39m  run `\x1b[36mkeyway inspect stg-broken\x1b[39m` for ssh's full answer
+out|   \x1b[38;5;245m✓\x1b[39m terminal   100x24, TERM=xterm-256color, colour on (stdout is a terminal); the picker can open
+out|                here
+out|
+out|   \x1b[38;5;245m4 ok\x1b[39m\x1b[38;5;245m · \x1b[39m\x1b[38;5;245m0 warnings\x1b[39m\x1b[38;5;245m · \x1b[39m\x1b[31m1 failed\x1b[39m
+$ keyway doctor   (broken, terminal 100 wide, stdout is a pipe)
+exit 2
+out| [doctor] ok=3 warn=1 fail=1
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config
+out| [ok] hosts: 1 host, 0 with an ENV label, 1 with a WHAT comment
+out| [ok] ssh: OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+out| [fail] resolve: ssh -G failed for stg-broken: /home/me/.ssh/config.d/10-staging.conf line 6: Bad configuration option: bogus; run `keyway inspect stg-broken` for ssh's full answer
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches

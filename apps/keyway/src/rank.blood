@@ -1,0 +1,407 @@
+/// Which hosts a query finds, and in what order.
+namespace keyway.rank
+
+@derive(Copy, Eq)
+pub enum Field {
+    Env
+    Host
+    What
+    /// Searched and never drawn.
+    Alias
+    /// `HostName`, `User` or a `RemoteCommand` hop: searched only for a word no name matches.
+    Written
+}
+
+priv struct Searched {
+    field: Field,
+    text: keyway.nucleo.Text,
+}
+
+pub struct Item {
+    pub entry: keyway.config.Entry,
+    pub last: Option<keyway.history.Last>,
+    fields: Vec<Searched>,
+    shown_len: u64,
+}
+
+pub struct Word {
+    atom: keyway.nucleo.Atom,
+    /// A plain word that no field of any host contains: fuzzy, but each matched character starts a
+    /// word or directly follows the previous one, so `pdb1` finds `prod-db1` and not
+    /// `prod-bastion1`.
+    word_starts: bool,
+    /// Looks in `Written` fields only, else in the name fields only.
+    written: bool,
+}
+
+pub struct Ranker {
+    pub items: Vec<Item>,
+    /// Some host has a last use.
+    pub remembers: bool,
+    words: Vec<Word>,
+}
+
+/// Byte ranges.
+@derive(Copy, Eq)
+pub struct Range {
+    pub from: u64,
+    pub to: u64,
+}
+
+pub struct Hits {
+    pub env: Vec<Range>,
+    pub host: Vec<Range>,
+    pub what: Vec<Range>,
+}
+
+pub fn Ranker.new(move entries: Vec<keyway.config.Entry>, recents: keyway.history.Recents) -> Ranker {
+    let items: Vec<Item> = []
+    let known = keyway.nucleo.Known.none()
+    for entry in move entries { items.push(item(move entry, recents, mut known)) }
+    let remembers = items.any { item => item.last.is_some() }
+    Ranker { items: move items, remembers, words: [] }
+}
+
+priv fn item(
+    move entry: keyway.config.Entry, recents: keyway.history.Recents, mut known: keyway.nucleo.Known,
+) -> Item {
+    let fields: Vec<Searched> = [
+        searched(.Env, entry.env, mut known),
+        searched(.Host, entry.host, mut known),
+        searched(.What, entry.what, mut known),
+    ]
+    for alias in entry.aliases { fields.push(searched(.Alias, alias, mut known)) }
+    if entry.hostname is .Some(value) { fields.push(searched(.Written, value, mut known)) }
+    if entry.user is .Some(value) { fields.push(searched(.Written, value, mut known)) }
+    if entry.hop is .Some(value) { fields.push(searched(.Written, value, mut known)) }
+    let shown = "${entry.env}\t${entry.host}\t${entry.what}"
+    Item {
+        last: recents.last(entry),
+        entry: move entry,
+        fields: move fields,
+        shown_len: std.text.char_count(keyway.text.trim(shown)),
+    }
+}
+
+priv fn searched(field: Field, text: str, mut known: keyway.nucleo.Known) -> Searched {
+    Searched { field, text: keyway.nucleo.Text.of(text, mut known) }
+}
+
+/// The query split at spaces, as nucleo splits it: `\ ` is a space inside a word.
+priv fn tokens(query: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let from: u64 = 0
+    let escaped = false
+    for at in 0..query.len() {
+        let c = query.byte(at)
+        if c == ' ' && !escaped {
+            if at > from { out.push(query[from..at].clone()) }
+            from = at + 1
+        }
+        escaped = c == '\\'
+    }
+    if query.len() > from { out.push(query[from..query.len()].clone()) }
+    out
+}
+
+/// Every word of the query, operators parsed. `user@host`, as pasted from an ssh command line, is
+/// its host part. A leading `!` negates the host.
+priv fn parse(query: str) -> Vec<Word> {
+    let words: Vec<Word> = []
+    for token in tokens(query) {
+        let text = token.clone()
+        if at_sign(token) is .Some(at) {
+            text = token[at + 1..token.len()].clone()
+            if token.starts_with("!") { text = "!$text" }
+        }
+        if Word.new(text) is .Some(word) { words.push(word) }
+    }
+    words
+}
+
+priv fn at_sign(token: str) -> Option<u64> {
+    let at = (try token.rfind("@")).ok()?
+    if at > 0 && at + 1 < token.len() { .Some(at) } else { .None }
+}
+
+/// Words before `user@host` are more to match, or a command.
+priv fn host_after_user(query: str) -> Option<str> {
+    let at = at_sign(query)?
+    if query[0..at].contains(" ") { .None } else { .Some(query[at + 1..query.len()].clone()) }
+}
+
+pub fn Word.new(token: str) -> Option<Word> {
+    let atom = keyway.nucleo.Atom.parse(token)
+    if atom.needle.len() == 0 { return .None }
+    .Some(Word { atom: move atom, word_starts: false, written: false })
+}
+
+priv fn Word.is_plain(word: Word) -> bool { word.atom.kind == .Fuzzy && !word.atom.negative }
+
+priv fn needle_text(atom: keyway.nucleo.Atom) -> str {
+    let out = ""
+    for c in atom.needle { out.push_scalar(c) }
+    out
+}
+
+priv fn Word.find(word: Word, text: keyway.nucleo.Text, mut hits: Vec<u64>) -> Option<u64> {
+    hits.clear()
+    let score = word.atom.find(text, mut hits)?
+    hits.sort()
+    // nucleo returns its best match, which may use a letter inside a word where a worse one starts
+    // a word: `pw1` in `prod-worker101-1`.
+    if word.word_starts && !all_start(text, hits) { hits = word_starts(word.atom, text)? }
+    .Some(score)
+}
+
+priv fn all_start(text: keyway.nucleo.Text, hits: Vec<u64>) -> bool {
+    for i in 0..hits.len() {
+        let follows = i > 0 && hits[i - 1] + 1 == hits[i]
+        if !follows && !starts_word(text, hits[i]) { return false }
+    }
+    true
+}
+
+/// The character is the first, comes after one that is not a letter or digit, or is a digit after
+/// a letter, as the `1` in `consul1`.
+priv fn starts_word(text: keyway.nucleo.Text, at: u64) -> bool {
+    if at == 0 { return true }
+    let before = text.letters[at - 1].c
+    !keyway.unicode.is_alphanumeric(before)
+        || (keyway.unicode.is_numeric(text.letters[at].c) && !keyway.unicode.is_numeric(before))
+}
+
+/// Where each letter of the word goes so that it starts a word or follows the letter before it: the
+/// last such places.
+priv fn word_starts(atom: keyway.nucleo.Atom, text: keyway.nucleo.Text) -> Option<Vec<u64>> {
+    let field: Vec<u32> = text.letters.map { letter => atom.read(letter.c) }
+    // For each letter, the places it can take with every letter before it placed too.
+    let places: Vec<Vec<u64>> = []
+    for letter: u32 in atom.needle {
+        let here: Vec<u64> = []
+        for at in 0..field.len() {
+            if field[at] != letter { continue }
+            let fits = if places.is_empty() {
+                starts_word(text, at)
+            } else {
+                let before = places[places.len() - 1].clone()
+                (at > 0 && before.contains(at - 1))
+                    || (!before.is_empty() && before[0] < at && starts_word(text, at))
+            }
+            if fits { here.push(at) }
+        }
+        if here.is_empty() { return .None }
+        places.push(move here)
+    }
+    let out: Vec<u64> = []
+    let next = field.len()
+    let row = places.len()
+    while row > 0 {
+        row -= 1
+        let left = places[row].len()
+        while left > 0 && places[row][left - 1] >= next { left -= 1 }
+        if left == 0 { return .None }
+        next = places[row][left - 1]
+        out.push(next)
+    }
+    out.reverse()
+    .Some(out)
+}
+
+priv fn best(item: Item, word: Word, mut hits: Vec<u64>) -> Option<u64> {
+    let best: Option<u64> = .None
+    for searched in item.fields {
+        if (searched.field == .Written) != word.written { continue }
+        if word.find(searched.text, mut hits) is .Some(score) && score >= (best ?? 0) {
+            best = .Some(score)
+        }
+    }
+    best
+}
+
+/// Each word looks in the name fields when some host's name fields match it, else in the written
+/// ones when some host's match it. A plain word matches as a substring there; only when no field
+/// of any host contains it does it fall back to word starts in the names.
+priv fn settle(items: Vec<Item>, query: str) -> Vec<Word> {
+    let out: Vec<Word> = []
+    let hits: Vec<u64> = []
+    for word in parse(query) {
+        let plain = word.is_plain()
+        let probe = word.clone()
+        if plain {
+            probe.atom = keyway.nucleo.Atom.new(needle_text(word.atom), .Substring, false)
+        }
+        let settled = false
+        for written in [false, true] {
+            probe.written = written
+            settled = items.any { item => best(item, probe, mut hits).is_some() }
+            if settled { break }
+        }
+        if settled {
+            out.push(move probe)
+        } else {
+            let left = word.clone()
+            left.word_starts = plain
+            out.push(move left)
+        }
+    }
+    out
+}
+
+/// The items the query finds, best first. An empty query lists used hosts first, the latest first,
+/// then the rest in file order. A query puts the host it names first, then sorts by score, last
+/// use, shown length and file order.
+pub fn Ranker.rank(mut ranker: Ranker, query: str) -> Vec<u64> { ranker.rank_naming(query, query) }
+
+/// `rank` for one word that is text, not a query: its operators are escaped.
+pub fn Ranker.rank_text(mut ranker: Ranker, text: str) -> Vec<u64> {
+    let query = text.replace(" ", "\\ ")
+    if query.starts_with("!") || query.starts_with("^") || query.starts_with("'") { query = "\\$query" }
+    if query.ends_with("$$") { query = "${query[0..query.len() - 1]}\\$$" }
+    ranker.rank_naming(query, text)
+}
+
+/// The hosts with a name one typing slip from `typed`, or from the host of its `user@host`, the
+/// one used last first and then in file order. Smart case, as in a search. No word of the query is
+/// in them, so none has hits. A query with an operator is no name with a slip: `!web` is one
+/// letter from the very host it leaves out.
+pub fn Ranker.near(mut ranker: Ranker, typed: str) -> Vec<u64> {
+    ranker.words = []
+    let near: Vec<u64> = []
+    if parse(typed).any({ word => !word.is_plain() }) { return near }
+    let name = keyway.text.trim(typed).to_owned()
+    name = host_after_user(name) ?? name
+    let letters = keyway.text.scalars(name)
+    let fold = !(letters.any { c => keyway.typo.is_uppercase(c) })
+    for i in 0..ranker.items.len() {
+        for other in ranker.items[i].entry.names() {
+            let other = if fold { keyway.typo.lowercase(other) } else { keyway.text.scalars(other) }
+            if keyway.typo.is_typo(letters, other) {
+                near.push(i)
+                break
+            }
+        }
+    }
+    let items = ranker.items.view_of()
+    near.sort_by { a, b => age_key(items[b]).cmp(age_key(items[a])).then(a.cmp(b)) }
+    near
+}
+
+priv fn Ranker.rank_naming(mut ranker: Ranker, query: str, name: str) -> Vec<u64> {
+    ranker.words = settle(ranker.items, query)
+    let named = ranker.named(name)
+    let scores: Vec<u64> = Vec.with_capacity(ranker.items.len())
+    let found: Vec<u64> = []
+    let hits: Vec<u64> = []
+    for i in 0..ranker.items.len() {
+        let score = total(ranker.items[i], ranker.words, mut hits)
+        scores.push(score ?? 0)
+        if score.is_some() || named == .Some(i) { found.push(i) }
+    }
+    if named is .Some(first) { scores[first] = std.u64.MAX }
+    let by_score = !ranker.words.is_empty()
+    let items = ranker.items.view_of()
+    found.sort_by { a, b =>
+        scores[b].cmp(scores[a])
+            .then(age_key(items[b]).cmp(age_key(items[a])))
+            .then(if by_score { items[a].shown_len.cmp(items[b].shown_len) } else { .Equal })
+            .then(a.cmp(b))
+    }
+    found
+}
+
+/// Orders a host never used below every used one.
+priv fn age_key(item: Item) -> u64 {
+    match item.last {
+        .Some(last) => std.num.min(last.at, std.u64.MAX - 1) + 1,
+        .None => 0,
+    }
+}
+
+/// The host the query names, by the rule `Picker.resolve` connects by. Enter then takes the host
+/// `keyway <query>` would, not a longer name that ties with it. It is listed even when its name
+/// reads as a search that misses it, as `^web` does. `user@host` names what its host part names.
+priv fn Ranker.named(ranker: Ranker, query: str) -> Option<u64> {
+    let name = keyway.text.trim(query).to_owned()
+    if ranker.exactly(name) is .Some(item) { return .Some(item) }
+    ranker.exactly(host_after_user(name)?)
+}
+
+pub fn Ranker.exactly(ranker: Ranker, name: str) -> Option<u64> {
+    let aliased: Option<u64> = .None
+    let shared = false
+    for i in 0..ranker.items.len() {
+        let entry = ranker.items[i].entry
+        if entry.host == name { return .Some(i) }
+        if entry.aliases.contains(name) {
+            shared = aliased.is_some()
+            if !shared { aliased = .Some(i) }
+        }
+    }
+    if shared { .None } else { aliased }
+}
+
+pub fn Ranker.ago(ranker: Ranker, at: u64) -> str {
+    match ranker.items[at].last { .Some(last) => last.ago.clone(), .None => "" }
+}
+
+priv fn total(item: Item, words: Vec<Word>, mut hits: Vec<u64>) -> Option<u64> {
+    let sum: u64 = 0
+    for word in words {
+        match best(item, word, mut hits) {
+            .Some(score) => {
+                if word.atom.negative { return .None }
+                sum += score
+            }
+            .None => if !word.atom.negative { return .None },
+        }
+    }
+    .Some(sum)
+}
+
+pub fn Ranker.hits(ranker: Ranker, at: u64) -> Hits {
+    let item = ranker.items[at]
+    let env: Vec<u64> = []
+    let host: Vec<u64> = []
+    let what: Vec<u64> = []
+    let hits: Vec<u64> = []
+    for word in ranker.words {
+        if word.atom.negative || word.written { continue }
+        for searched in item.fields {
+            if word.find(searched.text, mut hits).is_none() { continue }
+            match searched.field {
+                .Env => env.append_copy(hits),
+                .Host => host.append_copy(hits),
+                .What => what.append_copy(hits),
+                .Alias | .Written => {}
+            }
+        }
+    }
+    Hits {
+        env: ranges(item.entry.env, mut env),
+        host: ranges(item.entry.host, mut host),
+        what: ranges(item.entry.what, mut what),
+    }
+}
+
+priv fn ranges(text: str, mut positions: Vec<u64>) -> Vec<Range> {
+    positions.sort()
+    let out: Vec<Range> = []
+    let wanted: u64 = 0
+    let position: u64 = 0
+    for (start, c) in text.char_indices() {
+        while wanted < positions.len() && positions[wanted] < position { wanted += 1 }
+        if wanted == positions.len() { break }
+        if positions[wanted] == position {
+            let end = start + keyway.text.scalar_len(c)
+            let n = out.len()
+            if n > 0 && out[n - 1].to == start {
+                out[n - 1].to = end
+            } else {
+                out.push(Range { from: start, to: end })
+            }
+        }
+        position += 1
+    }
+    out
+}

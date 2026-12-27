@@ -1,0 +1,91 @@
+namespace keyway
+
+test "each stream decides for itself" {
+    for (terminal, flag, name, value, color, attributes, reason) in [
+        (true, false, "", "", true, true, "stdout is a terminal"),
+        (false, false, "", "", false, false, "stdout is not a terminal"),
+        (true, true, "", "", false, true, "--no-color"),
+        (false, true, "", "", false, false, "--no-color"),
+        (true, false, "NO_COLOR", "1", false, true, "NO_COLOR is set"),
+        (true, false, "NO_COLOR", "", true, true, "stdout is a terminal"),
+        (false, false, "CLICOLOR_FORCE", "1", true, true, "CLICOLOR_FORCE is set"),
+        (false, false, "CLICOLOR_FORCE", "0", false, false, "stdout is not a terminal"),
+        (false, false, "CLICOLOR_FORCE", "", false, false, "stdout is not a terminal"),
+        (true, true, "NO_COLOR", "1", false, true, "--no-color"),
+        (true, false, "TERM", "dumb", false, false, "TERM=dumb"),
+        (false, false, "TERM", "dumb", false, false, "TERM=dumb"),
+    ] {
+        provide { std.sys.Env.Test } {
+            if !name.is_empty() { std.sys.Env.Test.set(name, value) }
+            let colors = Colors.of(terminal, flag)
+            assert (colors.color, colors.attributes, colors.reason.words()) == (color, attributes, reason.clone())
+        }
+    }
+}
+
+test "NO_COLOR beats CLICOLOR_FORCE, which beats a dumb terminal" {
+    provide { std.sys.Env.Test } {
+        std.sys.Env.Test.set("CLICOLOR_FORCE", "1")
+        std.sys.Env.Test.set("TERM", "dumb")
+        assert Colors.of(false, false) == Colors { color: true, attributes: true, reason: .Forced }
+        std.sys.Env.Test.set("NO_COLOR", "1")
+        assert Colors.of(false, false) == Colors { color: false, attributes: false, reason: .NoColorEnv }
+    }
+}
+
+test "text wraps at a space, and inside a word only when it must" {
+    let cases: Vec<(str, u64, str)> = [
+        ("one two three", 13, "one two three"), ("one two three", 7, "one two|three"),
+        ("one two three", 6, "one|two|three"), ("one two", 3, "one|two"),
+        ("a/very/long/path end", 6, "a/very|/long/|path|end"), ("", 10, ""), ("abc", 0, "a|b|c"),
+        ("日本語 です", 4, "日本|語|です"), ("日本", 1, "日|本"), ("สวัสดี ok", 4, "สวัสดี|ok"),
+    ]
+    for (text, width, want) in cases { assert std.text.join(wrap(text, width), "|") == want }
+    for width in 1u64..21 {
+        for line in wrap("TERM is not set, colour off (stdout is not a terminal)", width) {
+            assert keyway.unicode.columns(line) <= width
+            assert !line.starts_with(" ") && !line.ends_with(" ")
+        }
+    }
+}
+
+test "a backticked span is painted, across lines too, and an unpaired one is not" {
+    let painted = Colors { color: true, attributes: true }
+    let on = "\u{1b}[36m"
+    let off = "\u{1b}[39m"
+    assert typed_lines(painted, ["run `a", "b` now"]) == ["run `${on}a$off", "${on}b$off` now"]
+    assert typed_lines(painted, ["run `a", "b now"]) == ["run `a", "b now"]
+}
+
+test "a letter is as wide as it is drawn, with its marks" {
+    let cases: Vec<(str, u64, u64)> = [
+        ("", 0, 0), ("web", 3, 3), ("日本", 2, 4), ("สวัสดี", 4, 4), ("ｶﾞ", 1, 2), ("لا", 2, 2),
+        ("👩\u{200d}💻", 1, 2), ("👩\u{200d}\u{301}\u{200d}💻", 2, 4), ("🇹🇭🇯🇵", 2, 4), ("e\u{301}", 1, 1), ("\u{1780}\u{17d2}\u{1780}", 1, 1),
+    ]
+    for (text, clusters, cells) in cases {
+        assert (text.clone(), keyway.unicode.clusters(text).len(), keyway.unicode.columns(text)) == (text.clone(), clusters, cells)
+    }
+}
+
+const LETTERS: [u32; 18] = [
+    0x20, 0x61, 0x65, 0x301, 0xe01, 0xe33, 0xe31, 0x65e5, 0xff76, 0xff9e, 0x1f469, 0x200d, 0x1f4bb,
+    0xfe0f, 0x1f1f9, 0x1f1ed, 0x1780, 0x17d2,
+]
+
+test "whatever the text, no letter is lost and a cut cell fits" (_seed: u64, mut t: std.Tape) {
+    let text = ""
+    for _ in 0..t.pick(13) { text.push(std.text.from_scalar(LETTERS[t.pick(LETTERS.len())])) }
+    let bytes: u64 = 0
+    let cells: u64 = 0
+    for cluster in keyway.unicode.clusters(text) {
+        bytes += cluster.len
+        cells += cluster.cells
+    }
+    assert (bytes, cells) == (text.len(), keyway.unicode.columns(text))
+    let whole: Vec<Run> = [Run { text: text.clone(), matched: false }]
+    for limit in 0u64..14 {
+        let cut = keyway.text.fit(whole, limit)
+        assert keyway.text.run_columns(cut) <= limit
+        assert cells > limit || cut == whole
+    }
+}

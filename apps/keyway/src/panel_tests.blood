@@ -1,0 +1,290 @@
+namespace keyway.tui.tests
+
+priv fn space(cols: u64, rows: u64) -> keyway.tui.Space { keyway.tui.Space { cols, rows } }
+
+test "the terminal's size places the panel" {
+    let cases: Vec<(u64, u64, (u64, u64, u64, u64), bool)> = [
+        (120, 30, (5, 1, 110, 28), true),
+        (80, 24, (2, 1, 76, 22), true),
+        (200, 50, (45, 1, 110, 48), true),
+        (60, 24, (2, 1, 56, 22), true),
+        (59, 24, (0, 0, 59, 24), false),
+        (80, 10, (2, 1, 76, 8), true),
+        (80, 9, (0, 0, 80, 9), false),
+        (80, 0, (0, 0, 80, 1), false),
+        (0, 24, (0, 0, 0, 24), false),
+    ]
+    for (cols, rows, want, border) in cases {
+        let panel = keyway.tui.panel(space(cols, rows))
+        let area = panel.area
+        assert (area.left, area.top, area.cols, area.rows) == want && panel.border == border
+    }
+}
+
+test "a short terminal gives up the blank row, then the footer, and the help pages" {
+    // cols rows help => gap list help hint
+    let cases: Vec<(u64, u64, bool, (bool, u64, u64, bool))> = [
+        (60, 24, false, (true, 16, 0, true)),
+        (60, 14, false, (true, 6, 0, true)),
+        (60, 6, false, (true, 3, 0, true)),
+        (60, 5, false, (false, 3, 0, true)),
+        (60, 3, false, (false, 1, 0, true)),
+        (60, 2, false, (false, 1, 0, false)),
+        (60, 1, false, (false, 0, 0, false)),
+        (60, 0, false, (false, 0, 0, false)),
+        (80, 10, false, (false, 3, 0, true)),
+        (80, 9, false, (true, 6, 0, true)),
+        (60, 24, true, (true, 3, 13, true)),
+        (60, 20, true, (true, 1, 11, true)),
+        (60, 19, true, (true, 1, 10, true)),
+        (60, 6, true, (true, 1, 2, true)),
+        (60, 5, true, (false, 3, 0, true)),
+        (80, 12, true, (true, 1, 3, true)),
+    ]
+    for (cols, rows, help, want) in cases {
+        let plan = keyway.tui.plan(space(cols, rows), help)
+        assert (plan.gap, plan.list, plan.help, plan.hint) == want
+    }
+}
+
+test "at any size the panel is inside the terminal and its rows add up" {
+    for cols in [0u64, 1, 59, 60, 61, 80, 113, 114, 115, 230] {
+        for rows in 0..61 {
+            for help in [false, true] {
+                let plan = keyway.tui.plan(space(cols, rows), help)
+                let area = plan.panel.area
+                assert area.right() <= cols && area.bottom() <= std.num.max(rows, 1)
+                assert !plan.panel.border || cols - area.right() - area.left <= 1
+                let used = 1 + plan.list + plan.help + (if plan.gap { 1 } else { 0 }) + (if plan.hint { 1 } else { 0 })
+                assert used == plan.panel.inner_rows()
+                assert plan.panel == keyway.tui.plan(space(cols, rows), !help).panel
+                assert used < 2 || plan.list >= 1
+                assert used < 3 || plan.hint
+            }
+        }
+    }
+}
+
+test "a terminal that reports no size is taken as 80x24" {
+    let usual = space(80, 24)
+    assert keyway.tui.Space.reported(0, 0) == usual && keyway.tui.Space.reported(0, 30) == usual
+    assert keyway.tui.Space.reported(100, 0) == usual && keyway.tui.Space.reported(30, 2) == space(30, 2)
+}
+
+test "the window follows the cursor and leaves no room at the end" {
+    // scroll cursor len room => scroll
+    let cases: Vec<(u64, u64, u64, u64, u64)> = [
+        (0, 0, 20, 5, 0), (0, 5, 20, 5, 1), (3, 2, 20, 5, 2), (10, 11, 12, 5, 7), (4, 4, 20, 0, 4),
+        (0, 0, 0, 5, 0), (5, 7, 8, 5, 3), (0, 4, 20, 6, 0), (5, 0, 6, 8, 0), (0, 19, 20, 5, 15),
+    ]
+    for (scroll, cursor, len, room, want) in cases {
+        assert keyway.window.scroll_to_show(scroll, cursor, len, room) == want
+    }
+    assert keyway.window.shown(2, 5, 5) == 3 && keyway.window.shown(0, 5, 3) == 3
+    assert keyway.window.shown(3, 5, 9) == 2 && keyway.window.shown(9, 5, 5) == 0
+}
+
+test "the help takes the list down to one row, then pages" {
+    // room keys => rows per_page pages
+    let cases: Vec<(u64, u64, (u64, u64, u64))> = [
+        (16, 10, (11, 10, 1)), (12, 10, (11, 10, 1)), (11, 10, (10, 8, 2)), (9, 10, (8, 6, 2)),
+        (8, 10, (7, 5, 2)), (6, 10, (5, 3, 4)), (4, 10, (3, 1, 10)), (3, 10, (2, 1, 10)),
+        (2, 10, (0, 0, 0)), (0, 10, (0, 0, 0)), (16, 0, (0, 0, 0)),
+    ]
+    for (room, keys, want) in cases {
+        let help = keyway.keyhelp.key_help(room, keys)
+        assert (help.rows, help.per_page, help.pages) == want
+    }
+}
+
+test "every key is on exactly one page, whatever the room" {
+    for room in 0..31 {
+        for keys in 0..keyway.keymap.KEYS + 1 {
+            let help = keyway.keyhelp.key_help(room, keys)
+            assert help.rows == 0 || help.rows < room
+            let seen: u64 = 0
+            let first: Option<u64> = if help.rows == 0 { .None } else { .Some(0) }
+            while first is .Some(from) {
+                assert help.page(from) is .Some(page) && page.from == seen && page.to > seen && page.to - seen <= help.per_page
+                seen = (help.page(from) ?? keyway.keyhelp.HelpPage { blank: false, from: 0, to: 0, page: 0, pages: 0 }).to
+                first = help.next(from)
+            }
+            assert seen == keys || help.rows == 0
+        }
+    }
+    assert keyway.keyhelp.key_help(3, 12).page(0) is .Some(page) && !page.blank
+    assert keyway.keyhelp.key_help(4, 12).page(0) is .Some(page) && page.blank
+}
+
+test "every key row is written in the docs" {
+    provide { std.sys.SystemFs } {
+        let docs = std.sys.Fs.read_text("../../docs/picker.md")?
+        for binding in keyway.keymap.BINDINGS {
+            let listed = false
+            for line in docs.lines() {
+                if line.contains(binding.keys) && line.contains(binding.does) { listed = true }
+            }
+            assert listed
+        }
+    }
+}
+
+priv fn view(matched: u64, query: str, help: bool) -> keyway.picker.View {
+    keyway.picker.View {
+        query: query.clone(),
+        reading: .Typed,
+        matched,
+        total: std.num.max(matched, 5),
+        rows: [],
+        help,
+        help_page: .None,
+        recents: false,
+        suggestion: .None,
+    }
+}
+
+priv fn caps(view: keyway.picker.View, room: u64) -> str {
+    let out: Vec<str> = []
+    for cap in keyway.hints.hint(view, room) {
+        out.push(if cap.label.is_empty() { cap.key.clone() } else { "${cap.label} ${cap.key}" })
+    }
+    std.text.join(out, ", ")
+}
+
+test "the footer drops Quit first, then the labels" {
+    let cases: Vec<(u64, str, bool, u64, str)> = [
+        (5, "", false, 78, "Keys ?, Quit esc, Connect ↵"),
+        (2, "consul", false, 78, "Keys f1, Quit esc, Connect ↵"),
+        (0, "zzzz", false, 78, "Keys f1, Quit esc"),
+        (5, "", true, 78, "Close esc, Connect ↵"),
+        (0, "zzzz", true, 78, "Close esc"),
+        (5, "", false, 77, "Keys ?, Quit esc, Connect ↵"),
+        (5, "", false, 76, "Keys ?, Connect ↵"),
+        (5, "", false, 44, "Keys ?, Connect ↵"),
+        (5, "", false, 43, "?, ↵"),
+        (0, "zzzz", false, 0, "f1"),
+        (5, "", true, 9, "esc, ↵"),
+    ]
+    for (matched, query, help, room, want) in cases {
+        std.test.assert_eq_str("$matched $query $help $room", caps(view(matched, query, help), room), want)
+    }
+    assert keyway.hints.counter(view(5, "", false)) == "5 hosts"
+    assert keyway.hints.counter(view(2, "con", false)) == "2 / 5"
+    assert keyway.hints.counter(keyway.picker.View { total: 1, ..view(1, "", false) }) == "1 host"
+    assert keyway.hints.counter(keyway.picker.View { total: 0, ..view(0, "", false) }) == "0 hosts"
+}
+
+test "the note says how the hosts were found and what is ignored" {
+    let cases: Vec<(keyway.picker.Reading, str, str, str)> = [
+        (.Typed, "", "", "web-2"),
+        (.Pasted(command([])), "Hosts for \"web\" in the ssh command", "", "web-2"),
+        (.Pasted(command(["-p 22", "user bob"])), "Ignoring -p 22, user bob from the ssh command",
+            "ignoring -p 22, user bob", "web-2, ignoring -p 22, user bob"),
+        (.Near(.None), "Near names: no host matches \"typed\"", "2 near", "near web-2"),
+        (.Near(.Some(command(["-v"]))), "Near names: no host matches \"web\" · ignoring -v",
+            "2 near, ignoring -v", "near web-2, ignoring -v"),
+    ]
+    for (reading, note, alone, beside) in cases {
+        let view = keyway.picker.View { reading: reading.clone(), ..view(2, "typed", false) }
+        std.test.assert_eq_str("note", keyway.hints.note(view) ?? "", note)
+        std.test.assert_eq_str("aside", keyway.hints.aside(view, .None) ?? "", alone)
+        std.test.assert_eq_str("beside", keyway.hints.aside(view, .Some("web-2")) ?? "", beside)
+    }
+    let near = keyway.picker.View { reading: .Near(.None), suggestion: .Some("keyway list"), ..view(1, "lsx", false) }
+    assert keyway.hints.counter(near) == "1 near"
+    assert keyway.hints.note(near) == .Some("Near names: no host matches \"lsx\" · did you mean keyway list?")
+}
+
+priv fn command(ignored: Vec<str>) -> keyway.pasted.SshCommand {
+    keyway.pasted.SshCommand { destination: "web", ignored: ignored.clone() }
+}
+
+test "text is cut on whole letters with an ellipsis" {
+    let cases: Vec<(str, u64, str)> = [
+        ("abcdef", 6, "abcdef"), ("abcdef", 5, "abcd…"), ("abcdef", 1, "…"), ("abcdef", 0, ""),
+        ("a — b", 4, "a —…"), ("日本語です", 6, "日本…"), ("日本語です", 7, "日本語…"), ("日本語です", 10, "日本語です"),
+        ("สวัสดี", 3, "สวั…"), ("สวัสดี", 4, "สวัสดี"), ("eb\u{ff76}\u{ff9e}s", 5, "eb\u{ff76}\u{ff9e}s"),
+        ("eb\u{ff76}\u{ff9e}s", 4, "eb…"),
+    ]
+    for (text, limit, want) in cases { std.test.assert_eq_str("$text at $limit", keyway.text.cut(text, limit), want) }
+    let runs: Vec<keyway.Run> = [run("ab", false), run("cdef", true), run("gh", false)]
+    assert spelled(keyway.text.fit(runs, 5)) == "ab [cd] …" && spelled(keyway.text.fit(runs, 3)) == "ab …"
+    assert spelled(keyway.text.fit(runs, 8)) == "ab [cdef] gh" && spelled(keyway.text.fit(runs, 7)) == "ab [cdef] …"
+    assert keyway.text.tail("日本語", 5) == "本語" && keyway.text.tail("abc", 2) == "bc"
+}
+
+priv fn spelled(runs: Vec<keyway.Run>) -> str {
+    let out: Vec<str> = []
+    for run in runs { out.push(if run.matched { "[${run.text}]" } else { run.text.clone() }) }
+    std.text.join(out, " ")
+}
+
+priv fn run(text: str, matched: bool) -> keyway.Run { keyway.Run { text: text.clone(), matched } }
+
+test "a match on any part of a letter is on all of it, and nothing drawn can move text" {
+    // The letter and its mark are in two runs, one matched.
+    assert spelled(keyway.text.drawable_runs([run("ก", true), run("\u{e48}า", false)])) == "[ก\u{e48}] า"
+    assert spelled(keyway.text.drawable_runs([run("ก", false), run("\u{e48}", true), run("า", false)])) == "[ก\u{e48}] า"
+    assert keyway.text.drawable("a\u{202e}b\u{1b}[31m\u{200b}⚠\u{fe0f}") == "a b [31m ⚠"
+}
+
+priv fn row(letters: Vec<(u64, str)>) -> keyway.tui.Grid {
+    let grid = keyway.tui.Grid.blank(space(8, 2))
+    for (x, letter) in letters { grid.put(x, 0, letter, std.num.max(keyway.text.columns(letter), 1), keyway.tui.Look {}) }
+    grid
+}
+
+const ON: str = "\u{1b}[?2026h"
+const OFF: str = "\u{1b}[?25h\u{1b}[1;1H\u{1b}[?2026l"
+
+test "a frame writes only the cells that changed" {
+    let before = row([(0, "a"), (1, "b"), (2, "日")])
+    assert keyway.tui.changes(.Some(before.clone()), before) == "$ON$OFF"
+    let after = row([(0, "a"), (1, "x"), (2, "y"), (3, "z")])
+    assert keyway.tui.changes(.Some(before.clone()), after) == "$ON\u{1b}[1;2Hxyz$OFF"
+    // Terminals disagree on where the cursor is after a wide letter, so what follows gets its place.
+    let after = row([(1, "語"), (3, "z")])
+    assert keyway.tui.changes(.Some(before.clone()), after) == "$ON\u{1b}[1;1H 語\u{1b}[1;4Hz$OFF"
+    // A mark with no letter goes on a blank.
+    assert keyway.tui.changes(.Some(row([])), row([(1, "\u{200d}")])) == "$ON\u{1b}[1;2H \u{200d}$OFF"
+}
+
+test "the first frame, and one after a resize, clears the terminal" {
+    let grid = row([(0, "a")])
+    let whole = "$ON\u{1b}[0m\u{1b}[1;1H\u{1b}[J\u{1b}[1;1Ha$OFF"
+    assert keyway.tui.changes(.None, grid) == whole
+    assert keyway.tui.changes(.Some(keyway.tui.Grid.blank(space(9, 2))), grid) == whole
+}
+
+test "a resize there and back between two frames draws everything again" {
+    let (screen, picker) = opened(Shot {})
+    let app = keyway.tui.App.new(screen, picker, space(80, 24))
+    let first = app.frame(mut picker)
+    let _ = app.frame(mut picker)
+    app.resize(mut picker, space(20, 5))
+    app.resize(mut picker, space(80, 24))
+    let again = app.frame(mut picker)
+    assert again.starts_with("$ON\u{1b}[0m\u{1b}[1;1H\u{1b}[J") && again.len() == first.len()
+}
+
+test "each role has a colour look and a look without colour" {
+    let plain = keyway.tui.Look {}
+    let dim = keyway.tui.Look { dim: true }
+    let cases: Vec<(keyway.tui.Role, keyway.tui.Look, keyway.tui.Look)> = [
+        (.Fg, plain, plain),
+        (.Muted, look(.Some(245), .None), dim),
+        (.Stroke, keyway.tui.Look { dim: true, ..look(.Some(245), .None) }, dim),
+        (.Bar, keyway.tui.Look { reverse: true, ..look(.Some(4), .None) }, keyway.tui.Look { reverse: true }),
+        (.Keycap, look(.Some(250), .Some(236)), keyway.tui.Look { bold: true }),
+        (.Field, look(.None, .Some(236)), plain),
+        (.Typed, look(.Some(255), .Some(236)), plain),
+        (.Placeholder, look(.Some(245), .Some(236)), dim),
+        (.Fail, look(.Some(1), .None), plain),
+    ]
+    for (role, colour, without) in cases {
+        assert keyway.tui.Theme { color: true }.look(role) == colour
+        assert keyway.tui.Theme { color: false }.look(role) == without
+    }
+}
+
+priv fn look(fg: Option<u8>, bg: Option<u8>) -> keyway.tui.Look { keyway.tui.Look { fg, bg } }

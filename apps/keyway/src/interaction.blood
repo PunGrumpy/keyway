@@ -1,0 +1,64 @@
+/// Whether the picker may open, and where it draws.
+namespace keyway.interaction
+
+@derive(Copy, Eq)
+pub enum Surface {
+    Stdout
+    /// The controlling terminal, so stdout carries only the result.
+    Tty
+}
+
+@derive(Copy, Eq)
+pub struct Interaction {
+    non_interactive: bool,
+    stdin_is_terminal: bool,
+    surface_is_terminal: bool,
+    dumb: bool,
+}
+
+@derive(Copy, Eq)
+pub enum Refusal {
+    NonInteractive
+    NoTerminal
+    /// A dumb terminal promises no cursor movement, and the picker draws by moving the cursor.
+    DumbTerminal
+}
+
+/// A clause that follows "and" or ";".
+pub fn Refusal.why(refusal: Refusal) -> str {
+    match refusal {
+        .NonInteractive => "--non-interactive never opens the picker",
+        .NoTerminal => "the picker needs an interactive terminal",
+        .DumbTerminal => "the picker needs a terminal that moves the cursor (TERM=dumb)",
+    }
+}
+
+pub fn refusal(interaction: Interaction) -> Option<Refusal> {
+    if interaction.non_interactive { return .Some(.NonInteractive) }
+    if !interaction.stdin_is_terminal || !interaction.surface_is_terminal { return .Some(.NoTerminal) }
+    if interaction.dumb { .Some(.DumbTerminal) } else { .None }
+}
+
+pub fn look(non_interactive: bool, surface: Surface) -> Interaction
+needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    Interaction {
+        non_interactive,
+        stdin_is_terminal: std.sys.Stdio.is_tty(0),
+        surface_is_terminal: match surface {
+            .Stdout => std.sys.Stdio.is_tty(1),
+            .Tty => has_tty(),
+        },
+        dumb: keyway.dumb(),
+    }
+}
+
+/// This process has a controlling terminal. Nothing else can open `/dev/tty`.
+priv fn has_tty() -> bool needs { std.sys.Fs } {
+    try {
+        let tty = std.sys.Fs.open("/dev/tty", .ReadWrite)?
+        std.sys.Fs.close(move tty)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false,
+    }
+}

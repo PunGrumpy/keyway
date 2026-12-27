@@ -1,0 +1,27 @@
+name: Set up Blood
+description: Puts the Blood toolchain apps/keyway/package.blood names on PATH, checked against its SHA-256.
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        version=0.0.24
+        case "${RUNNER_OS}/${RUNNER_ARCH}" in
+          Linux/X64) target=linux-x86_64 sum=e17a873659d8efbc8b772a50fdfda5d4caa34918f03d69b7bbc519028aceda94 ;;
+          Linux/ARM64) target=linux-arm64 sum=668b100fa33ad18a6ecd06977bf758c0c24eccdcdf2ea8f813d37d83c7f483d9 ;;
+          macOS/ARM64) target=macos-arm64 sum=092cfc0b1a1b47b59e237d0ccf419a0c39ccc57e2f88b348fea947490574fac7 ;;
+          *) echo "Blood ${version} has no release for ${RUNNER_OS} ${RUNNER_ARCH}" >&2; exit 1 ;;
+        esac
+        grep -q "toolchain: \"${version}\"" apps/keyway/package.blood \
+          || { echo "apps/keyway/package.blood names another Blood than ${version}; change both" >&2; exit 1; }
+        name="blood-${version}-${target}"
+        cd "$RUNNER_TEMP"
+        curl -fsSL --retry 3 -o "${name}.tar.gz" "https://github.com/anomalyco/blood/releases/download/v${version}/${name}.tar.gz"
+        echo "${sum}  ${name}.tar.gz" | shasum -a 256 -c -
+        mkdir blood
+        tar -xzf "${name}.tar.gz" -C blood
+        bin="$(dirname "$(find "$PWD/blood" -name blood -type f | head -n 1)")"
+        echo "$bin" >> "$GITHUB_PATH"
+        "$bin/blood" --version

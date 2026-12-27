@@ -1,0 +1,130 @@
+namespace keyway.tui.tests
+
+test "near names are named between the prompt and the hosts" {
+    assert same("near_80x24", picture(draw(Shot { query: "newstg-consul9", cols: 80, rows: 24 })), """
+
+          ╭──────────────────────────────────────────────────────────────────────────╮
+          │  newstg-consul9                                                  2 near  │
+          │  Near names: no host matches "newstg-consul9"                            │
+          │  newstg-consul1  consul server 1 — mgmt                     NEW STAGING  │
+          │  newstg-consul2                                             NEW STAGING  │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          ├──────────────────────────────────────────────────────────────────────────┤
+          │  ubuntu@10.11.212.191:22 via newstg-bastion        Keys f1    Connect ↵  │
+          ╰──────────────────────────────────────────────────────────────────────────╯
+        """)
+    assert same("near_36x10", picture(draw(Shot { query: "newstg-consul9", cols: 36, rows: 10 })), """
+          newstg-consul9            2 near
+          Near names: no host matches "ne…
+          newstg-consul1       NEW STAGING
+          newstg-consul2       NEW STAGING
+
+
+
+
+
+          ubuntu@10.11.212.191…   f1     ↵
+        """)
+    assert same("near_80x10", picture(draw(Shot { query: "newstg-consul9", cols: 80, rows: 10 })), """
+
+          ╭──────────────────────────────────────────────────────────────────────────╮
+          │  newstg-consul9                                                  2 near  │
+          │  newstg-consul1  consul server 1 — mgmt                     NEW STAGING  │
+          │  newstg-consul2                                             NEW STAGING  │
+          │                                                                          │
+          ├──────────────────────────────────────────────────────────────────────────┤
+          │  ubuntu@10.11.212.191:22 via newstg-bastion        Keys f1    Connect ↵  │
+          ╰──────────────────────────────────────────────────────────────────────────╯
+        """)
+    assert same("near_60x1", picture(draw(Shot { query: "newstg-consul9", cols: 60, rows: 1 })), """
+          newstg-consul9                       near newstg-consul1
+        """)
+}
+
+test "a pasted command is named between the prompt and the hosts" {
+    assert same("pasted_80x24", picture(draw(Shot { query: "ssh -p 22 deploy@lab-a uptime", cols: 80, rows: 24 })), """
+
+          ╭──────────────────────────────────────────────────────────────────────────╮
+          │  ssh -p 22 deploy@lab-a uptime                                    1 / 5  │
+          │  Ignoring -p 22, user deploy, command uptime from the ssh command        │
+          │  lab-a           LAB — personal VMs                                 LAB  │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          │                                                                          │
+          ├──────────────────────────────────────────────────────────────────────────┤
+          │  ubuntu@10.11.212.191:22 via newstg-bastion        Keys f1    Connect ↵  │
+          ╰──────────────────────────────────────────────────────────────────────────╯
+        """)
+    assert same("pasted_36x10", picture(draw(Shot { query: "ssh -p 22 deploy@lab-a uptime", cols: 36, rows: 10 })), """
+          ssh -p 22 deploy@lab-a uptime
+          Ignoring -p 22, user deploy, co…
+          lab-a                        LAB
+
+
+
+
+
+
+          ubuntu@10.11.212.191…   f1     ↵
+        """)
+    assert same("pasted_80x10", picture(draw(Shot { query: "ssh -p 22 deploy@lab-a uptime", cols: 80, rows: 10 })), """
+
+          ╭──────────────────────────────────────────────────────────────────────────╮
+          │  ssh -p 22 deploy@lab-a uptime        ignoring -p 22, user deploy, com…  │
+          │  lab-a           LAB — personal VMs                                 LAB  │
+          │                                                                          │
+          │                                                                          │
+          ├──────────────────────────────────────────────────────────────────────────┤
+          │  ubuntu@10.11.212.191:22 via newstg-bastion        Keys f1    Connect ↵  │
+          ╰──────────────────────────────────────────────────────────────────────────╯
+        """)
+    assert same("pasted_60x1", picture(draw(Shot { query: "ssh -p 22 deploy@lab-a uptime", cols: 60, rows: 1 })), """
+          ime   lab-a, ignoring -p 22, user deploy, command uptime
+        """)
+}
+
+test "the note moves no host" {
+    let matched = lines_of(draw(Shot { query: "newstg-consul" }))
+    std.test.assert_eq_str("no note", keyway.text.trim(matched[3].replace("│", "")).to_owned(), "")
+    let near = lines_of(draw(Shot { query: "newstg-consul9" }))
+    assert near[2].contains("2 near")
+    assert near[3].contains("  Near names: no host matches \"newstg-consul9\"")
+    for y in 4..20 {
+        std.test.assert_eq("row $y", near[y].contains("newstg-consul"), matched[y].contains("newstg-consul"))
+    }
+}
+
+test "a mistyped command is suggested until the query changes" {
+    let (screen, picker) = opened(Shot { query: "lsx" })
+    picker.suggest("keyway list")
+    let line = lines_of(frame(screen, mut picker, .Waiting, 80, 20))[4].clone()
+    assert line.contains("  No host matches \"lsx\" · did you mean keyway list?")
+    let _ = picker.handle(.Char('z'))
+    let line = lines_of(frame(screen, mut picker, .Waiting, 80, 20))[4].clone()
+    assert line.contains("  No host matches \"lsxz\"  ")
+}

@@ -63,7 +63,7 @@ rex do keyway host=stg-bastion
 ## Where the binaries are
 
 Rex's server runs actions with `PATH=/usr/bin:/bin:/usr/sbin:/sbin`, so the action looks for
-`keyway` in `~/.local/bin`, `~/.cargo/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. It looks
+`keyway` in `~/.local/bin`, `/opt/homebrew/bin` and `/usr/local/bin`. It looks
 when the action runs, so installing keyway later needs no reload. To name it yourself, in
 `init.lua`:
 

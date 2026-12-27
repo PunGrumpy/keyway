@@ -1,0 +1,108 @@
+/// No test runs a real ssh.
+namespace keyway.preview
+
+const SECOND: u64 = 1_000_000_000
+
+priv fn kind(slot: Option<view Slot>) -> str {
+    match slot {
+        .None => "none",
+        .Some(.Waiting) => "waiting",
+        .Some(.Ready(_)) => "ready",
+        .Some(.Failed(.Timeout)) => "timeout",
+        .Some(.Failed(.Spawn(_))) => "spawn",
+        .Some(.Failed(.Ssh { .. })) => "ssh",
+    }
+}
+
+test "only the newest host is asked for, and the others again when the cursor returns" {
+    let previews = Previews.new()
+    for host in ["a", "b", "c", "c"] { previews.fetch(host) }
+    assert previews.busy() && !previews.changed()
+    assert previews.next() == .Some("c") && previews.next() is .None
+    assert previews.changed()
+    assert kind(previews.slot("a")) == "none" && kind(previews.slot("c")) == "waiting"
+    previews.answer("c", .Failed(.Ssh { code: .Some(255), stderr: "bad" }))
+    assert !previews.busy() && previews.changed() && !previews.changed()
+    previews.fetch("a")
+    assert previews.next() == .Some("a")
+}
+
+test "an error is kept, and a timeout is asked again only on arrival" {
+    let previews = Previews.new()
+    previews.fetch("a")
+    let _ = previews.next()
+    previews.answer("a", .Failed(.Timeout))
+    previews.fetch("a")
+    assert kind(previews.slot("a")) == "timeout" && !previews.busy()
+    previews.fetch("b")
+    let _ = previews.next()
+    previews.answer("b", .Failed(.Ssh { code: .Some(255), stderr: "bad" }))
+    previews.fetch("a")
+    assert kind(previews.slot("a")) == "waiting" && previews.busy()
+    previews.fetch("b")
+    assert kind(previews.slot("b")) == "ssh"
+}
+
+priv fn asked(body: str, timeout: u64) -> (str, u64)
+needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys } fails { std.sys.IoError } {
+    let path = "${std.test.TempDir.new()?.keep()}/ssh"
+    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o700)?
+    let written = try std.sys.Fs.write_all(file, "#!/bin/sh\n$body\n")
+    std.sys.Fs.close(move file)?
+    written?
+    let previews = Previews.new()
+    previews.fetch("web")
+    let from = std.sys.Clock.now()
+    let worker = Worker.of(path, timeout)
+    while previews.busy() && std.sys.Clock.now() < from + 20 * SECOND {
+        worker = (move worker).step(mut previews)
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+    (move worker).stop()
+    let said = match previews.slot("web") {
+        .Some(.Ready(preview)) => "${preview.lines.len()} lines",
+        .Some(.Failed(error)) => error.headline(),
+        _ => "nothing",
+    }
+    (said, std.sys.Clock.now() - from)
+}
+
+test "ssh is asked with a double dash, and its answer or its complaint comes back" {
+    provide { std.sys.Clock.Live, std.sys.Env.Snapshot, std.sys.SystemFs, std.sys.SystemProcess, std.sys.ProcSys } {
+        let (said, _) = asked("[ \"$$*\" = '-G -- web' ] && printf 'user a\\nhostname b\\n'", 10 * SECOND)?
+        assert said == "2 lines"
+        let notice = "echo Pseudo-terminal will not be allocated because stdin is not a terminal. >&2"
+        let (said, _) = asked("$notice\necho 'line 3: Bad option' >&2\nexit 255", 10 * SECOND)?
+        assert said == "ssh -G failed: line 3: Bad option"
+        let (said, _) = asked("$notice\nexit 3", 10 * SECOND)?
+        assert said == "ssh -G exited with 3"
+        let (said, _) = asked("kill -9 $$$$", 10 * SECOND)?
+        assert said == "ssh -G was killed by a signal"
+    }
+}
+
+test "an ssh that hangs, floods or leaves a child behind never holds the picker" {
+    provide { std.sys.Clock.Live, std.sys.Env.Snapshot, std.sys.SystemFs, std.sys.SystemProcess, std.sys.ProcSys } {
+        let (said, took) = asked("sleep 60", SECOND / 5)?
+        assert said.starts_with("ssh -G gave no answer") && took < 5 * SECOND
+        let (said, took) = asked("yes", 15 * SECOND)?
+        assert said == "ssh -G was killed by a signal" && took < 10 * SECOND
+        let (said, took) = asked("yes >&2", 15 * SECOND)?
+        assert !said.starts_with("ssh -G gave no answer") && took < 10 * SECOND
+        let (said, took) = asked("sleep 60 &\necho hostname b", SECOND)?
+        assert said == "1 lines" && took < 5 * SECOND
+        // A child outside the group cannot be killed with it.
+        let (said, took) = asked("setsid sleep 8 &\necho hostname b", SECOND)?
+        assert said == "1 lines" && took < 5 * SECOND
+    }
+}
+
+test "a missing ssh fails the slot" {
+    provide { std.sys.Clock.Live, std.sys.SystemProcess, std.sys.ProcSys } {
+        let previews = Previews.new()
+        previews.fetch("web")
+        let worker = Worker.of("/nonexistent/ssh", SECOND).step(mut previews)
+        (move worker).stop()
+        assert kind(previews.slot("web")) == "spawn" && !previews.busy()
+    }
+}

@@ -1,7 +1,0 @@
-#!/bin/sh
-echo "hostname 192.0.2.10"
-if [ "$3" = "helper" ]; then
-  perl -e 'use POSIX; POSIX::setsid(); print "x" x 65536 for 1..128' &
-else
-  head -c 8388608 /dev/zero
-fi

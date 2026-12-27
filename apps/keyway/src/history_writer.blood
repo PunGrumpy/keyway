@@ -1,0 +1,20 @@
+/// Records connections as fast as it can, for history_processes.py. No release has it.
+namespace keyway.history_writer
+
+/// `<dir> <gate> <name> <count>`: records `<name>-0`, `<name>-1` and so on once `<gate>` exists, so
+/// that all writers start together.
+pub fn main() -> u8 needs { std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args: Vec<str> = []
+    for arg in std.os.args_bytes() { args.push(std.text.from_utf8_lossy(arg)) }
+    if args.len() != 4 { return 2 }
+    while !(std.sys.Fs.exists(args[1]) ?? false) {}
+    for n in 0..(std.num.parse_u64(args[3]) ?? 0) {
+        try { keyway.history.record(args[0], "${args[2]}-$n", keyway.history.now())? } catch {
+            keyway.history.RecordError { path, why } => {
+                std.sys.Stdio.eprintln((keyway.history.RecordError { path, why }).message())
+                return 1
+            }
+        }
+    }
+    0
+}

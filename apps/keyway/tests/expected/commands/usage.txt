@@ -1,0 +1,194 @@
+=== which command the words are
+keyway   (words)   exit 2   err| Error: 2 hosts to choose from, and the picker needs an interactive terminal
+keyway new consul   (words)   exit 1   err| Error: no host matches "new consul"
+keyway pick   (words)   exit 2   err| Error: 2 hosts to choose from, and the picker needs an interactive terminal
+keyway pick list   (words)   exit 0   out| ssh -- list
+keyway -- list   (words)   exit 0   out| ssh -- list
+keyway -- -h   (words)   exit 1   err| Error: no host matches "-h"
+keyway a -- -h   (words)   exit 1   err| Error: no host matches "a -h"
+keyway -- -- -l   (words)   exit 1   err| Error: no host matches "-- -l"
+keyway --   (words)   exit 2   err| Error: 2 hosts to choose from, and the picker needs an interactive terminal
+keyway '\x1b]0;x\x07' zz   (words)   exit 1   err| Error: no host matches " ]0;x  zz"
+keyway -   (words)   exit 1   err| Error: no host matches "-"
+keyway db list   (words)   exit 1   err| Error: no host matches "db list"
+keyway lst   (words)   exit 1   err| Error: no host matches "lst"
+keyway inspect list   (words)   exit 0   out|   General
+keyway inspect new consul   (words)   exit 1   err| Error: no host matches "new consul"
+keyway inspect -- -x   (words)   exit 1   err| Error: no host matches "-x"
+keyway inspect web --json   (words)   exit 0   out| {"host": "web", "env": "", "what": "", "names": ["web"], "resolved": {"user": "ubuntu", "hostname": "192.0.2.11", "port": "22", "proxyjump": "stg-bastion"}, "command": ["ssh", "--", "web"], "warnings": []}
+keyway --json inspect web   (words)   exit 0   out| {"host": "web", "env": "", "what": "", "names": ["web"], "resolved": {"user": "ubuntu", "hostname": "192.0.2.11", "port": "22", "proxyjump": "stg-bastion"}, "command": ["ssh", "--", "web"], "warnings": []}
+keyway inspect   (words)   exit 2   err| Error: keyway inspect needs a query
+keyway inspekt x   (words)   exit 1   err| Error: no host matches "inspekt x"
+keyway pick inspect   (words)   exit 1   err| Error: no host matches "inspect"
+keyway doctor -l   (words)   exit 0   out| [doctor] ok=4 warn=1 fail=0
+keyway doctor extra   (words)   exit 2   err| Error: unexpected argument "extra" for keyway doctor
+keyway doctor a b   (words)   exit 2   err| Error: unexpected argument "a" for keyway doctor
+keyway doctor -- extra   (words)   exit 2   err| Error: unexpected argument "extra" for keyway doctor
+keyway doctor --bogus   (words)   exit 2   err| Error: unknown option "--bogus"
+keyway pick doctor   (words)   exit 1   err| Error: no host matches "doctor"
+keyway -- doctor   (words)   exit 1   err| Error: no host matches "doctor"
+keyway db doctor   (words)   exit 1   err| Error: no host matches "db doctor"
+keyway doctr   (words)   exit 1   err| Error: no host matches "doctr"
+keyway list --json   (words)   exit 0   out| {"query": "", "total": 2, "hosts": [{"host": "list", "env": "", "what": "", "names": ["list"]}, {"host": "web", "env": "", "what": "", "names": ["web"]}], "warnings": []}
+keyway --json ls web   (words)   exit 0   out| {"query": "web", "total": 2, "hosts": [{"host": "web", "env": "", "what": "", "names": ["web"]}], "warnings": []}
+keyway list --list --json   (words)   exit 0   out| {"query": "", "total": 2, "hosts": [{"host": "list", "env": "", "what": "", "names": ["list"]}, {"host": "web", "env": "", "what": "", "names": ["web"]}], "warnings": []}
+keyway ls --json -l   (words)   exit 0   out| {"query": "", "total": 2, "hosts": [{"host": "list", "env": "", "what": "", "names": ["list"]}, {"host": "web", "env": "", "what": "", "names": ["web"]}], "warnings": []}
+keyway list   (words)   exit 0   out| \tlist\t
+keyway ls new consul   (words)   exit 1
+keyway list -- -x   (words)   exit 1
+keyway web --list   (words)   exit 0   out| \tweb\t
+keyway -l web   (words)   exit 0   out| \tweb\t
+keyway -l   (words)   exit 0   out| \tlist\t
+keyway --list -- -x y   (words)   exit 1
+keyway ls -l   (words)   exit 0   out| \tlist\t
+keyway pick -l web   (words)   exit 0   out| \tweb\t
+keyway ls --recent   (words)   exit 0   out| \tlist\t
+keyway list web --recent   (words)   exit 0   out| \tweb\t
+keyway --recent ls web   (words)   exit 0   out| \tweb\t
+keyway ls --recent --json   (words)   exit 0   out| {"query": "", "total": 2, "hosts": [{"host": "list", "env": "", "what": "", "names": ["list"]}, {"host": "web", "env": "", "what": "", "names": ["web"]}], "warnings": []}
+keyway ls --recent -l   (words)   exit 0   out| \tlist\t
+keyway ls -- --recent   (words)   exit 1
+keyway --recent   (words)   exit 2   err| Error: unknown option "--recent"
+keyway -l --recent   (words)   exit 2   err| Error: unknown option "--recent"
+keyway inspect db --recent   (words)   exit 2   err| Error: unknown option "--recent"
+keyway -h   (words)   exit 0   out| keyway <version>
+keyway --help   (words)   exit 0   out| keyway <version>
+keyway db -h   (words)   exit 0   out| keyway <version>
+keyway ls --help   (words)   exit 0   out|   ▌ keyway list [query]... [options]
+keyway list -h   (words)   exit 0   out|   ▌ keyway list [query]... [options]
+keyway pick --help   (words)   exit 0   out|   ▌ keyway pick [query]... [options]
+keyway --help ls   (words)   exit 0   out|   ▌ keyway list [query]... [options]
+keyway help   (words)   exit 0   out| keyway <version>
+keyway help ls   (words)   exit 0   out|   ▌ keyway list [query]... [options]
+keyway doctor --help   (words)   exit 0   out|   ▌ keyway doctor [options]
+keyway help --help   (words)   exit 0   out|   ▌ keyway help [command]
+keyway help list extra   (words)   exit 2   err| Error: unexpected argument "extra" for keyway help
+keyway help lst   (words)   exit 2   err| Error: unknown command "lst"
+keyway -h --bogus   (words)   exit 0   out| keyway <version>
+keyway --bogus   (words)   exit 2   err| Error: unknown option "--bogus"
+keyway -lh   (words)   exit 2   err| Error: unknown option "-lh"
+keyway -l -x   (words)   exit 2   err| Error: unknown option "-x"
+keyway --bogus -x   (words)   exit 2   err| Error: unknown option "--bogus"
+keyway --json   (words)   exit 2   err| {"status":"action_required","reason":"usage","message":"keyway pick takes --json only with --print","fix":"print the picked host as JSON with `keyway --print --json`, or list hosts with `keyway ls --json`."}
+keyway pick --json   (words)   exit 2   err| {"status":"action_required","reason":"usage","message":"keyway pick takes --json only with --print","fix":"print the picked host as JSON with `keyway --print --json`, or list hosts with `keyway ls --json`."}
+keyway --print   (words)   exit 2   err| Error: 2 hosts to choose from, and the picker needs an interactive terminal
+keyway pick --print web   (words)   exit 0   out| web
+keyway web --print   (words)   exit 0   out| web
+keyway --print --json   (words)   exit 2   err| {"status":"action_required","reason":"several_matches","message":"2 hosts to choose from, and the picker needs an interactive terminal","fix":"narrow the query to one host, or list them with `keyway ls`.","candidates":["list","web"]}
+keyway --json --non-interactive --print -- list   (words)   exit 0   out| {"host": "list", "env": "", "what": "", "names": ["list"]}
+keyway --print -- --json   (words)   exit 1   err| Error: no host matches "--json"
+keyway ls --print   (words)   exit 2   err| Error: unknown option "--print"
+keyway inspect x --print   (words)   exit 2   err| Error: unknown option "--print"
+keyway doctor --print   (words)   exit 2   err| Error: unknown option "--print"
+keyway -l --print   (words)   exit 2   err| Error: unknown option "--print"
+keyway -l --json   (words)   exit 2   err| {"status":"action_required","reason":"usage","message":"unknown option \"--json\"","fix":"keyway accepts --help, --json, --no-color, --non-interactive, --print, --version."}
+keyway pick -l --print   (words)   exit 2   err| Error: unknown option "--print"
+keyway help --json   (words)   exit 2   err| {"status":"action_required","reason":"usage","message":"unknown option \"--json\"","fix":"keyway help accepts --help, --no-color, --non-interactive, --version."}
+keyway pick --bogus   (words)   exit 2   err| Error: unknown option "--bogus"
+keyway --version   (words)   exit 0   out| keyway <version>
+keyway -V   (words)   exit 0   out| keyway <version>
+keyway -v   (words)   exit 0   out| keyway <version>
+keyway db -V   (words)   exit 0   out| keyway <version>
+keyway ls -V   (words)   exit 0   out| keyway <version>
+keyway pick --version   (words)   exit 0   out| keyway <version>
+keyway doctor -V   (words)   exit 0   out| keyway <version>
+keyway inspect -V   (words)   exit 0   out| keyway <version>
+keyway doctor extra -V   (words)   exit 0   out| keyway <version>
+keyway --version --jsn   (words)   exit 0   out| keyway <version>
+keyway --no-color web   (words)   exit 0   out| ssh -- web
+keyway --non-interactive web   (words)   exit 0   out| ssh -- web
+keyway --no-colour   (words)   exit 2   err| Error: unknown option "--no-colour"
+keyway help nosuch --json   (words)   exit 2   err| {"status":"action_required","reason":"usage","message":"unknown option \"--json\"","fix":"keyway help accepts --help, --no-color, --non-interactive, --version."}
+keyway --bogus --json   (words)   exit 2   err| {"status":"action_required","reason":"usage","message":"unknown option \"--bogus\"","fix":"keyway accepts --help, --json, --no-color, --non-interactive, --print, --version."}
+keyway --jsn ls   (words)   exit 2   err| Error: unknown option "--jsn"
+
+=== an unknown option
+$ keyway --bogus   (home)
+exit 2
+err| Error: unknown option "--bogus"
+err| Fix: keyway accepts --help, --json, --no-color, --non-interactive, --print, --version.
+$ keyway --prnt   (home)
+exit 2
+err| Error: unknown option "--prnt"
+err| Fix: keyway accepts --help, --json, --no-color, --non-interactive, --print, --version. Did you mean --print?
+$ keyway list --lsit   (home)
+exit 2
+err| Error: unknown option "--lsit"
+err| Fix: keyway list accepts --help, --json, --no-color, --non-interactive, --recent, --version.
+$ keyway ls --jsn   (home)
+exit 2
+err| Error: unknown option "--jsn"
+err| Fix: keyway list accepts --help, --json, --no-color, --non-interactive, --recent, --version. Did you mean --json?
+$ keyway ls --print   (home)
+exit 2
+err| Error: unknown option "--print"
+err| Fix: keyway list accepts --help, --json, --no-color, --non-interactive, --recent, --version.
+
+=== a missing query and one too many
+$ keyway inspect   (inspect)
+exit 2
+err| Error: keyway inspect needs a query
+err| Fix: name a host, as in `keyway inspect stg-consul1`, or list them with `keyway ls`.
+$ keyway doctor extra   (inspect)
+exit 2
+err| Error: unexpected argument "extra" for keyway doctor
+err| Fix: keyway doctor accepts --help, --json, --no-color, --non-interactive, --version.
+
+=== a failure under --json is one line on stderr
+$ keyway inspect zzz --json   (inspect)
+exit 1
+err| {"status":"action_required","reason":"no_match","message":"no host matches \"zzz\"","fix":"list every host with `keyway ls`."}
+$ keyway inspect consul --json   (inspect)
+exit 2
+err| {"status":"action_required","reason":"several_matches","message":"2 hosts match \"consul\"; inspect needs exactly one","fix":"name one of stg-consul1, stg-consul2, or list them with `keyway ls consul`.","candidates":["stg-consul1","stg-consul2"]}
+$ keyway inspect stg-broken --json   (inspect)
+exit 2
+err| {"status":"error","reason":"ssh_failed","message":"/home/me/.ssh/config.d/10-staging.conf line 6: Bad configuration option: bogus\n/home/me/.ssh/config: terminating, 1 bad configuration options","fix":"correct the line ssh names, then run `keyway doctor`."}
+$ keyway inspect stg-slow --json   (slow)
+exit 2
+err| {"status":"error","reason":"timeout","message":"ssh -G gave no answer within 2 s","fix":"retry once; if it stays slow, time `ssh -G -- <host>` yourself: a `Match exec` or `ProxyCommand` in the config is probably waiting on something."}
+$ keyway ls --json   (empty)
+exit 2
+err| {"status":"error","reason":"no_hosts","message":"no hosts found in ~/.ssh/config or the files it Includes","fix":"add `Host` lines; ENV and WHAT come from comments."}
+$ keyway pick --json   (home)
+exit 2
+err| {"status":"action_required","reason":"usage","message":"keyway pick takes --json only with --print","fix":"print the picked host as JSON with `keyway --print --json`, or list hosts with `keyway ls --json`."}
+$ keyway help nosuch --json   (home)
+exit 2
+err| {"status":"action_required","reason":"usage","message":"unknown option \"--json\"","fix":"keyway help accepts --help, --no-color, --non-interactive, --version."}
+$ HOME=/nonexistent-home keyway ls --json   (home)
+exit 2
+err| {"status":"error","reason":"config_error","message":"cannot read /nonexistent-home/.ssh/config: No such file or directory (os error 2)","fix":"create `~/.ssh/config` with a `Host` line."}
+$ keyway inspect zzz --json   (cycle)
+exit 1
+err| {"status":"action_required","reason":"no_match","message":"no host matches \"zzz\"","fix":"list every host with `keyway ls`.","warnings":[{"kind":"cycle","path":"<home>/.ssh/config","message":"<home>/.ssh/config: skipped, include cycle"}]}
+
+=== an error at a terminal
+$ keyway --bogus   (home, terminal 60 wide)
+exit 2
+tty| \x1b[1m\x1b[31mError:\x1b[39m\x1b[22m unknown option "--bogus"
+tty| \x1b[1mFix:\x1b[22m keyway accepts --help, --json, --no-color, --non-interactive, --print, --version.
+$ keyway --bogus --no-color   (home, terminal 60 wide)
+exit 2
+tty| \x1b[1mError:\x1b[22m unknown option "--bogus"
+tty| \x1b[1mFix:\x1b[22m keyway accepts --help, --json, --no-color, --non-interactive, --print, --version.
+$ keyway help lst   (home, terminal 60 wide)
+exit 2
+tty| \x1b[1m\x1b[31mError:\x1b[39m\x1b[22m unknown command "lst"
+tty| \x1b[1mFix:\x1b[22m did you mean `\x1b[36mkeyway help list\x1b[39m`? See all commands with `\x1b[36mkeyway --help\x1b[39m`.
+$ keyway ls --jsn   (home, terminal 60 wide)
+exit 2
+tty| \x1b[1m\x1b[31mError:\x1b[39m\x1b[22m unknown option "--jsn"
+tty| \x1b[1mFix:\x1b[22m keyway list accepts --help, --json, --no-color, --non-interactive, --recent, --version. Did you mean --json?
+
+=== bytes that are not UTF-8
+$ keyway --print 'only-host\xff'   (home)
+exit 1
+err| Error: no host matches "only-host�"
+err| Fix: did you mean `keyway only-host`?
+$ keyway ls '\xff'   (home)
+exit 1
+$ keyway '--\xff'   (home)
+exit 2
+err| Error: unknown option "--�"
+err| Fix: keyway accepts --help, --json, --no-color, --non-interactive, --print, --version.

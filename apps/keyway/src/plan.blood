@@ -1,0 +1,67 @@
+/// The panel is a fixed box nearly the whole terminal: the prompt, a blank row, the list, the key
+/// help while it is open, and the footer last, under a rule when there is a border. A terminal with
+/// fewer rows gets fewer rows of the same panel, never another layout. Every host is one line, and
+/// the list fills every row the other parts do not take.
+namespace keyway.tui
+
+const MAX_COLS: u64 = 110
+/// The fewest columns that keep a border and two blank columns at each side of the box.
+const BORDER_COLS_MIN: u64 = 60
+/// The fewest rows that keep a border: the prompt, three list lines and the hints inside it. The
+/// blank row under the prompt is the first a short terminal loses.
+const BORDER_ROWS_MIN: u64 = 10
+/// The top edge, the rule above the key hints and the bottom edge.
+const BORDER_ROWS: u64 = 3
+/// The blank columns at each side of the box, so it never touches the edge.
+const SIDE: u64 = 2
+/// Prompt, the blank row under it and the hint: the rows that are not hosts or help.
+const CHROME: u64 = 3
+
+@derive(Copy, Eq, Show)
+pub struct Panel {
+    area: Area,
+    border: bool,
+}
+
+pub fn panel(space: Space) -> Panel {
+    let rows = std.num.max(space.rows, 1)
+    if space.cols < BORDER_COLS_MIN || rows < BORDER_ROWS_MIN {
+        return Panel { area: Area { left: 0, top: 0, cols: space.cols, rows }, border: false }
+    }
+    let cols = std.num.min(space.cols - 2 * SIDE, MAX_COLS)
+    Panel { area: Area { left: (space.cols - cols) / 2, top: 1, cols, rows: rows - 2 }, border: true }
+}
+
+pub fn Panel.inner_rows(panel: Panel) -> u64 {
+    if panel.border { panel.area.rows - BORDER_ROWS } else { panel.area.rows }
+}
+
+@derive(Eq, Show)
+pub struct Plan {
+    panel: Panel,
+    gap: bool,
+    list: u64,
+    help: u64,
+    hint: bool,
+    /// The rows the list and the open help share, whether it is open or not.
+    room: u64,
+}
+
+/// The help's rows come out of the list alone, so the section sits at the bottom of the panel
+/// whatever the filter matches.
+pub fn plan(space: Space, help: bool) -> Plan {
+    let panel = panel(space)
+    let height = panel.inner_rows()
+    let room = height.saturating_sub(CHROME)
+    let keys = keyway.keyhelp.key_help(room, keyway.keymap.KEYS)
+    if help && keys.rows > 0 {
+        return Plan { panel, gap: true, list: room - keys.rows, help: keys.rows, hint: true, room }
+    }
+    // What gets a row as the block gets taller, after the prompt: a list row, the hint, two more
+    // list rows, the blank row, and then the list alone.
+    let left = height - 1
+    let hint = left >= 2
+    let gap = left >= 5
+    let list = left - (if hint { 1 } else { 0 }) - (if gap { 1 } else { 0 })
+    Plan { panel, gap, list, help: 0, hint, room }
+}

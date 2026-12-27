@@ -1,7 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-import manifest from "../crates/keyway/package.json";
+import manifest from "../apps/keyway/package.json";
 
 interface Rule {
   file: string;
@@ -16,31 +16,13 @@ const read = (file: string) => readFileSync(path.join(root, file), "utf-8");
 const { version } = manifest;
 
 if (!/^\d+\.\d+\.\d+$/u.test(version)) {
-  throw new Error(
-    `crates/keyway/package.json: version ${version} is not X.Y.Z`
-  );
+  throw new Error(`apps/keyway/package.json: version ${version} is not X.Y.Z`);
 }
-
-const lockPackages = ["keyway", "keyway-cli", "keyway-core", "keyway-ui"];
 
 const rules: Rule[] = [
   {
-    file: "Cargo.toml",
-    pattern: /(?<=\[workspace\.package\]\nversion = ")[^"]+(?=")/gu,
-    expectedMatches: 1,
-  },
-  {
-    file: "Cargo.lock",
-    pattern: new RegExp(
-      `(?<=\\nname = "(?:${lockPackages.join("|")})"\\nversion = ")[^"]+(?=")`,
-      "gu"
-    ),
-    expectedMatches: lockPackages.length,
-  },
-  {
-    file: "README.md",
-    pattern:
-      /(?<=--git https:\/\/github\.com\/PunGrumpy\/keyway --tag v)\S+(?= keyway)/gu,
+    file: "apps/keyway/src/version.blood",
+    pattern: /(?<=pub const VERSION: str = ")[^"]+(?=")/gu,
     expectedMatches: 1,
   },
 ];

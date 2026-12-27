@@ -1,0 +1,252 @@
+=== a connection is one line in a private file
+$ keyway db   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m ssh -- db
+tty| COOKED
+tty| ssh -- db
+file| .local: new, 0700 directory
+file| .local/state: new, 0700 directory
+file| .local/state/keyway: new, 0700 directory
+file| .local/state/keyway/history: new, 0600 "<now>\tdb\n"
+$ keyway web   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m ssh -- web
+tty| COOKED
+tty| ssh -- web
+file| .local/state/keyway/history: written, 0600 "<now>\tdb\n<now>\tweb\n"
+$ keyway --print db   (terminal 80 wide)
+exit 0
+tty| db
+file| .local/state/keyway/history: written, 0600 "<now>\tdb\n<now>\tweb\n<now>\tdb\n"
+$ keyway --print --json web   (terminal 80 wide)
+exit 0
+tty| {
+tty|   "host": "web",
+tty|   "env": "",
+tty|   "what": "",
+tty|   "names": [
+tty|     "web"
+tty|   ]
+tty| }
+file| .local/state/keyway/history: written, 0600 "<now>\tdb\n<now>\tweb\n<now>\tdb\n<now>\tweb\n"
+
+=== nothing is saved without a terminal, or when nothing is chosen
+$ keyway db
+exit 0
+out| ssh -- db
+$ keyway --non-interactive db
+exit 0
+out| ssh -- db
+$ keyway --non-interactive web   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m ssh -- web
+tty| COOKED
+tty| ssh -- web
+$ keyway ls   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m 2 hosts
+tty|   \x1b[38;5;245mHOST\x1b[39m  \x1b[38;5;245mWHAT\x1b[39m
+tty|   db
+tty|   web
+$ keyway inspect db   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m Resolved "db" with ssh -G [<n>ms]
+tty|   \x1b[1mGeneral\x1b[22m
+tty|
+tty|     \x1b[2mhost\x1b[22m   db
+tty|     \x1b[2mnames\x1b[22m  db
+tty|
+tty|   \x1b[1mResolved\x1b[22m
+tty|
+tty|     \x1b[2muser\x1b[22m       ubuntu
+tty|     \x1b[2mhostname\x1b[22m   192.0.2.11
+tty|     \x1b[2mport\x1b[22m       22
+tty|     \x1b[2mproxyjump\x1b[22m  stg-bastion
+tty|
+tty|   \x1b[1mCommand\x1b[22m
+tty|
+tty|     ssh -- db
+$ keyway --print zzz --non-interactive   (terminal 80 wide)
+exit 1
+tty| \x1b[1m\x1b[31mError:\x1b[39m\x1b[22m no host matches "zzz"
+tty| \x1b[1mFix:\x1b[22m list every host with `\x1b[36mkeyway ls\x1b[39m`.
+
+=== XDG_STATE_HOME
+$ XDG_STATE_HOME='@HOME@/state dir' keyway db   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m ssh -- db
+tty| COOKED
+tty| ssh -- db
+file| state dir: new, 0700 directory
+file| state dir/keyway: new, 0700 directory
+file| state dir/keyway/history: new, 0600 "<now>\tdb\n"
+$ XDG_STATE_HOME=relative keyway db   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m ssh -- db
+tty| COOKED
+tty| ssh -- db
+file| .local: new, 0700 directory
+file| .local/state: new, 0700 directory
+file| .local/state/keyway: new, 0700 directory
+file| .local/state/keyway/history: new, 0600 "<now>\tdb\n"
+
+=== a history the reader cannot use
+--recent   (history: 'not a history\n\x00\x01\n5\n')   -> db web
+--recent   (history: '5\tweb')   -> db web
+--recent   (history: '5\tweb\n')   -> web db
+--recent   (history: None)   -> db web
+
+=== a long history is read from its end
+$ keyway ls --recent
+exit 0
+out| \tdb\t
+out| \tapi\t
+out| \tweb\t
+
+=== a history that is /dev/null
+$ keyway db   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m ssh -- db
+tty| COOKED
+tty| ssh -- db
+$ keyway ls --recent
+exit 0
+out| \tdb\t
+out| \tweb\t
+
+=== an old history that is a FIFO
+$ keyway db   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m ssh -- db
+tty| COOKED
+tty| ssh -- db
+file| .local/state/keyway/history: new, 0600 "<now>\tdb\n"
+$ keyway ls --recent
+exit 0
+out| \tdb\t
+out| \tweb\t
+
+=== a history that cannot be written
+$ keyway db   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m ssh -- db
+tty| \x1b[33m!\x1b[39m cannot save recent hosts to <home>/.local/state/keyway/history: Is a directory (os error 21)
+tty| COOKED
+tty| ssh -- db
+$ keyway db   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m ssh -- db
+tty| \x1b[33m!\x1b[39m cannot save recent hosts to <home>/.local/state/keyway: Not a directory (os error 20)
+tty| COOKED
+tty| ssh -- db
+$ keyway db   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m ssh -- db
+tty| \x1b[33m!\x1b[39m cannot save recent hosts to <home>/.local/state/keyway/history: Permission denied (os error 13)
+tty| COOKED
+tty| ssh -- db
+
+=== after a line cut short: '170000'
+$ keyway web   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m ssh -- web
+tty| COOKED
+tty| ssh -- web
+file| .local/state/keyway/history: written, 0644 "170000 \n<now>\tweb\n"
+$ keyway ls --recent
+exit 0
+out| \tweb\t
+out| \tdb\t
+
+=== after a line cut short: '1700000000\tdb'
+$ keyway web   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m ssh -- web
+tty| COOKED
+tty| ssh -- web
+file| .local/state/keyway/history: written, 0644 "1700000000\tdb \n<now>\tweb\n"
+$ keyway ls --recent
+exit 0
+out| \tweb\t
+out| \tdb\t
+
+=== after a line cut short: '1700000000\tdb\n17'
+$ keyway web   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m ssh -- web
+tty| COOKED
+tty| ssh -- web
+file| .local/state/keyway/history: written, 0644 "1700000000\tdb\n17 \n<now>\tweb\n"
+$ keyway ls --recent
+exit 0
+out| \tweb\t
+out| \tdb\t
+
+=== after a line cut short: '\n'
+$ keyway web   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m ssh -- web
+tty| COOKED
+tty| ssh -- web
+file| .local/state/keyway/history: written, 0644 "\n<now>\tweb\n"
+$ keyway ls --recent
+exit 0
+out| \tweb\t
+out| \tdb\t
+
+=== after a line cut short: '\x00'
+$ keyway web   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m ssh -- web
+tty| COOKED
+tty| ssh -- web
+file| .local/state/keyway/history: written, 0644 "\x00 \n<now>\tweb\n"
+$ keyway ls --recent
+exit 0
+out| \tweb\t
+out| \tdb\t
+
+=== a history of 65522 bytes
+$ keyway db   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m ssh -- db
+tty| COOKED
+tty| ssh -- db
+file| .local/state/keyway/history: removed
+file| .local/state/keyway/history.old: new, 0644 65533 bytes in 4682 lines, "1700000000\tdb" to "<now>\tdb"
+$ keyway web   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m ssh -- web
+tty| COOKED
+tty| ssh -- web
+file| .local/state/keyway/history: new, 0600 "<now>\tweb\n"
+
+=== a history of 65523 bytes
+$ keyway db   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m ssh -- db
+tty| COOKED
+tty| ssh -- db
+file| .local/state/keyway/history: removed
+file| .local/state/keyway/history.old: new, 0644 65534 bytes in 4682 lines, "1700000000\tdb" to "<now>\tdb"
+$ keyway web   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m ssh -- web
+tty| COOKED
+tty| ssh -- web
+file| .local/state/keyway/history: new, 0600 "<now>\tweb\n"
+
+=== a history of 65536 bytes
+$ keyway db   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m ssh -- db
+tty| COOKED
+tty| ssh -- db
+file| .local/state/keyway/history: removed
+file| .local/state/keyway/history.old: new, 0644 65547 bytes in 4683 lines, "1700000000\tdb" to "<now>\tdb"
+$ keyway web   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m ssh -- web
+tty| COOKED
+tty| ssh -- web
+file| .local/state/keyway/history: new, 0600 "<now>\tweb\n"

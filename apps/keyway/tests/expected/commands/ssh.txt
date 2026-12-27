@@ -1,0 +1,382 @@
+=== what is asked of it
+$ keyway db
+exit 0
+out| ssh -- db
+file| calls: new, 0644 "[--][db]\n"
+$ keyway --print db
+exit 0
+out| db
+$ keyway ls
+exit 0
+out| \tdb\t
+$ keyway inspect db
+exit 0
+out|   General
+out|
+out|     host   db
+out|     names  db
+out|
+out|   Resolved
+out|
+out|     user       ubuntu
+out|     hostname   192.0.2.11
+out|     port       22
+out|     proxyjump  stg-bastion
+out|
+out|   Command
+out|
+out|     ssh -- db
+file| calls: written, 0644 "[--][db]\n[-G][--][db]\n"
+$ keyway doctor
+exit 0
+out| [doctor] ok=4 warn=1 fail=0
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config
+out| [ok] hosts: 1 host, 0 with an ENV label, 0 with a WHAT comment
+out| [ok] ssh: OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+out| [ok] resolve: ssh -G answered for db in <n> ms
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+file| calls: written, 0644 "[--][db]\n[-G][--][db]\n[-V]\n[-G][--][db]\n"
+$ keyway --version
+exit 0
+out| keyway <version>
+$ keyway --help
+exit 0
+out| keyway <version>
+out|
+out|   ▌ keyway [command] [query]... [options]
+out|
+out|   Scripts and agents: ls, inspect and doctor take --json and change nothing.
+out|
+out|   Commands:
+out|     pick       Pick a host and ssh to it (default)
+out|     ls | list  List the hosts that match a query
+out|     inspect    Show where a host resolves
+out|     doctor     Check the config, ssh and this terminal
+out|     help       Show help for a command
+out|
+out|   Global Options:
+out|   -h,  --help             Output usage information
+out|        --no-color         Disable color
+out|        --non-interactive  Never open the picker; connect only to an exact host
+out|                           name or alias
+out|   -V,  --version          Output the version number
+out|
+out|   Environment:
+out|   NO_COLOR        No color; bold, dim and reverse video stay on a terminal
+out|   CLICOLOR_FORCE  Keep color when output is not a terminal
+out|   TERM            dumb: no color or bold, and the picker will not open
+out|   COLUMNS         The width of help when stdout is not a terminal (80 if unset)
+out|   XDG_STATE_HOME  An absolute path; recent hosts are kept in keyway/history
+out|                   under it (default ~/.local/state)
+out|
+out|   Exit Status:
+out|   0    Success; after a pick, ssh's own status
+out|   1    No host matches
+out|   2    Usage, config or ssh error; a failed doctor check; several matches where
+out|        one is needed
+out|   127  ssh could not be run
+out|   130  Cancelled
+out|
+out|   Examples:
+out|   Open the picker filtered to hosts matching both words
+out|     keyway new consul
+out|
+out|   Print the matching host names for a script
+out|     keyway list new consul | cut -f2
+out|
+out|   Show where a host resolves
+out|     keyway inspect stg-consul1
+out|
+out|   Learn more: https://github.com/PunGrumpy/keyway#readme
+$ keyway nope
+exit 1
+err| Error: no host matches "nope"
+err| Fix: list every host with `keyway ls`.
+
+=== its exit code is keyway's
+$ keyway db
+exit 42
+$ keyway db   (terminal 80 wide)
+exit 42
+tty| \x1b[38;5;245m>\x1b[39m ssh -- db
+file| .local: new, 0700 directory
+file| .local/state: new, 0700 directory
+file| .local/state/keyway: new, 0700 directory
+file| .local/state/keyway/history: new, 0600 "<now>\tdb\n"
+
+=== signals reach it
+$ keyway db
+exit 0
+out| y
+$ keyway db   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m ssh -- db
+tty| y
+file| .local: new, 0700 directory
+file| .local/state: new, 0700 directory
+file| .local/state/keyway: new, 0700 directory
+file| .local/state/keyway/history: new, 0600 "<now>\tdb\n"
+$ keyway db
+exit -15
+$ keyway db   (terminal 80 wide)
+exit -15
+tty| \x1b[38;5;245m>\x1b[39m ssh -- db
+file| .local: new, 0700 directory
+file| .local/state: new, 0700 directory
+file| .local/state/keyway: new, 0700 directory
+file| .local/state/keyway/history: new, 0600 "<now>\tdb\n"
+$ keyway db
+exit -2
+$ keyway db   (terminal 80 wide)
+exit -2
+tty| \x1b[38;5;245m>\x1b[39m ssh -- db
+file| .local: new, 0700 directory
+file| .local/state: new, 0700 directory
+file| .local/state/keyway: new, 0700 directory
+file| .local/state/keyway/history: new, 0600 "<now>\tdb\n"
+
+=== it inherits three files
+$ keyway db
+exit 0
+out| 2
+$ keyway db   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m ssh -- db
+tty| 2
+file| .local: new, 0700 directory
+file| .local/state: new, 0700 directory
+file| .local/state/keyway: new, 0700 directory
+file| .local/state/keyway/history: new, 0600 "<now>\tdb\n"
+
+=== it inherits the environment
+$ keyway db
+exit 0
+out| HOME=<home>
+out| PATH=<home>/bin:<fake>:/usr/bin:/bin
+out| TERM=xterm-256color
+$ keyway db   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m ssh -- db
+tty| HOME=<home>
+tty| PATH=<home>/bin:<fake>:/usr/bin:/bin
+tty| TERM=xterm-256color
+file| .local: new, 0700 directory
+file| .local/state: new, 0700 directory
+file| .local/state/keyway: new, 0700 directory
+file| .local/state/keyway/history: new, 0600 "<now>\tdb\n"
+
+=== it answers with a config error
+$ keyway inspect db
+exit 2
+err| Error: /c: line 12: Bad configuration option: foo
+err| /c: terminating
+err| Fix: correct the line ssh names, then run `keyway doctor`.
+$ keyway doctor
+exit 2
+out| [doctor] ok=2 warn=1 fail=1
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config
+out| [ok] hosts: 1 host, 0 with an ENV label, 0 with a WHAT comment
+out| [fail] ssh: ssh -V failed: exited with 255
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+
+=== it answers with no line number
+$ keyway inspect db
+exit 2
+err| Error: line one: no number
+$ keyway doctor
+exit 2
+out| [doctor] ok=2 warn=1 fail=1
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config
+out| [ok] hosts: 1 host, 0 with an ENV label, 0 with a WHAT comment
+out| [fail] ssh: ssh -V failed: exited with 3
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+
+=== it answers with no message
+$ keyway inspect db
+exit 2
+err| Error: ssh -G exited with 7
+$ keyway doctor
+exit 2
+out| [doctor] ok=2 warn=1 fail=1
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config
+out| [ok] hosts: 1 host, 0 with an ENV label, 0 with a WHAT comment
+out| [fail] ssh: ssh -V failed: exited with 7
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+
+=== it answers with a signal
+$ keyway inspect db
+exit 2
+err| Error: ssh -G was killed by a signal
+$ keyway doctor
+exit 2
+out| [doctor] ok=2 warn=1 fail=1
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config
+out| [ok] hosts: 1 host, 0 with an ENV label, 0 with a WHAT comment
+out| [fail] ssh: ssh -V failed: was killed by a signal
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+
+=== it answers with odd values
+$ keyway inspect db
+exit 0
+out|   General
+out|
+out|     host   db
+out|     names  db
+out|
+out|   Resolved
+out|
+out|     user       a
+out|     hostname    [31mh
+out|     port       1
+out|     port       2
+out|     proxyjump   j<space>
+out|
+out|   Command
+out|
+out|     ssh -- db
+$ keyway doctor
+exit 0
+out| [doctor] ok=4 warn=1 fail=0
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config
+out| [ok] hosts: 1 host, 0 with an ENV label, 0 with a WHAT comment
+out| [ok] ssh: user a
+out| [ok] resolve: ssh -G answered for db in <n> ms
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+
+=== it answers with a version with blank lines
+$ keyway inspect db
+exit 0
+out|   General
+out|
+out|     host   db
+out|     names  db
+out|
+out|   Command
+out|
+out|     ssh -- db
+$ keyway doctor
+exit 0
+out| [doctor] ok=4 warn=1 fail=0
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config
+out| [ok] hosts: 1 host, 0 with an ENV label, 0 with a WHAT comment
+out| [ok] ssh: OpenSSH_x
+out| [ok] resolve: ssh -G answered for db in <n> ms
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+
+=== it answers with bytes that are not UTF-8
+$ keyway inspect db
+exit 0
+out|   General
+out|
+out|     host   db
+out|     names  db
+out|
+out|   Resolved
+out|
+out|     hostname  a�b
+out|     user       z
+out|
+out|   Command
+out|
+out|     ssh -- db
+$ keyway doctor
+exit 0
+out| [doctor] ok=4 warn=1 fail=0
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config
+out| [ok] hosts: 1 host, 0 with an ENV label, 0 with a WHAT comment
+out| [ok] ssh: v�
+out| [ok] resolve: ssh -G answered for db in <n> ms
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+
+=== it answers with nothing at all
+$ keyway inspect db
+exit 0
+out|   General
+out|
+out|     host   db
+out|     names  db
+out|
+out|   Command
+out|
+out|     ssh -- db
+$ keyway doctor
+exit 2
+out| [doctor] ok=2 warn=1 fail=1
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config
+out| [ok] hosts: 1 host, 0 with an ENV label, 0 with a WHAT comment
+out| [fail] ssh: ssh -V failed: printed nothing
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+
+=== it does not end
+$ keyway inspect db
+exit 2
+err| Error: ssh -G gave no answer within 2 s
+err| Fix: retry once; if it stays slow, time `ssh -G -- <host>` yourself: a `Match exec` or `ProxyCommand` in the config is probably waiting on something.
+$ keyway doctor
+exit 0
+out| [doctor] ok=3 warn=2 fail=0
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config
+out| [ok] hosts: 1 host, 0 with an ENV label, 0 with a WHAT comment
+out| [ok] ssh: OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+out| [warn] resolve: ssh -G gave no answer for db within 2 s; the picker shows a route once ssh -G answers; time `ssh -G -- db` to find the slow `Match exec` or `ProxyCommand`
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+
+=== one that cannot run
+$ PATH=@HOME@/bin keyway db
+exit 127
+err| Error: cannot run ssh: No such file or directory (os error 2)
+err| Fix: install OpenSSH, or put `ssh` on your PATH.
+$ PATH=@HOME@/bin keyway inspect db
+exit 2
+err| Error: cannot run ssh -G: Permission denied (os error 13)
+err| Fix: check that the `ssh` on your PATH is executable; `command -v ssh` names the file.
+$ PATH=@HOME@/bin keyway doctor
+exit 2
+out| [doctor] ok=2 warn=1 fail=1
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config
+out| [ok] hosts: 1 host, 0 with an ENV label, 0 with a WHAT comment
+out| [fail] ssh: ssh -V failed: Permission denied (os error 13)
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+$ PATH=@HOME@/bin keyway db
+exit 127
+err| Error: cannot run ssh: No such file or directory (os error 2)
+err| Fix: install OpenSSH, or put `ssh` on your PATH.
+$ PATH=@HOME@/bin keyway inspect db
+exit 2
+err| Error: cannot run ssh -G: No such file or directory (os error 2)
+err| Fix: install OpenSSH, or put `ssh` on your PATH.
+$ PATH=@HOME@/bin keyway doctor
+exit 2
+out| [doctor] ok=2 warn=1 fail=1
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config
+out| [ok] hosts: 1 host, 0 with an ENV label, 0 with a WHAT comment
+out| [fail] ssh: not found on PATH; install OpenSSH, or put `ssh` on your PATH
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+
+=== the first that can run is taken
+$ keyway db
+exit 0
+out| ssh -- db
+$ keyway db
+exit 0
+out| ssh -- db
+
+=== an empty entry on PATH is the working directory
+$ PATH=@HOME@/none: keyway db
+exit 7
+out| here -- db
+$ PATH=:@HOME@/none keyway db
+exit 7
+out| here -- db

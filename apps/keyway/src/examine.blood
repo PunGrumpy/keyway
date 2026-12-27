@@ -1,0 +1,180 @@
+namespace keyway
+
+@derive(std.Json)
+priv struct DoctorView {
+    @std.Json(omit_empty)
+    config: Option<str>,
+    summary: DoctorSummary,
+    checks: Vec<CheckView>,
+}
+
+@derive(std.Json)
+priv struct DoctorSummary {
+    ok: u64,
+    warn: u64,
+    fail: u64,
+}
+
+@derive(std.Json)
+priv struct CheckView {
+    name: str,
+    status: str,
+    detail: str,
+    @std.Json(omit_empty)
+    fix: Option<str>,
+}
+
+pub fn doctor(home: Option<str>, output: Output, json: bool, non_interactive: bool, typed: str) -> u8
+needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Tty } fails { Failure } {
+    let facts = gather(home, output, non_interactive)
+    if !json && facts.config is .Read { loaded, .. } { note_if_also_a_host(output, typed, loaded.entries) }
+    let report = keyway.doctor.report(facts)
+    let text = if json {
+        doctor_json(report)
+    } else if output.human {
+        checklist(report, output.stdout, output.columns())
+    } else {
+        doctor_lines(report, output.stdout)
+    }
+    try { output.result(text)? } catch {
+        std.sys.IoError { kind, .. } => fail not_written("the report", kind),
+    }
+    if report.count(.Fail) > 0 { 2 } else { 0 }
+}
+
+priv fn gather(home: Option<str>, output: Output, non_interactive: bool) -> keyway.doctor.Facts
+needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Tty } {
+    let config: keyway.doctor.Config = match home {
+        .None => .NoHome,
+        .Some(home) => {
+            let path = keyway.config.config_path(home)
+            match (try keyway.config.load(home)) {
+                .Ok(loaded) => .Read { path, loaded },
+                .Err(error) => .Failed { path, error },
+            }
+        }
+    }
+    let ssh = try keyway.ssh.version()
+    let probe = if ssh is .Ok(_) { probe(config) } else { Option<keyway.doctor.Probe>.None }
+    keyway.doctor.Facts {
+        config: move config,
+        ssh: move ssh,
+        probe: move probe,
+        terminal: keyway.doctor.Terminal {
+            interaction: keyway.interaction.look(non_interactive, .Stdout),
+            size: output.size(),
+            term: lossy_var("TERM"),
+            colors: output.stdout,
+        },
+    }
+}
+
+/// One `ssh -G` against the first host: one bad option anywhere in the config fails every host.
+priv fn probe(config: keyway.doctor.Config) -> Option<keyway.doctor.Probe>
+needs { std.sys.Clock, std.sys.Process } {
+    let .Read { loaded, .. } = config else { return .None }
+    if loaded.entries.is_empty() { return .None }
+    let host = loaded.entries[0].host.clone()
+    let started = std.sys.Clock.now()
+    let error: Option<keyway.ssh.ResolveError> = match (try keyway.ssh.resolve(host)) {
+        .Ok(_) => .None,
+        .Err(error) => .Some(error),
+    }
+    .Some(keyway.doctor.Probe { host, error, millis: (std.sys.Clock.now() - started) / 1_000_000 })
+}
+
+pub fn doctor_lines(report: keyway.doctor.Report, colors: Colors) -> str {
+    let out = "[doctor] ok=${report.count(.Ok)} warn=${report.count(.Warn)} fail=${report.count(.Fail)}\n"
+    if report.config is .Some(path) { out.push("[doctor] config=${keyway.text.printable(path)}\n") }
+    for check in report.checks {
+        let token = "[${check.status.word()}]"
+        let painted = match check.status {
+            .Ok => token.clone(),
+            .Warn => colors.yellow(token),
+            .Fail => colors.red(token),
+        }
+        let fix = if check.fix is .Some(fix) { "; $fix" } else { "" }
+        out.push("$painted ${check.name.word()}: ${check.detail}$fix\n")
+    }
+    out
+}
+
+/// Where a fix starts: under the check's name, after a `Fix` label.
+const FIX_AT: u64 = 11
+
+/// Wrapped text keeps at least this many columns, however narrow the terminal.
+const NARROWEST: u64 = 20
+
+pub fn checklist(report: keyway.doctor.Report, colors: Colors, width: u64) -> str {
+    let names: u64 = 0
+    for check in report.checks { names = std.num.max(names, check.name.word().len()) }
+    let detail_at = 4 + names + 3
+    let out = ""
+    for check in report.checks {
+        let glyph = match check.status {
+            .Ok => colors.muted("✓"),
+            .Warn => colors.yellow("!"),
+            .Fail => colors.red("✗"),
+        }
+        let name = check.name.word()
+        let first = "  $glyph $name${" ".repeat(names - name.len())}   "
+        for line in wrap(check.detail, room(width, detail_at)) {
+            let row = "$first$line"
+            let end = row.len()
+            while end > 0 && row.byte(end - 1) == ' ' { end -= 1 }
+            out.push("${row[0..end]}\n")
+            first = " ".repeat(detail_at)
+        }
+        let .Some(fix) = check.fix else { continue }
+        first = "      ${colors.muted("Fix")}  "
+        for line in typed_lines(colors, wrap(fix, room(width, FIX_AT))) {
+            out.push("$first$line\n")
+            first = " ".repeat(FIX_AT)
+        }
+    }
+    out.push("\n  ${counts(report, colors)}\n")
+    out
+}
+
+priv fn room(width: u64, at: u64) -> u64 {
+    std.num.max(if width > at { width - at } else { 0 }, NARROWEST)
+}
+
+priv fn counts(report: keyway.doctor.Report, colors: Colors) -> str {
+    let warn = report.count(.Warn)
+    let fail = report.count(.Fail)
+    let warned = if warn == 1 { "1 warning" } else { "$warn warnings" }
+    let failed = "$fail failed"
+    let parts: Vec<str> = [
+        colors.muted("${report.count(.Ok)} ok"),
+        if warn == 0 { colors.muted(warned) } else { colors.yellow(warned) },
+        if fail == 0 { colors.muted(failed) } else { colors.red(failed) },
+    ]
+    std.text.join(parts, colors.muted(" · "))
+}
+
+pub fn doctor_json(report: keyway.doctor.Report) -> str { pretty(doctor_view(report)) }
+
+priv fn doctor_view(report: keyway.doctor.Report) -> DoctorView {
+    let checks: Vec<CheckView> = []
+    for check in report.checks {
+        checks.push(CheckView {
+            name: check.name.word(),
+            status: check.status.word(),
+            detail: check.detail.clone(),
+            fix: check.fix.clone(),
+        })
+    }
+    DoctorView {
+        config: match report.config {
+            .Some(path) => .Some(keyway.text.printable(path)),
+            .None => .None,
+        },
+        summary: DoctorSummary {
+            ok: report.count(.Ok),
+            warn: report.count(.Warn),
+            fail: report.count(.Fail),
+        },
+        checks: move checks,
+    }
+}

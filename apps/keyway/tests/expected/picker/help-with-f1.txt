@@ -1,0 +1,103 @@
+keyway
+80x24
+
+  1|  ╭──────────────────────────────────────────────────────────────────────────╮
+  2|  │  Search host, ENV or what                                       5 hosts  │
+  3|  │                                                                          │
+  4|  │  lab-a           LAB — personal VMs                                 LAB  │
+  5|  │  lab-b           build box                                          LAB  │
+  6|  │  newstg-consul1  consul server 1 — mgmt                     NEW STAGING  │
+  7|  │  newstg-consul2                                             NEW STAGING  │
+  8|  │  newstg-bastion  bastion                                    NEW STAGING  │
+  9|  │                                                                          │
+ 10|  │                                                                          │
+ 11|  │                                                                          │
+ 12|  │                                                                          │
+ 13|  │                                                                          │
+ 14|  │                                                                          │
+ 15|  │                                                                          │
+ 16|  │                                                                          │
+ 17|  │                                                                          │
+ 18|  │                                                                          │
+ 19|  │                                                                          │
+ 20|  ├──────────────────────────────────────────────────────────────────────────┤
+ 21|  │  ops@lab-a.example:22 via gate,two runs tmux atta…  Keys ?    Connect ↵  │
+ 22|  ╰──────────────────────────────────────────────────────────────────────────╯
+  1: 2-77 245 dim
+  2: 2 245 dim, 4 on 236, 5-28 245 on 236, 29-67 on 236, 68-74 245 on 236, 75 on 236, 77 245 dim
+  3: 2 245 dim, 77 245 dim
+  4: 2 245 dim, 4-75 blue reverse, 77 245 dim
+  5: 2 245 dim, 21-29 245, 72-74 245, 77 245 dim
+  6: 2 245 dim, 21-42 245, 64-74 245, 77 245 dim
+  7: 2 245 dim, 64-74 245, 77 245 dim
+  8: 2 245 dim, 21-27 245, 64-74 245, 77 245 dim
+  9-19: 2 245 dim, 77 245 dim
+  20: 2-77 245 dim
+  21: 2 245 dim, 5-53 245, 56-59 245, 60-62 250 on 236, 66-72 245, 73-75 250 on 236, 77 245 dim
+  22: 2-77 245 dim
+cursor 5,2
+
+> f1
+  7|  │                                                                          │
+  8|  │  enter                        ssh to the selected host                   │
+  9|  │  esc, ctrl+c, ctrl+g, ctrl+q  quit (exit 130); esc closes the help first │
+ 10|  │  up, ctrl+p, ctrl+k           previous host; wraps to the last           │
+ 11|  │  down, ctrl+n, ctrl+j         next host; wraps to the first              │
+ 12|  │  pgup, pgdn                   previous or next page; stops at the ends   │
+ 13|  │  home, end                    first or last host                         │
+ 14|  │  type                         filter; 'exact ^prefix suffix$ !not        │
+ 15|  │  backspace, ctrl+h            delete the last character                  │
+ 16|  │  ctrl+u                       clear the filter                           │
+ 17|  │  ctrl+w                       delete the last word                       │
+ 18|  │  ctrl+d                       quit when the filter is empty              │
+ 19|  │  ?, f1                        toggle help; ? only on an empty filter     │
+ 21|  │  ops@lab-a.example:22 via gate,two runs tmux a…  Close esc    Connect ↵  │
+  7: 2 245 dim, 77 245 dim
+  8: 2 245 dim, 34-57 245, 77 245 dim
+  9: 2 245 dim, 34-75 245, 77 245 dim
+  10: 2 245 dim, 34-65 245, 77 245 dim
+  11: 2 245 dim, 34-62 245, 77 245 dim
+  12: 2 245 dim, 34-73 245, 77 245 dim
+  13: 2 245 dim, 34-51 245, 77 245 dim
+  14: 2 245 dim, 34-68 245, 77 245 dim
+  15: 2 245 dim, 34-58 245, 77 245 dim
+  16: 2 245 dim, 34-49 245, 77 245 dim
+  17: 2 245 dim, 34-53 245, 77 245 dim
+  18: 2 245 dim, 34-62 245, 77 245 dim
+  19: 2 245 dim, 34-71 245, 77 245 dim
+  21: 2 245 dim, 5-50 245, 53-57 245, 58-62 250 on 236, 66-72 245, 73-75 250 on 236, 77 245 dim
+cursor 5,2
+
+> type "consul"
+  2|  │  consul                                                           2 / 5  │
+  4|  │  newstg-consul1  consul server 1 — mgmt                     NEW STAGING  │
+  5|  │  newstg-consul2                                             NEW STAGING  │
+  6|  │                                                                          │
+ 21|  │  192.0.2.7:2222                                  Close esc    Connect ↵  │
+  2: 2 245 dim, 4 on 236, 5-67 255 on 236, 68-69 on 236, 70-74 245 on 236, 75 on 236, 77 245 dim
+  4: 2 245 dim, 4-11 blue reverse, 12-17 blue bold reverse, 18-20 blue reverse, 21-26 blue bold reverse, 27-75 blue reverse, 77 245 dim
+  5: 2 245 dim, 12-17 bold, 64-74 245, 77 245 dim
+  6: 2 245 dim, 77 245 dim
+  21: 2 245 dim, 5-18 245, 53-57 245, 58-62 250 on 236, 66-72 245, 73-75 250 on 236, 77 245 dim
+cursor 11,2
+
+> esc
+  8|  │                                                                          │
+  9|  │                                                                          │
+ 10|  │                                                                          │
+ 11|  │                                                                          │
+ 12|  │                                                                          │
+ 13|  │                                                                          │
+ 14|  │                                                                          │
+ 15|  │                                                                          │
+ 16|  │                                                                          │
+ 17|  │                                                                          │
+ 18|  │                                                                          │
+ 19|  │                                                                          │
+ 21|  │  192.0.2.7:2222                                    Keys f1    Connect ↵  │
+  8-19: 2 245 dim, 77 245 dim
+  21: 2 245 dim, 5-18 245, 55-58 245, 59-62 250 on 236, 66-72 245, 73-75 250 on 236, 77 245 dim
+cursor 11,2
+
+> esc
+exit code 130

@@ -1,0 +1,70 @@
+namespace keyway.tui
+
+@derive(Copy)
+pub struct Screen {
+    table: HostTable,
+    theme: Theme,
+}
+
+/// `color` is the decision for the stream the picker draws on.
+pub fn Screen.new(items: Vec<keyway.rank.Item>, color: bool) -> Screen {
+    Screen { table: HostTable.new(items), theme: Theme { color } }
+}
+
+pub fn Screen.draw(
+    screen: Screen, mut picker: keyway.picker.Picker, route: Option<(str, Role)>, space: Space,
+) -> Grid {
+    let grid = Grid.blank(space)
+    let theme = screen.theme
+    let plan = plan(space, picker.help_open())
+    let inner = plan.panel.area.within(grid.area())
+    if plan.panel.border { inner = border(mut grid, inner, theme) }
+
+    picker.fit_help(plan.room)
+    picker.follow(plan.list)
+    let view = picker.view(plan.list)
+    // A block with no room for the selected host says it on the prompt row, so Enter is never
+    // blind.
+    let unseen: Option<str> = match picker.selected() {
+        .Some(item) if view.rows.is_empty() => .Some(picker.entry(item).host.clone()),
+        _ => .None,
+    }
+    let aside: Option<str> = if plan.gap && unseen is .None { .None } else { keyway.hints.aside(view, unseen) }
+
+    let row = Area { rows: 1, ..inner }
+    prompt_row(mut grid, row, view, theme, aside)
+    let y = inner.top + 1
+    if plan.gap {
+        note_row(mut grid, Area { top: y, ..row }, view, theme)
+        y += 1
+    }
+    screen.table.list(mut grid, Area { top: y, rows: plan.list, ..inner }, view, theme)
+    y += plan.list
+    if view.help_page is .Some(page) {
+        help(mut grid, Area { top: y, rows: plan.help, ..inner }, page, theme)
+    }
+    y += plan.help
+    if plan.panel.border {
+        rule(mut grid, Area { top: y, ..row }, theme)
+        y += 1
+    }
+    if plan.hint { hint_row(mut grid, Area { top: y, ..row }, view, theme, route) }
+    grid
+}
+
+priv fn border(mut grid: Grid, area: Area, theme: Theme) -> Area {
+    let look = theme.look(.Stroke)
+    let across = "─".repeat(area.cols - 2)
+    write_text(mut grid, area, "╭$across╮", look)
+    write_text(mut grid, Area { top: area.bottom() - 1, ..area }, "╰$across╯", look)
+    for y in area.top + 1..area.bottom() - 1 {
+        grid.put(area.left, y, "│", 1, look)
+        grid.put(area.right() - 1, y, "│", 1, look)
+    }
+    Area { left: area.left + 1, top: area.top + 1, cols: area.cols - 2, rows: area.rows - 2 }
+}
+
+priv fn rule(mut grid: Grid, row: Area, theme: Theme) {
+    let whole = Area { left: row.left - 1, cols: row.cols + 2, ..row }
+    write_text(mut grid, whole, "├${"─".repeat(row.cols)}┤", theme.look(.Stroke))
+}

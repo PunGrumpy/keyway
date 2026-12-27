@@ -1,0 +1,242 @@
+/// Which hosts were connected to, and when. A connection appends one line, `<unix seconds>\t<host>`.
+/// Nothing is ever rewritten: the file rotates like a log, and the reader keeps the latest use.
+namespace keyway.history
+
+/// `history` is renamed to `history.old` once it is longer than this.
+const LIMIT: u64 = 65_536
+/// A bloated file is read from its end.
+const READ: u64 = 131_072
+
+pub struct Recents {
+    /// Unix seconds.
+    now: u64,
+    last: Map<str, u64>,
+}
+
+pub struct Last {
+    /// Unix seconds, never later than the `Recents` it came from: a time in the future counts as now.
+    at: u64,
+    /// `now`, `5m`, `2h`, `3d`, `6w` or `1y`. At most three cells.
+    ago: str,
+}
+
+pub struct RecordError {
+    path: str,
+    why: str,
+}
+
+pub fn RecordError.message(e: RecordError) -> str {
+    "cannot save recent hosts to ${keyway.text.printable(e.path)}: ${e.why}"
+}
+
+pub fn Recents.none() -> Recents { Recents { now: 0, last: Map.new() } }
+
+/// The latest use of any name on the entry's `Host` line, so a host keeps its history when the name
+/// shown changes but the old one stays on the line.
+pub fn Recents.last(recents: Recents, entry: keyway.config.Entry) -> Option<Last> {
+    let latest: Option<u64> = .None
+    for name in entry.names() {
+        if recents.last.lookup(name) is .Some(at) { latest = .Some(std.num.max(latest ?? 0, at)) }
+    }
+    let .Some(time) = latest else { return .None }
+    let at = std.num.min(time, recents.now)
+    .Some(Last { at, ago: ago(recents.now - at) })
+}
+
+const MINUTE: u64 = 60
+const HOUR: u64 = 3_600
+const DAY: u64 = 86_400
+const WEEK: u64 = 604_800
+const YEAR: u64 = 31_536_000
+
+pub fn ago(seconds: u64) -> str {
+    if seconds < MINUTE { return "now" }
+    if seconds < HOUR { return "${seconds / MINUTE}m" }
+    if seconds < DAY { return "${seconds / HOUR}h" }
+    if seconds < 2 * WEEK { return "${seconds / DAY}d" }
+    if seconds < YEAR { return "${seconds / WEEK}w" }
+    "${std.num.min(seconds / YEAR, 99)}y"
+}
+
+pub fn now() -> u64 needs { std.sys.Clock } {
+    let ns = std.sys.Clock.wall().ns
+    if ns < 0 { 0 } else { ns.to_u64() / 1_000_000_000 }
+}
+
+pub fn directory(home: str) -> str needs { std.sys.Env } {
+    let state = std.sys.Env.var("XDG_STATE_HOME") ?? ""
+    if !state.starts_with("/") { state = keyway.path.join(home, ".local/state") }
+    keyway.path.join(state, "keyway")
+}
+
+pub fn read(dir: str, now: u64) -> Recents needs { std.sys.Fs } {
+    let recents = Recents { now, last: Map.new() }
+    // `history` first: a rotation between the two reads then shows a line twice, and never skips a
+    // generation.
+    for name in ["history", "history.old"] {
+        collect(mut recents, tail(keyway.path.join(dir, name)))
+    }
+    recents
+}
+
+pub fn collect(mut recents: Recents, log: str) {
+    // A last line with no newline was cut short, so it is skipped.
+    let end = (log.rfind("\n") catch { NotFound { .. } => return }) + 1
+    for line in log[0..end].clone().split("\n") {
+        let fields = line.split("\t")
+        if fields.len() < 2 || fields[1].is_empty() { continue }
+        if seconds(fields[0]) is .Some(at) {
+            let latest = recents.last.lookup(fields[1]) ?? 0
+            recents.last.insert(fields[1].clone(), std.num.max(at, latest))
+        }
+    }
+}
+
+priv fn seconds(text: str) -> Option<u64> {
+    for i in 0..text.len() {
+        if !std.text.is_ascii_digit(text.byte(i)) { return .None }
+    }
+    (try std.num.parse_u64(text)).ok()
+}
+
+priv fn tail(path: str) -> str needs { std.sys.Fs } { read_tail(path) ?? "" }
+
+priv fn read_tail(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .ReadNonBlock)?
+    let bytes = try last_bytes(file, READ)
+    std.sys.Fs.close(move file)?
+    let (whole, text) = bytes?
+    if whole { return text }
+    // The cut can land inside a line.
+    let cut = text.find("\n") catch { NotFound { .. } => return "" }
+    text[cut + 1..text.len()].clone()
+}
+
+/// At most `count` bytes from the end of an open file, and whether they are all of it. A file that is
+/// not a regular one holds none.
+priv fn last_bytes(file: std.os.Fd, count: u64) -> (bool, str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if kind_of(file)? != .Regular { return (true, "") }
+    let size = std.sys.Fs.size(file)?
+    let from = if size > count { size - count } else { 0 }
+    let bytes = std.bytes.Bytes.new()
+    while bytes.len() < count {
+        if std.sys.Fs.read_at(file, from + bytes.len(), count - bytes.len(), mut bytes)? == 0 { break }
+    }
+    (from == 0, std.text.from_utf8_lossy(bytes))
+}
+
+@derive(Copy, Eq)
+priv enum Kind {
+    Regular
+    /// Such as `/dev/null`, which keeps nothing.
+    CharDevice
+    Neither
+}
+
+/// The kind of the open file, so nothing can take its place between the check and the use.
+priv fn kind_of(file: std.os.Fd) -> Kind needs { std.sys.Fs } fails { std.sys.IoError } {
+    let stat = std.sys.Fs.stat_fd(file)?
+    if stat.kind == .File { return .Regular }
+    if stat.mode & 0o170000 == 0o020000 { .CharDevice } else { .Neither }
+}
+
+/// One line, in one write, on a file opened for append. A host holds no white space or control
+/// character, which is what makes the line well formed.
+pub fn record(dir: str, host: str, now: u64)
+needs { std.os.Libc, std.sys.Fs } fails { RecordError } {
+    try { make_dirs(dir)? } catch {
+        std.sys.IoError { kind, .. } => fail failed(dir, kind),
+    }
+    let path = keyway.path.join(dir, "history")
+    try {
+        let file = open_append(path)?
+        let kind = try kind_of(file)
+        let written: Result<(), std.sys.IoError> = if kind is .Ok(.Regular) {
+            try append(file, path, "$now\t$host\n", keyway.path.join(dir, "history.old"))
+        } else {
+            .Ok(())
+        }
+        std.sys.Fs.close(move file)?
+        written?
+        if kind? == .Neither {
+            fail RecordError { path: path.clone(), why: "not a regular file" }
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => fail failed(path, kind),
+        _ => ?,
+    }
+}
+
+priv fn failed(path: str, kind: std.sys.IoKind) -> RecordError {
+    RecordError { path: path.clone(), why: keyway.text.os_error(kind) }
+}
+
+/// An ordinary open of a FIFO waits for a process at its other end, and `O_NONBLOCK` does not. std's
+/// `Fs` has no append that does not wait.
+priv fn open_append(path: str) -> std.os.Fd needs { std.os.Libc } fails { std.sys.IoError } {
+    let flags = std.os.O_WRONLY | std.os.O_APPEND | std.os.O_CREAT | std.os.O_NONBLOCK
+    std.os.open(path, flags, 0o600) catch { std.os.Errno { code } => fail std.sys.io_of(code, path) }
+}
+
+priv fn append(file: std.os.Fd, path: str, line: str, old: str)
+needs { std.sys.Fs } fails { std.sys.IoError } {
+    // After a line that was cut short, a space and a newline: the space makes a name no host has, so
+    // the cut line counts for none.
+    let end = if is_cut_short(file, path) { " \n" } else { "" }
+    // Shared by every writer, for `is_cut_short`. Ignored: the append is whole without it.
+    let _ = try std.sys.Fs.lock(file, .SharedNonBlocking)
+    let written = try std.sys.Fs.write_all(file, "$end$line")
+    let _ = try std.sys.Fs.lock(file, .Unlock)
+    written?
+    // Ignored: the next connection tries again.
+    let _ = try rotate(file, path, old)
+}
+
+/// Whether the file ends in a line that nobody is still writing. On Linux a reader can see the first
+/// half of an append, so an unfinished line counts only once no writer holds the lock.
+priv fn is_cut_short(file: std.os.Fd, path: str) -> bool needs { std.sys.Fs } {
+    ends_mid_line(path) && locks_alone(file) && ends_mid_line(path)
+}
+
+priv fn locks_alone(file: std.os.Fd) -> bool needs { std.sys.Fs } {
+    let locked = try std.sys.Fs.lock(file, .ExclusiveNonBlocking)
+    !(locked is .Err(e) && e.kind is .WouldBlock)
+}
+
+priv fn ends_mid_line(path: str) -> bool needs { std.sys.Fs } {
+    let last = try {
+        let file = std.sys.Fs.open(path, .ReadNonBlock)?
+        let read = try last_bytes(file, 1)
+        std.sys.Fs.close(move file)?
+        let (_, text) = read?
+        text
+    } catch {
+        std.sys.IoError { .. } => return false,
+    }
+    !last.is_empty() && last != "\n"
+}
+
+/// Renames the log to `old` once it is longer than `LIMIT`, and only while `path` is still the file
+/// that is open here. The lock is on that file, so of several processes that saw it full one renames
+/// it, and none renames the new log over the old one. It is never waited for.
+priv fn rotate(file: std.os.Fd, path: str, old: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if std.sys.Fs.size(file)? <= LIMIT || !locks_alone(file) { return }
+    let (open, named) = (std.sys.Fs.stat_fd(file)?, std.sys.Fs.stat(path)?)
+    if open.dev == named.dev && open.inode == named.inode { std.sys.Fs.rename(path, old)? }
+}
+
+/// The whole path first, then its parent when that is what is missing, so that the error is the one
+/// for the directory that was asked for.
+priv fn make_dirs(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let parent = dir.rfind("/") ?? 0
+    try { std.sys.Fs.create_dir_mode(dir, 0o700)? } catch {
+        std.sys.IoError { kind, .. } if kind is .NotFound && parent > 0 => {
+            make_dirs(dir[0..parent].clone())?
+            std.sys.Fs.create_dir_mode(dir, 0o700)?
+        }
+        std.sys.IoError { kind, .. } => {
+            if (try std.sys.Fs.stat(dir)) is .Ok(stat) && stat.kind == .Dir { return }
+            fail std.sys.IoError { kind, path: dir.clone() }
+        }
+    }
+}

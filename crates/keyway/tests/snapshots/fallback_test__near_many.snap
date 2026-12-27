@@ -1,6 +1,0 @@
----
-source: crates/keyway/tests/fallback_test.rs
-expression: stderr(&out)
----
-Error: no host matches "host-1x"
-Fix: did you mean `keyway host-10`, `keyway host-11`, `keyway host-12`, `keyway host-13`, `keyway host-14` or one of 5 more near names?

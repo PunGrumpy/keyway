@@ -1,0 +1,16 @@
+keyway doctor
+300x24
+
+exit code 0
+the shell's screen
+  0|> NOTE: "doctor" is also a host. Connect with `keyway pick doctor`.
+  1|  ✓ config     read ~/.ssh/config
+  2|  ✓ hosts      1 host, 0 with an ENV label, 1 with a WHAT comment
+  3|  ✓ ssh        OpenSSH_9.6p1
+  4|  ✓ resolve    ssh -G answered for doctor in N ms
+  5|  ✓ terminal   300x24, TERM=xterm-256color, colour on (stdout is a terminal); the picker can open here
+  6|
+  7|  5 ok · 0 warnings · 0 failed
+  0: 0 245
+  1-5: 2 245
+  7: 2-29 245

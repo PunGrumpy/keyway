@@ -1,0 +1,149 @@
+/// The picker's loop: wait, apply what came, draw.
+namespace keyway.tui
+
+/// How often a running `ssh -G` is looked at.
+const BUSY_NS: i64 = 4_000_000
+
+pub struct App {
+    screen: Screen,
+    previews: keyway.preview.Previews,
+    space: Space,
+    /// The last frame, when that is what is on the terminal. A new window size makes it `.None`,
+    /// even one back to the size drawn last: the terminal dropped what did not fit in between.
+    drawn: Option<Grid>,
+    stale: bool,
+}
+
+pub fn App.new(screen: Screen, picker: keyway.picker.Picker, space: Space) -> App {
+    let app = App {
+        screen,
+        previews: keyway.preview.Previews.new(),
+        space,
+        drawn: .None,
+        stale: true,
+    }
+    app.fetch(picker)
+    app
+}
+
+priv fn App.fetch(mut app: App, picker: keyway.picker.Picker) {
+    if picker.selected() is .Some(item) {
+        let host = picker.entry(item).host.clone()
+        app.previews.fetch(host)
+    }
+}
+
+pub fn App.apply(mut app: App, mut picker: keyway.picker.Picker, event: Event) -> Option<keyway.picker.Outcome> {
+    app.stale = true
+    match event {
+        .Key(key) => return picker.handle(key),
+        .Paste(text) => picker.paste(text),
+        .Other => {}
+    }
+    .None
+}
+
+/// A key that comes before the next frame pages by the new size, not the one drawn.
+pub fn App.resize(mut app: App, mut picker: keyway.picker.Picker, space: Space) {
+    app.space = space
+    app.drawn = .None
+    app.stale = true
+    let plan = plan(space, picker.help_open())
+    picker.fit_help(plan.room)
+    picker.follow(plan.list)
+}
+
+pub fn App.frame(mut app: App, mut picker: keyway.picker.Picker) -> str {
+    app.fetch(picker)
+    let route: Option<(str, Role)> = .None
+    if picker.selected() is .Some(item) && app.previews.slot(picker.entry(item).host) is .Some(slot) {
+        route = route_text(slot)
+    }
+    let grid = app.screen.draw(mut picker, route, app.space)
+    let bytes = changes(app.drawn, grid)
+    app.drawn = .Some(move grid)
+    picker.drawn()
+    app.stale = false
+    bytes
+}
+
+pub service Chooser {
+    /// Gives the terminal back before it returns: `exec` or the printed host comes after this.
+    fn pick(
+        output: keyway.Output, mut picker: keyway.picker.Picker, surface: keyway.interaction.Surface,
+    ) -> keyway.picker.Outcome fails { keyway.Failure };
+}
+
+pub layer Live: Chooser needs {
+    std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys,
+} {
+    fn pick(
+        output: keyway.Output, mut picker: keyway.picker.Picker, surface: keyway.interaction.Surface,
+    ) -> keyway.picker.Outcome fails { keyway.Failure } {
+        run(output, mut picker, surface)?
+    }
+}
+
+priv fn run(
+    output: keyway.Output, mut picker: keyway.picker.Picker, surface: keyway.interaction.Surface,
+) -> keyway.picker.Outcome
+needs { std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.ProcSys } fails { keyway.Failure } {
+    let screen = Screen.new(picker.ranker.items, output.picker_colors(surface).color)
+    try {
+        let terminal = Terminal.enter(surface)?
+        let ended = try events(terminal, screen, mut picker)
+        terminal.leave()?
+        ended?
+    } catch {
+        std.os.Errno { code } => fail keyway.Failure {
+            reason: "write_failed",
+            message: keyway.text.errno_text(std.os.Errno { code }),
+        },
+    }
+}
+
+priv fn events(terminal: Terminal, screen: Screen, mut picker: keyway.picker.Picker) -> keyway.picker.Outcome
+needs { std.os.Libc, std.sys.Clock, std.sys.Process, std.sys.ProcSys } fails { std.os.Errno } {
+    let app = App.new(screen, picker, terminal.space())
+    let worker = keyway.preview.Worker.new()
+    let decoder = Decoder.new()
+    loop {
+        let turned = try {
+            if app.stale { terminal.write(app.frame(mut picker))? }
+        }
+        if turned is .Err(error) {
+            worker.stop()
+            fail error
+        }
+        worker = worker.step(mut app.previews)
+        if app.previews.changed() {
+            app.stale = true
+            continue
+        }
+        match try turn(terminal, mut app, mut picker, mut decoder) {
+            .Ok(.None) => {}
+            .Ok(.Some(outcome)) => {
+                worker.stop()
+                return outcome
+            }
+            .Err(error) => {
+                worker.stop()
+                fail error
+            }
+        }
+    }
+}
+
+priv fn turn(
+    terminal: Terminal, mut app: App, mut picker: keyway.picker.Picker, mut decoder: Decoder,
+) -> Option<keyway.picker.Outcome>
+needs { std.os.Libc } fails { std.os.Errno } {
+    let woken = terminal.wait(if app.previews.busy() { BUSY_NS } else { -1 })?
+    if woken.resized { app.resize(mut picker, terminal.space()) }
+    if woken.input {
+        for event in terminal.read(mut decoder)? {
+            if app.apply(mut picker, event) is .Some(outcome) { return .Some(outcome) }
+        }
+    }
+    .None
+}

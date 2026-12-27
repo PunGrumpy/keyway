@@ -1,0 +1,223 @@
+namespace keyway.doctor
+
+@derive(Copy, Eq)
+pub enum Status {
+    Ok
+    Warn
+    Fail
+}
+
+pub fn Status.word(status: Status) -> str {
+    match status {
+        .Ok => "ok",
+        .Warn => "warn",
+        .Fail => "fail",
+    }
+}
+
+@derive(Copy, Eq)
+pub enum Name {
+    Config
+    Hosts
+    Include
+    Ssh
+    Resolve
+    Terminal
+}
+
+pub fn Name.word(name: Name) -> str {
+    match name {
+        .Config => "config",
+        .Hosts => "hosts",
+        .Include => "include",
+        .Ssh => "ssh",
+        .Resolve => "resolve",
+        .Terminal => "terminal",
+    }
+}
+
+@derive(Eq)
+pub struct Check {
+    name: Name,
+    status: Status,
+    detail: str,
+    fix: Option<str>,
+}
+
+pub struct Report {
+    config: Option<str>,
+    checks: Vec<Check>,
+}
+
+pub fn Report.count(report: Report, status: Status) -> u64 {
+    let count: u64 = 0
+    for check in report.checks { if check.status == status { count += 1 } }
+    count
+}
+
+pub enum Config {
+    NoHome
+    Read { path: str, loaded: keyway.config.Loaded }
+    Failed { path: str, error: keyway.config.LoadError }
+}
+
+pub struct Probe {
+    host: str,
+    error: Option<keyway.ssh.ResolveError>,
+    millis: u64,
+}
+
+pub struct Terminal {
+    interaction: keyway.interaction.Interaction,
+    /// Columns and rows, when stdout is a terminal that reports them.
+    size: Option<(u64, u64)>,
+    term: Option<str>,
+    colors: keyway.Colors,
+}
+
+pub struct Facts {
+    config: Config,
+    ssh: Result<str, keyway.ssh.VersionError>,
+    /// `.None` when there is no host to ask or `ssh -V` failed.
+    probe: Option<Probe>,
+    terminal: Terminal,
+}
+
+pub fn report(facts: Facts) -> Report {
+    let checks: Vec<Check> = []
+    let config: Option<str> = .None
+    match facts.config {
+        .NoHome => checks.push(check(.Config, .Fail, "cannot find the home directory", .Some("set `HOME`"))),
+        .Failed { path, error } => {
+            let fix = "create `~/.ssh/config`, or make it readable"
+            checks.push(check(.Config, .Fail, error.message(), .Some(fix)))
+            config = .Some(path.clone())
+        }
+        .Read { path, loaded } => {
+            checks.push(read(path, loaded))
+            checks.push(hosts(loaded))
+            for warning in loaded.warnings { checks.push(include(warning)) }
+            config = .Some(path.clone())
+        }
+    }
+    checks.push(ssh(facts.ssh))
+    if facts.probe is .Some(probe) { checks.push(resolve(probe)) }
+    checks.push(terminal(facts.terminal))
+    Report { config: move config, checks: move checks }
+}
+
+priv fn check(name: Name, status: Status, detail: str, fix: Option<str>) -> Check {
+    Check {
+        name,
+        status,
+        detail: keyway.text.printable(detail),
+        fix: match fix {
+            .Some(fix) => .Some(keyway.text.printable(fix)),
+            .None => .None,
+        },
+    }
+}
+
+priv fn read(path: str, loaded: keyway.config.Loaded) -> Check {
+    let included = match loaded.included {
+        0 => "",
+        1 => " and 1 included file",
+        count => " and $count included files",
+    }
+    check(.Config, .Ok, "read $path$included", .None)
+}
+
+priv fn hosts(loaded: keyway.config.Loaded) -> Check {
+    let total = loaded.entries.len()
+    if total == 0 {
+        return check(
+            .Hosts,
+            .Fail,
+            "no hosts found in the config or the files it Includes",
+            .Some("add `Host` lines; ENV and WHAT come from comments"),
+        )
+    }
+    let labelled: u64 = 0
+    let described: u64 = 0
+    for entry in loaded.entries {
+        if !entry.env.is_empty() { labelled += 1 }
+        if !entry.what.is_empty() { described += 1 }
+    }
+    let noun = if total == 1 { "host" } else { "hosts" }
+    check(
+        .Hosts,
+        .Ok,
+        "$total $noun, $labelled with an ENV label, $described with a WHAT comment",
+        .None,
+    )
+}
+
+priv fn include(warning: keyway.config.Warning) -> Check {
+    let detail = warning.message()
+    let fix = match warning {
+        .BadHost { name, reason, fix } => {
+            detail = "Host $name: $reason"
+            fix.clone()
+        }
+        .Unreadable { .. } => "make the file readable, or remove the Include that names it",
+        .TooDeep(_) => "flatten the Include chain",
+        .Cycle(_) => "remove the Include that points back",
+        .BadInclude { .. } => "fix the Include pattern",
+    }
+    check(.Include, .Warn, detail, .Some(fix))
+}
+
+priv fn ssh(version: Result<str, keyway.ssh.VersionError>) -> Check {
+    match version {
+        .Ok(line) => check(.Ssh, .Ok, line, .None),
+        .Err(error) if error.missing =>
+            check(.Ssh, .Fail, "not found on PATH", .Some("install OpenSSH, or put `ssh` on your PATH")),
+        .Err(error) => check(.Ssh, .Fail, "ssh -V failed: ${error.why}", .None),
+    }
+}
+
+priv fn resolve(probe: Probe) -> Check {
+    let host = probe.host.clone()
+    let .Some(error) = probe.error else {
+        return check(.Resolve, .Ok, "ssh -G answered for $host in ${probe.millis} ms", .None)
+    }
+    if error.is_transient() {
+        let ask = keyway.shell_line(["ssh", "-G", "--", host.clone()])
+        return check(
+            .Resolve,
+            .Warn,
+            "ssh -G gave no answer for $host within ${keyway.ssh.TIMEOUT_SECONDS} s",
+            .Some("the picker shows a route once ssh -G answers; time `$ask` to find the slow `Match exec` or `ProxyCommand`"),
+        )
+    }
+    let said = error.headline()
+    let prefix = "ssh -G failed: "
+    if said.starts_with(prefix) { said = said[prefix.len()..said.len()].clone() }
+    check(
+        .Resolve,
+        .Fail,
+        "ssh -G failed for $host: $said",
+        .Some("run `${keyway.shell_command("keyway inspect", [host.clone()])}` for ssh's full answer"),
+    )
+}
+
+priv fn terminal(terminal: Terminal) -> Check {
+    let seen: Vec<str> = []
+    match terminal.size {
+        .Some((columns, rows)) => seen.push("${columns}x$rows"),
+        .None => if terminal.interaction.surface_is_terminal { seen.push("size unknown, taken as 80x24") },
+    }
+    seen.push(if terminal.term is .Some(term) { "TERM=$term" } else { "TERM is not set" })
+    let colour = if terminal.colors.color { "on" } else { "off" }
+    seen.push("colour $colour (${terminal.colors.reason.words()})")
+    let seen = std.text.join(seen, ", ")
+    let .Some(refusal) = keyway.interaction.refusal(terminal.interaction) else {
+        return check(.Terminal, .Ok, "$seen; the picker can open here", .None)
+    }
+    let fix = match refusal {
+        .NonInteractive => "leave out `--non-interactive` to open the picker; with it, `keyway <host>` connects only to an exact host name or alias",
+        .NoTerminal => "`keyway <query>` still connects when one host matches",
+        .DumbTerminal => "set `TERM` to your terminal's type, such as `xterm-256color`; `keyway <query>` still connects when one host matches",
+    }
+    check(.Terminal, .Warn, "$seen; ${refusal.why()}", .Some(fix))
+}

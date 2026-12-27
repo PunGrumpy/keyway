@@ -1,0 +1,135 @@
+namespace keyway
+
+const CANCELLED: u8 = 130
+
+/// Printing draws on the tty even when stdout is a terminal, so `$$(keyway --print)` and a person
+/// typing `keyway --print` see the same picker.
+priv fn surface(landing: Landing) -> keyway.interaction.Surface { if landing == .Connect { .Stdout } else { .Tty } }
+
+pub fn pick(home: str, output: Output, query: str, landing: Landing, non_interactive: bool) -> u8
+needs { std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, keyway.ssh.Exec, keyway.tui.Chooser } fails { Failure } {
+    let loaded = load(home, output)?
+    let refused = keyway.interaction.refusal(keyway.interaction.look(non_interactive, surface(landing)))
+    // History is kept for a person at a terminal: exactly when the picker could open.
+    let state = keyway.history.directory(home)
+    let recents = if refused is .None {
+        keyway.history.read(state, keyway.history.now())
+    } else {
+        keyway.history.Recents.none()
+    }
+    let picker = keyway.picker.Picker.with_fallbacks(loaded.entries.clone(), query, recents)
+    if did_you_mean(query) is .Some(command) { picker.suggest("keyway $command") }
+    let item: Option<u64> = match picker.resolve() {
+        .One(item) => .Some(item),
+        .Loose(item) => {
+            if non_interactive { fail loose(query, picker.entry(item).host) }
+            .Some(item)
+        }
+        .NoMatch => {
+            if refused.is_some() { fail no_match(query, names(picker), []) }
+            choose(output, mut picker, landing)?
+        }
+        .Many(count) => {
+            if refused is .Some(why) { fail several(picker, count, why.why()) }
+            choose(output, mut picker, landing)?
+        }
+    }
+    let .Some(item) = item else { return CANCELLED }
+    let entry = picker.entry(item)
+    if landing == .Connect { return connect(state, output, entry.host, refused is .None)? }
+    if refused is .None { remember(state, output, entry.host) }
+    let text = if landing == .Print { "${entry.host}\n" } else { pretty(HostView.of(entry)) }
+    try { output.result(text)? } catch {
+        std.sys.IoError { kind, .. } => fail Failure {
+            reason: "write_failed",
+            message: "cannot print the host: ${keyway.text.os_error(kind)}",
+        },
+    }
+    0
+}
+
+priv fn loose(query: str, nearest: str) -> Failure {
+    Failure {
+        exit: 1,
+        reason: "no_match",
+        message: "no host is named \"$query\"; \"$nearest\" matches loosely",
+        fix: .Some("connect with `${to_connect("keyway --non-interactive", nearest)}`, or list candidates with `${with_query("keyway ls", query)}`."),
+    }
+}
+
+priv fn choose(output: Output, mut picker: keyway.picker.Picker, landing: Landing) -> Option<u64>
+needs { keyway.tui.Chooser } fails { Failure } {
+    match keyway.tui.Chooser.pick(output, mut picker, surface(landing))? {
+        .Pick(item) => .Some(item),
+        .Cancel => .None,
+        .NoMatch => fail no_match(picker.query(), [], []),
+    }
+}
+
+priv fn names(picker: keyway.picker.Picker) -> Vec<str> {
+    picker.listing().map { item => picker.entry(item).host.clone() }
+}
+
+priv fn several(picker: keyway.picker.Picker, count: u64, why: str) -> Failure {
+    let query = picker.query()
+    let pasted = ""
+    if picker.found_by() is .Pasted(command) {
+        query = command.destination.clone()
+        pasted = " in the ssh command"
+        if !command.ignored.is_empty() {
+            pasted.push(", keyway would ignore ${std.text.join(command.ignored, ", ")}")
+        }
+    }
+    let who = if query.is_empty() {
+        "$count hosts to choose from"
+    } else if count == 1 {
+        "1 host matches \"$query\""
+    } else {
+        "$count hosts match \"$query\""
+    }
+    let names = names(picker)
+    let listed = with_query("keyway ls", query)
+    Failure {
+        reason: "several_matches",
+        message: "$who$pasted, and $why",
+        fix: .Some(if names.len() == 1 || names[0] == query {
+            "connect with `${to_connect("keyway", names[0])}`, or list candidates with `$listed`."
+        } else {
+            "narrow the query to one host, or list them with `$listed`."
+        }),
+        candidates: names,
+    }
+}
+
+priv fn remember(state: str, output: Output, host: str) needs { std.os.Libc, std.sys.Clock, std.sys.Fs, std.sys.Stdio } {
+    try { keyway.history.record(state, host, keyway.history.now())? } catch {
+        keyway.history.RecordError { path, why } =>
+            output.warn((keyway.history.RecordError { path, why }).message()),
+    }
+}
+
+/// The command is said first: a fuzzy query hides which host it chose. The host is recorded once
+/// ssh is found, because exec does not return when it works.
+priv fn connect(state: str, output: Output, host: str, recorded: bool) -> u8
+needs { std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, keyway.ssh.Exec } fails { Failure } {
+    let words = keyway.ssh.command(host)
+    output.log(keyway.text.printable(shell_line(words)))
+    let program = try { keyway.ssh.find()? } catch { std.sys.IoError { kind, .. } => fail not_run(kind) }
+    if recorded { remember(state, output, host) }
+    fail not_run(keyway.ssh.Exec.replace(program, words))
+}
+
+priv fn not_run(kind: std.sys.IoKind) -> Failure {
+    let fix: Option<str> = match kind {
+        .NotFound => .Some("install OpenSSH, or put `ssh` on your PATH."),
+        .Denied | .NotPermitted =>
+            .Some("check that the `ssh` on your PATH is executable; `command -v ssh` names the file."),
+        _ => .None,
+    }
+    Failure {
+        exit: 127,
+        reason: "ssh_failed",
+        message: "cannot run ssh: ${keyway.text.os_error(kind)}",
+        fix: move fix,
+    }
+}

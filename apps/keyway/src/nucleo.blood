@@ -1,0 +1,735 @@
+/// The matching and scoring of nucleo-matcher 0.3.1, for the parts keyway uses: one word against
+/// one field, with `Config::DEFAULT`, smart case and smart normalization.
+///
+/// A derivative of nucleo-matcher (https://github.com/helix-editor/nucleo) by Pascal Kuthe, under
+/// the Mozilla Public License 2.0, https://mozilla.org/MPL/2.0/. This file stays under that
+/// license; the rest of this directory does not have to.
+///
+/// The ranking is the one people know, so scores and positions are nucleo's, quirks and all. Three
+/// things differ, each because nucleo's answer is wrong: a substring at the very end of a field is
+/// found, an anchored word with a capital is compared with the part of the field it is anchored to,
+/// and a score is not cut to 16 bits.
+namespace keyway.nucleo
+
+/// Positions count scalars, so a Thai vowel mark can be matched by itself.
+pub struct Text {
+    ascii: bool,
+    /// Read as most words read it: with no case and no accents.
+    pub letters: Vec<Letter>,
+    /// See `held`. A word with a bit that is not here is nowhere in the field.
+    holds: u64,
+}
+
+/// Eight bytes, for the memory of a big config is what opening it costs.
+@derive(Copy)
+pub struct Letter {
+    pub c: u32,
+    /// `c` as the word compares it, then the class from bit 24 on, then `BARE`.
+    bits: u32,
+}
+
+/// The letter is compared as it is where nucleo folds only capitals: see `reread`.
+const BARE: u32 = 0x8000_0000
+
+@derive(Copy, Eq)
+pub enum Kind {
+    Fuzzy
+    Substring
+    Prefix
+    Postfix
+    Exact
+}
+
+pub struct Atom {
+    pub negative: bool,
+    pub kind: Kind,
+    pub needle: Vec<u32>,
+    ascii: bool,
+    holds: u64,
+    /// Where the needle's first lowercase ASCII letter is.
+    first_letter: Option<u64>,
+    ignore_case: bool,
+    normalize: bool,
+}
+
+@derive(Copy, Eq)
+priv enum Class {
+    Whitespace
+    NonWord
+    Delimiter
+    Lower
+    Upper
+    Letter
+    Number
+}
+
+/// Eight, so that three bits are always one of them.
+const CLASSES: [Class; 8] = [.Whitespace, .NonWord, .Delimiter, .Lower, .Upper, .Letter, .Number, .NonWord]
+
+@derive(Copy)
+priv struct Reading {
+    ignore_case: bool,
+    normalize: bool,
+}
+
+const MATCH: u64 = 16
+const GAP_START: u64 = 3
+const GAP_EXTENSION: u64 = 1
+const BOUNDARY: u64 = 8
+const BOUNDARY_WHITE: u64 = 10
+const BOUNDARY_DELIMITER: u64 = 9
+const CAMEL: u64 = 5
+const CONSECUTIVE: u64 = 4
+const FIRST_CHAR: u64 = 2
+
+const MAX_CELLS: u64 = 102_400
+const MAX_NEEDLE: u64 = 2048
+/// The bytes nucleo allocates once for the matrix and everything beside it.
+const SLAB: u64 = 133_120
+
+/// The letters read so far: ASCII, then the others by their last bits. The tables behind them are
+/// slow to look in, and a config repeats a few scripts.
+pub struct Known {
+    letters: Vec<Letter>,
+}
+
+pub fn Known.none() -> Known { Known { letters: Vec.filled(256, Letter.of(0, 0, .NonWord)) } }
+
+priv fn Known.letter(mut known: Known, c: u32) -> Letter {
+    let at = (if c < 0x80 { c } else { 128 + (c & 127) }).to_u64()
+    if known.letters[at].c != c {
+        let read = normal(Reading { ignore_case: true, normalize: true }, c)
+        known.letters[at] = Letter.of(c, read, class_of(c))
+    }
+    known.letters[at]
+}
+
+pub fn Text.of(s: str, mut known: Known) -> Text {
+    let letters: Vec<Letter> = Vec.with_capacity(std.text.char_count(s))
+    // Whatever reads as an ASCII letter for a word with a capital or an accent does so here too.
+    let holds: u64 = 0
+    for c: u32 in s.chars() {
+        let letter = known.letter(c)
+        letters.push(letter)
+        holds |= held(letter.read())
+    }
+    Text { ascii: s.is_ascii(), letters: move letters, holds }
+}
+
+pub fn Text.len(t: Text) -> u64 { t.letters.len() }
+
+/// One bit for `c` in either case. Two characters can share one, and one beyond ASCII has none.
+priv fn held(c: u32) -> u64 {
+    if c >= 0x80 { return 0 }
+    let small = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+    1u64 << (small & 63).to_u64()
+}
+
+priv fn Letter.of(c: u32, read: u32, class: Class) -> Letter {
+    let at: u32 = 0
+    while CLASSES[at.to_u64()] != class { at += 1 }
+    Letter { c, bits: read | at << 24 }
+}
+
+@inline
+priv fn Letter.read(letter: Letter) -> u32 { letter.bits & 0x00ff_ffff }
+
+@inline
+priv fn Letter.class(letter: Letter) -> Class { CLASSES[(letter.bits >> 24 & 7).to_u64()] }
+
+priv fn reread(letters: [Letter], how: Reading) -> Vec<Letter> {
+    let out: Vec<Letter> = Vec.with_capacity(letters.len())
+    for letter in letters {
+        let c = letter.c
+        let read = Letter.of(c, normal(how, c), letter.class())
+        let bare = !how.normalize && letter.class() != .Upper && c >= 0x80
+        out.push(if bare { Letter { c, bits: read.bits | BARE } } else { read })
+    }
+    out
+}
+
+/// `read`, except where nucleo, without normalization, folds only an upper case scalar: it leaves a
+/// lowercase letter that folds to another, such as a final sigma, alone there.
+@inline
+priv fn Letter.as_run(letter: Letter) -> u32 { if letter.bits & BARE != 0 { letter.c } else { letter.read() } }
+
+/// nucleo's `Atom::new` with smart normalization. `fold` is `CaseMatching::Ignore`, else smart.
+pub fn Atom.new(needle: str, kind: Kind, fold: bool) -> Atom {
+    build(needle, kind, fold, false, false)
+}
+
+/// nucleo's `Atom::parse`: `!` negates, then `^`, `'` and `$` choose the kind, and a backslash
+/// takes the meaning from any of them and from a space.
+pub fn Atom.parse(word: str) -> Atom {
+    let from: u64 = 0
+    let to: u64 = word.len()
+    let negative = false
+    if starts(word, from, "!") {
+        negative = true
+        from += 1
+    } else if starts(word, from, "\\!") {
+        from += 1
+    }
+    let kind: Kind = .Fuzzy
+    if starts(word, from, "^") {
+        kind = .Prefix
+        from += 1
+    } else if starts(word, from, "'") {
+        kind = .Substring
+        from += 1
+    } else if starts(word, from, "\\^") || starts(word, from, "\\'") {
+        from += 1
+    }
+    let dollar = false
+    if to >= from + 2 && word.byte(to - 1) == '$' && word.byte(to - 2) == '\\' {
+        dollar = true
+        to -= 2
+    } else if to > from && word.byte(to - 1) == '$' {
+        kind = if kind == .Fuzzy { .Postfix } else { .Exact }
+        to -= 1
+    }
+    if negative && kind == .Fuzzy { kind = .Substring }
+    let atom = build(word[from..to], kind, false, true, dollar)
+    atom.negative = negative
+    atom
+}
+
+priv fn starts(word: str, at: u64, prefix: str) -> bool {
+    at + prefix.len() <= word.len() && word.matches_at(at, prefix)
+}
+
+priv fn build(needle: str, kind: Kind, fold: bool, escapes: bool, dollar: bool) -> Atom {
+    let ascii = needle.is_ascii()
+    let ignore_case = true
+    let normalize = true
+    let chars: Vec<u32> = []
+    if ascii {
+        let text = if escapes { needle.replace("\\ ", " ") } else { needle.clone() }
+        for i in 0..text.len() {
+            let c = text.byte(i)
+            if std.text.is_ascii_upper(c) {
+                if fold { c = std.text.ascii_lower(c) } else { ignore_case = false }
+            }
+            chars.push(c.to_u32())
+        }
+    } else {
+        let backslash = false
+        for first in keyway.text.scalars(needle) {
+            let c = first
+            if escapes {
+                if backslash {
+                    if c == ' ' {
+                        chars.push(c)
+                        backslash = false
+                        continue
+                    }
+                    chars.push('\\')
+                }
+                backslash = c == '\\'
+            }
+            if fold {
+                c = keyway.unicode.fold(c)
+            } else {
+                ignore_case = ignore_case && !is_upper(c)
+            }
+            normalize = normalize && keyway.unicode.normalize(c) == c
+            chars.push(c)
+        }
+    }
+    if dollar { chars.push('$') }
+    let holds: u64 = 0
+    for c in chars { holds |= held(c) }
+    Atom {
+        negative: false,
+        kind,
+        first_letter: chars.view_of().find_index { c => c >= 'a' && c <= 'z' },
+        holds,
+        needle: move chars,
+        ascii,
+        ignore_case,
+        normalize,
+    }
+}
+
+priv fn is_upper(c: u32) -> bool { keyway.unicode.fold(c) != c }
+
+pub fn Atom.read(atom: Atom, c: u32) -> u32 {
+    normal(Reading { ignore_case: atom.ignore_case, normalize: atom.normalize }, c)
+}
+
+/// The score of `atom` in `hay`, ignoring `negative`, with the matched positions of `hay` added
+/// to `hits`. A failed match can leave nothing behind in `hits`.
+pub fn Atom.find(atom: Atom, hay: Text, mut hits: Vec<u64>) -> Option<u64> {
+    if atom.holds & ~hay.holds != 0 { return .None }
+    if atom.needle.is_empty() { return .Some(0) }
+    if atom.ignore_case && (atom.normalize || hay.ascii) { return find_in(hay.letters, atom, hay, mut hits) }
+    let letters = reread(hay.letters, Reading { ignore_case: atom.ignore_case, normalize: atom.normalize })
+    find_in(letters, atom, hay, mut hits)
+}
+
+/// `text` is the letters of `hay` as `atom` reads them.
+priv fn find_in(text: [Letter], atom: Atom, hay: Text, mut hits: Vec<u64>) -> Option<u64> {
+    let needle: [u32] = atom.needle
+    let n = needle.len()
+    let h = text.len()
+    match atom.kind {
+        .Exact | .Prefix | .Postfix => {
+            let lead: u64 = if keyway.unicode.is_whitespace(needle[0]) { 0 } else { leading_space(hay) }
+            let trail: u64 = if keyway.unicode.is_whitespace(needle[n - 1]) { 0 } else { trailing_space(hay) }
+            match atom.kind {
+                .Prefix => {
+                    if h - lead < n { return .None }
+                    exact(text, atom, hay.ascii, lead, lead + n, mut hits)
+                }
+                .Postfix => {
+                    if h - trail < n { return .None }
+                    exact(text, atom, hay.ascii, h - n - trail, h - trail, mut hits)
+                }
+                _ => {
+                    if trail == h { return .None }
+                    exact(text, atom, hay.ascii, lead, h - trail, mut hits)
+                }
+            }
+        }
+        .Fuzzy | .Substring => {
+            if n > h || hay.ascii && !atom.ascii { return .None }
+            if atom.kind == .Substring { return substring(text, atom, hay.ascii, mut hits) }
+            if n == h { return exact(text, atom, hay.ascii, 0, h, mut hits) }
+            if hay.ascii {
+                if n == 1 { return one_ascii(text, needle[0], mut hits) }
+                return fuzzy_ascii(text, needle, mut hits)
+            }
+            let .Some(start) = first_of(text, needle[0], 0, h - n + 1) else { return .None }
+            if n == 1 { return .Some(one_unicode(text, needle[0], start, mut hits)) }
+            let .Some(last) = last_of(text, needle[n - 1], start + 1, h) else { return .None }
+            let end = last + 1
+            if end - start < n { return .None }
+            if n == end - start { return exact(text, atom, false, start, end, mut hits) }
+            optimal(text, needle, false, start, start + 1, end, mut hits)
+        }
+    }
+}
+
+/// A field that is only spaces counts as having none, as in nucleo.
+priv fn leading_space(t: Text) -> u64 {
+    for i in 0..t.len() {
+        if !is_space(t, i) { return i }
+    }
+    0
+}
+
+priv fn trailing_space(t: Text) -> u64 {
+    let n = t.len()
+    for i in 0..n {
+        if !is_space(t, n - 1 - i) { return i }
+    }
+    0
+}
+
+/// ASCII white space has no vertical tab; Unicode's does.
+priv fn is_space(t: Text, i: u64) -> bool {
+    let c = t.letters[i].c
+    if t.ascii { is_ascii_space(c) } else { keyway.unicode.is_whitespace(c) }
+}
+
+priv fn is_ascii_space(c: u32) -> bool {
+    c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 0x0c
+}
+
+priv fn class_of(c: u32) -> Class {
+    if c < 0x80 {
+        if c >= 'a' && c <= 'z' { return .Lower }
+        if c >= 'A' && c <= 'Z' { return .Upper }
+        if c >= '0' && c <= '9' { return .Number }
+        if is_ascii_space(c) { return .Whitespace }
+        if c == '/' || c == ',' || c == ':' || c == ';' || c == '|' { return .Delimiter }
+        return .NonWord
+    }
+    if !caseless(c) {
+        if keyway.unicode.is_lowercase(c) { return .Lower }
+        if is_upper(c) { return .Upper }
+    }
+    if keyway.unicode.is_numeric(c) { return .Number }
+    if keyway.unicode.is_alphabetic(c) { return .Letter }
+    if keyway.unicode.is_whitespace(c) { return .Whitespace }
+    .NonWord
+}
+
+/// Scripts between Hebrew and Georgian, and from the CJK radicals to Yi: they have no case, and no
+/// accent nucleo knows.
+pub fn caseless(c: u32) -> bool { c >= 0x0600 && c < 0x10a0 || c >= 0x2e80 && c < 0xa640 }
+
+priv fn normal(how: Reading, c: u32) -> u32 {
+    if c < 0x80 { return lower(how, c) }
+    if caseless(c) { return c }
+    let out = if how.normalize { keyway.unicode.normalize(c) } else { c }
+    if how.ignore_case { keyway.unicode.fold(out) } else { out }
+}
+
+priv fn lower(how: Reading, c: u32) -> u32 {
+    if how.ignore_case && c >= 'A' && c <= 'Z' { c + 32 } else { c }
+}
+
+priv fn class_before(text: [Letter], at: u64) -> Class {
+    if at == 0 { .Whitespace } else { text[at - 1].class() }
+}
+
+priv fn bonus_for(before: Class, class: Class) -> u64 {
+    if class is .Lower | .Upper | .Letter | .Number {
+        match before {
+            .Whitespace => return BOUNDARY_WHITE,
+            .Delimiter => return BOUNDARY_DELIMITER,
+            .NonWord => return BOUNDARY,
+            _ => {}
+        }
+    }
+    if (before == .Lower && class == .Upper) || (before != .Number && class == .Number) {
+        return CAMEL
+    }
+    match class {
+        .Whitespace => BOUNDARY_WHITE,
+        .NonWord => BOUNDARY,
+        _ => 0,
+    }
+}
+
+priv fn first_of(text: [Letter], c: u32, from: u64, to: u64) -> Option<u64> {
+    for i in from..to {
+        if text[i].read() == c { return .Some(i) }
+    }
+    .None
+}
+
+priv fn last_of(text: [Letter], c: u32, from: u64, to: u64) -> Option<u64> {
+    let i = to
+    while i > from {
+        i -= 1
+        if text[i].read() == c { return .Some(i) }
+    }
+    .None
+}
+
+priv fn matches(text: [Letter], needle: [u32], at: u64, skip: u64) -> bool {
+    if at + needle.len() > text.len() { return false }
+    for i in skip..needle.len() {
+        if text[at + i].read() != needle[i] { return false }
+    }
+    true
+}
+
+priv fn exact(text: [Letter], atom: Atom, ascii: bool, start: u64, end: u64, mut hits: Vec<u64>) -> Option<u64> {
+    let needle: [u32] = atom.needle
+    // Trimming can cross over in a field that is only spaces.
+    if end < start || needle.len() != end - start { return .None }
+    if ascii && !atom.ascii { return .None }
+    for i in 0..needle.len() {
+        if text[start + i].read() != atom.read(needle[i]) { return .None }
+    }
+    .Some(score_run(text, needle, start, end, mut hits))
+}
+
+priv fn one_ascii(text: [Letter], c: u32, mut hits: Vec<u64>) -> Option<u64> {
+    let best: u64 = 0
+    let at: u64 = 0
+    for i in 0..text.len() {
+        if text[i].read() != c { continue }
+        let bonus = bonus_for(class_before(text, i), text[i].class())
+        let score = bonus * FIRST_CHAR + MATCH
+        if score > best {
+            best = score
+            at = i
+            if bonus >= BOUNDARY_WHITE { break }
+        }
+    }
+    if best == 0 { return .None }
+    hits.push(at)
+    .Some(best)
+}
+
+/// nucleo picks one of two searches by the needle's first lowercase letter, and they do not always
+/// agree on the best of several places.
+priv fn substring(text: [Letter], atom: Atom, ascii: bool, mut hits: Vec<u64>) -> Option<u64> {
+    let needle: [u32] = atom.needle
+    let n = needle.len()
+    let near_start = atom.first_letter is .None || atom.first_letter is .Some(at) && at < 2
+    if ascii && near_start {
+        if n == 1 { return one_ascii(text, needle[0], mut hits) }
+        return substring_ascii(text, needle, !atom.ignore_case || atom.first_letter.is_none(), mut hits)
+    }
+    let start = first_of(text, needle[0], 0, text.len() - n + 1)?
+    if n == 1 { return .Some(one_unicode(text, needle[0], start, mut hits)) }
+    substring_unicode(text, needle, start, mut hits)
+}
+
+/// With no case to ignore the search jumps over each `whole` match it finds.
+priv fn substring_ascii(
+    text: [Letter], needle: [u32], whole: bool, mut hits: Vec<u64>,
+) -> Option<u64> {
+    let n = needle.len()
+    let best: u64 = 0
+    let found: u64 = 0
+    let i: u64 = 0
+    while i <= text.len() - n {
+        if !matches(text, needle, i, 0) {
+            i += 1
+            continue
+        }
+        let bonus = bonus_for(class_before(text, i), text[i].class())
+        let score = bonus * FIRST_CHAR + MATCH
+        if score > best {
+            best = score
+            found = i
+            if bonus >= BOUNDARY_WHITE { break }
+        }
+        i += if whole { n } else { 1 }
+    }
+    if best == 0 { return .None }
+    .Some(score_run(text, needle, found, found + n, mut hits))
+}
+
+priv fn one_unicode(text: [Letter], c: u32, start: u64, mut hits: Vec<u64>) -> u64 {
+    let best: u64 = 0
+    let at = start
+    let before = class_before(text, start)
+    for i in start..text.len() {
+        let class = text[i].class()
+        if text[i].as_run() != c { continue }
+        let bonus = bonus_for(before, class)
+        // Only a match moves `before` on, in nucleo too.
+        before = class
+        let score = bonus * FIRST_CHAR + MATCH
+        if score > best {
+            best = score
+            at = i
+            if bonus >= BOUNDARY_WHITE { break }
+        }
+    }
+    hits.push(at)
+    best
+}
+
+priv fn substring_unicode(text: [Letter], needle: [u32], start: u64, mut hits: Vec<u64>) -> Option<u64> {
+    let best: u64 = 0
+    let at: u64 = 0
+    let before = class_before(text, start)
+    for i in start..text.len() - needle.len() + 1 {
+        let class = text[i].class()
+        if text[i].as_run() != needle[0] { continue }
+        let bonus = bonus_for(before, class)
+        before = class
+        let score = bonus * FIRST_CHAR + MATCH
+        if score > best && matches(text, needle, i, 1) {
+            best = score
+            at = i
+            if bonus >= BOUNDARY_WHITE { break }
+        }
+    }
+    if best == 0 { return .None }
+    .Some(score_run(text, needle, at, at + needle.len(), mut hits))
+}
+
+priv fn fuzzy_ascii(text: [Letter], needle: [u32], mut hits: Vec<u64>) -> Option<u64> {
+    let n = needle.len()
+    let .Some(start) = first_of(text, needle[0], 0, text.len() - n + 1) else { return .None }
+    let greedy_end = start + 1
+    for i in 1..n {
+        let .Some(at) = first_of(text, needle[i], greedy_end, text.len()) else { return .None }
+        greedy_end = at + 1
+    }
+    let end = match last_of(text, needle[n - 1], greedy_end, text.len()) {
+        .Some(at) => at + 1,
+        .None => greedy_end,
+    }
+    if n == end - start {
+        return .Some(score_run(text, needle, start, greedy_end, mut hits))
+    }
+    optimal(text, needle, true, start, greedy_end, end, mut hits)
+}
+
+priv fn score_run(text: [Letter], needle: [u32], start: u64, end: u64, mut hits: Vec<u64>) -> u64 {
+    let before = text[start].class()
+    let first_bonus = bonus_for(class_before(text, start), before)
+    let score = MATCH + first_bonus * FIRST_CHAR
+    hits.push(start)
+    let next: u64 = if needle.len() > 1 { 1 } else { 0 }
+    let in_gap = false
+    let consecutive = true
+    for i in start + 1..end {
+        let class = text[i].class()
+        if text[i].as_run() == needle[next] {
+            hits.push(i)
+            let bonus = bonus_for(before, class)
+            if consecutive {
+                if bonus >= BOUNDARY && bonus > first_bonus { first_bonus = bonus }
+                bonus = std.num.max(std.num.max(bonus, first_bonus), CONSECUTIVE)
+            } else {
+                first_bonus = bonus
+            }
+            score += MATCH + bonus
+            in_gap = false
+            consecutive = true
+            if next + 1 < needle.len() { next += 1 }
+        } else {
+            score = less(score, if in_gap { GAP_EXTENSION } else { GAP_START })
+            in_gap = true
+            consecutive = false
+        }
+        before = class
+    }
+    score
+}
+
+priv fn less(a: u64, b: u64) -> u64 { if a > b { a - b } else { 0 } }
+
+/// The linear fallback for a field and needle too long for the matrix.
+priv fn greedy(
+    text: [Letter], needle: [u32], ascii: bool, from: u64, greedy_end: u64, mut hits: Vec<u64>,
+) -> Option<u64> {
+    let end = greedy_end
+    if !ascii {
+        for i in 1..needle.len() {
+            let .Some(at) = first_of(text, needle[i], end, text.len()) else { return .None }
+            end = at + 1
+        }
+    }
+    let start = end
+    let left = needle.len()
+    while left > 0 && start > from {
+        start -= 1
+        if text[start].read() == needle[left - 1] { left -= 1 }
+    }
+    .Some(score_run(text, needle, start, end, mut hits))
+}
+
+@derive(Copy)
+priv struct Cell {
+    score: u64,
+    bonus: u64,
+    matched: bool,
+}
+
+/// No match ends here. A real match always has a bonus or `matched: false`.
+const UNMATCHED: Cell = Cell { score: 0, bonus: 0, matched: true }
+
+/// Smith-Waterman with affine gaps, one row per needle character, as in fzf's v2 algorithm. A row
+/// starts at the first column its character can match in, and each column leaves two bits behind
+/// to walk the best path back.
+priv fn optimal(
+    text: [Letter], needle: [u32], ascii: bool, start: u64, greedy_end: u64, end: u64, mut hits: Vec<u64>,
+) -> Option<u64> {
+    let h = end - start
+    let n = needle.len()
+    if h * n > MAX_CELLS || h > 65_535 || n > MAX_NEEDLE || slab_size(ascii, h, n) > SLAB {
+        return greedy(text, needle, ascii, start, greedy_end, mut hits)
+    }
+    let chars: Vec<u32> = Vec.with_capacity(h)
+    let bonus: Vec<u64> = Vec.with_capacity(h)
+    let offsets: Vec<u64> = Vec.filled(n, 0)
+    let before = class_before(text, start)
+    let wanted: u64 = 0
+    for i in 0..h {
+        let class = text[start + i].class()
+        let c = text[start + i].as_run()
+        chars.push(c)
+        bonus.push(bonus_for(before, class))
+        before = class
+        if wanted < n && c == needle[wanted] {
+            offsets[wanted] = i
+            wanted += 1
+        }
+    }
+    if wanted < n { return .None }
+
+    let width = h + 1 - n
+    let row: Vec<Cell> = Vec.filled(width, UNMATCHED)
+    // Where each row's bits start; a row holds the columns from its first possible match on.
+    let starts: Vec<u64> = []
+    let bits: Vec<u8> = []
+    for r in 0..n - 1 {
+        starts.push(bits.len())
+        score_row(chars, bonus, needle, r, offsets[r], offsets[r + 1], mut row, mut bits)
+    }
+
+    let last = offsets[n - 1] + 1 - n
+    let best = last
+    for column in last..width {
+        if row[column].score >= row[best].score { best = column }
+    }
+    let score = row[best].score
+
+    let base = hits.len()
+    for _ in 0..n { hits.push(0) }
+    let column = best + n - 1
+    hits[base + n - 1] = start + column
+    let matched = row[best].matched
+    let r = n - 2
+    loop {
+        column -= 1
+        if matched { hits[base + r] = start + column }
+        let cell = bits[starts[r] + column - offsets[r]]
+        let next = cell & (if matched { 2 } else { 1 }) != 0
+        if matched {
+            if r == 0 { break }
+            r -= 1
+        }
+        matched = next
+    }
+    .Some(score)
+}
+
+/// Scores the columns of row `r`, from its first possible match, and leaves in `row` the cells the
+/// next needle character starts from.
+priv fn score_row(
+    chars: [u32], bonus: [u64], needle: [u32], r: u64, offset: u64, next_offset: u64,
+    mut row: Vec<Cell>, mut bits: Vec<u8>,
+) {
+    let gap_score: u64 = 0
+    let match_score: u64 = 0
+    // `row` is indexed by column less the needle characters before it.
+    for slot in offset - r..row.len() {
+        let column = slot + r
+        let from_match = less(match_score, GAP_START)
+        let from_gap = less(gap_score, GAP_EXTENSION)
+        let opened = from_match > from_gap
+        gap_score = if opened { from_match } else { from_gap }
+        let cell = if r > 0 {
+            row[slot]
+        } else if chars[column] == needle[0] {
+            Cell { score: bonus[column] * FIRST_CHAR + MATCH, bonus: bonus[column], matched: false }
+        } else {
+            UNMATCHED
+        }
+        if column + 1 >= next_offset {
+            row[slot] = if chars[column + 1] == needle[r + 1] {
+                next_cell(gap_score, bonus[column + 1], cell)
+            } else {
+                UNMATCHED
+            }
+        }
+        bits.push((if opened { 1 } else { 0 }) | (if cell.matched { 2 } else { 0 }))
+        match_score = cell.score
+    }
+}
+
+priv fn next_cell(gap_score: u64, bonus: u64, from: Cell) -> Cell {
+    if from.score == 0 && from.bonus == 0 && from.matched {
+        return Cell { score: gap_score + bonus + MATCH, bonus, matched: false }
+    }
+    let run = std.num.max(from.bonus, CONSECUTIVE)
+    if bonus >= BOUNDARY && bonus > run { run = bonus }
+    let joined = from.score + std.num.max(run, bonus)
+    let skipped = gap_score + bonus
+    if joined > skipped {
+        Cell { score: joined + MATCH, bonus: run, matched: true }
+    } else {
+        Cell { score: skipped + MATCH, bonus, matched: false }
+    }
+}
+
+/// The bytes nucleo lays out for a match of this size, padding included.
+priv fn slab_size(ascii: bool, h: u64, n: u64) -> u64 {
+    let size = h * (if ascii { 1 } else { 4 }) + h
+    size = size + size % 2 + n * 2
+    size = (size + 7) / 8 * 8 + (h + 1 - n) * 8
+    size + (h + 1 - n) * n
+}

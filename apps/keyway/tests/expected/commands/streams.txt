@@ -1,0 +1,54 @@
+=== a stream that is closed or that nobody reads
+keyway ls   (stdout closed)   exit 0   err| ! <home>/.ssh/config: skipped, include cycle
+keyway ls --json   (stdout closed)   exit 0
+keyway --print db   (stdout closed)   exit 0   err| ! <home>/.ssh/config: skipped, include cycle
+keyway db   (stdout closed)   exit 0   err| ! <home>/.ssh/config: skipped, include cycle
+keyway nope   (stdout closed)   exit 1   err| ! <home>/.ssh/config: skipped, include cycle
+keyway --json x   (stdout closed)   exit 2   err| {"status":"action_required","reason":"usage","message":"keyway pick takes --json only with --print","fix":"print the picked host as JSON with `keyway --print --json`, or list hosts with `keyway ls --json`."}
+keyway --help   (stdout closed)   exit 0
+keyway -V   (stdout closed)   exit 0
+keyway inspect db --json   (stdout closed)   exit 0
+keyway doctor --json   (stdout closed)   exit 0
+keyway ls   (stdout hung up)   exit 0   err| ! <home>/.ssh/config: skipped, include cycle
+keyway ls --json   (stdout hung up)   exit 0
+keyway --print db   (stdout hung up)   exit 0   err| ! <home>/.ssh/config: skipped, include cycle
+keyway db   (stdout hung up)   exit -13   err| ! <home>/.ssh/config: skipped, include cycle
+keyway nope   (stdout hung up)   exit 1   err| ! <home>/.ssh/config: skipped, include cycle
+keyway --json x   (stdout hung up)   exit 2   err| {"status":"action_required","reason":"usage","message":"keyway pick takes --json only with --print","fix":"print the picked host as JSON with `keyway --print --json`, or list hosts with `keyway ls --json`."}
+keyway --help   (stdout hung up)   exit 0
+keyway -V   (stdout hung up)   exit 0
+keyway inspect db --json   (stdout hung up)   exit 0
+keyway doctor --json   (stdout hung up)   exit 0
+keyway ls   (stderr closed)   exit 0   out| \tdb\t
+keyway ls --json   (stderr closed)   exit 0   out| {"query": "", "total": 1, "hosts": [{"host": "db", "env": "", "what": "", "names": ["db"]}], "warnings": [{"kind": "cycle", "path": "<home>/.ssh/config", "message": "<home>/.ssh/config: skipped, include cycle"}]}
+keyway --print db   (stderr closed)   exit 0   out| db
+keyway db   (stderr closed)   exit 0   out| ssh -- db
+keyway nope   (stderr closed)   exit 1
+keyway --json x   (stderr closed)   exit 2
+keyway --help   (stderr closed)   exit 0   out| keyway <version>
+keyway -V   (stderr closed)   exit 0   out| keyway <version>
+keyway inspect db --json   (stderr closed)   exit 0   out| {"host": "db", "env": "", "what": "", "names": ["db"], "resolved": {"user": "ubuntu", "hostname": "192.0.2.11", "port": "22", "proxyjump": "stg-bastion"}, "command": ["ssh", "--", "db"], "warnings": [{"kind": "cycle", "path": "<home>/.ssh/config", "message": "<home>/.ssh/config: skipped, include cycle"}]}
+keyway doctor --json   (stderr closed)   exit 0   out| {"config": "<home>/.ssh/config", "summary": {"ok": 4, "warn": 2, "fail": 0}, "checks": [{"name": "config", "status": "ok", "detail": "read <home>/.ssh/config"}, {"name": "hosts", "status": "ok", "detail": "1 host, 0 with an ENV label, 0 with a WHAT comment"}, {"name": "include", "status": "warn", "detail": "<home>/.ssh/config: skipped, include cycle", "fix": "remove the Include that points back"}, {"name": "ssh", "status": "ok", "detail": "OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024"}, {"name": "resolve", "status": "ok", "detail": "ssh -G answered for db in <n> ms"}, {"name": "terminal", "status": "warn", "detail": "TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal", "fix": "`keyway <query>` still connects when one host matches"}]}
+keyway ls   (stderr hung up)   exit 0   out| \tdb\t
+keyway ls --json   (stderr hung up)   exit 0   out| {"query": "", "total": 1, "hosts": [{"host": "db", "env": "", "what": "", "names": ["db"]}], "warnings": [{"kind": "cycle", "path": "<home>/.ssh/config", "message": "<home>/.ssh/config: skipped, include cycle"}]}
+keyway --print db   (stderr hung up)   exit 0   out| db
+keyway db   (stderr hung up)   exit 0   out| ssh -- db
+keyway nope   (stderr hung up)   exit 1
+keyway --json x   (stderr hung up)   exit 2
+keyway --help   (stderr hung up)   exit 0   out| keyway <version>
+keyway -V   (stderr hung up)   exit 0   out| keyway <version>
+keyway inspect db --json   (stderr hung up)   exit 0   out| {"host": "db", "env": "", "what": "", "names": ["db"], "resolved": {"user": "ubuntu", "hostname": "192.0.2.11", "port": "22", "proxyjump": "stg-bastion"}, "command": ["ssh", "--", "db"], "warnings": [{"kind": "cycle", "path": "<home>/.ssh/config", "message": "<home>/.ssh/config: skipped, include cycle"}]}
+keyway doctor --json   (stderr hung up)   exit 0   out| {"config": "<home>/.ssh/config", "summary": {"ok": 4, "warn": 2, "fail": 0}, "checks": [{"name": "config", "status": "ok", "detail": "read <home>/.ssh/config"}, {"name": "hosts", "status": "ok", "detail": "1 host, 0 with an ENV label, 0 with a WHAT comment"}, {"name": "include", "status": "warn", "detail": "<home>/.ssh/config: skipped, include cycle", "fix": "remove the Include that points back"}, {"name": "ssh", "status": "ok", "detail": "OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024"}, {"name": "resolve", "status": "ok", "detail": "ssh -G answered for db in <n> ms"}, {"name": "terminal", "status": "warn", "detail": "TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal", "fix": "`keyway <query>` still connects when one host matches"}]}
+
+=== the environment decides the colour
+keyway help list   (home)   exit 0   out|   ▌ keyway list [query]... [options]
+CLICOLOR_FORCE=1 keyway help list   (home)   exit 0   out|   ▌ \x1b[1mkeyway\x1b[22m \x1b[1mlist\x1b[22m [query]... [options]
+CLICOLOR_FORCE=1 NO_COLOR=1 keyway help list   (home)   exit 0   out|   ▌ keyway list [query]... [options]
+CLICOLOR_FORCE=0 keyway help list   (home)   exit 0   out|   ▌ keyway list [query]... [options]
+CLICOLOR_FORCE=1 TERM=dumb keyway help list   (home)   exit 0   out|   ▌ \x1b[1mkeyway\x1b[22m \x1b[1mlist\x1b[22m [query]... [options]
+
+=== an error honours --no-color until a double dash
+CLICOLOR_FORCE=1 keyway --bogus   (home)   exit 2   err| \x1b[1m\x1b[31mError:\x1b[39m\x1b[22m unknown option "--bogus"
+CLICOLOR_FORCE=1 keyway --bogus --no-color   (home)   exit 2   err| Error: unknown option "--bogus"
+CLICOLOR_FORCE=1 keyway --no-color --bogus   (home)   exit 2   err| Error: unknown option "--bogus"
+CLICOLOR_FORCE=1 keyway --bogus -- --no-color   (home)   exit 2   err| \x1b[1m\x1b[31mError:\x1b[39m\x1b[22m unknown option "--bogus"

@@ -8,7 +8,7 @@
 
 <p align="center">
   <a aria-label="CI status" href="https://github.com/PunGrumpy/keyway/actions/workflows/ci.yml"><img alt="" src="https://img.shields.io/github/actions/workflow/status/PunGrumpy/keyway/ci.yml?branch=main&style=for-the-badge&labelColor=000000&label=CI"></a>
-  <a aria-label="Rust version" href="https://github.com/PunGrumpy/keyway/blob/main/rust-toolchain.toml"><img alt="" src="https://img.shields.io/badge/Rust-1.99-000000.svg?style=for-the-badge&logo=rust&labelColor=000000"></a>
+  <a aria-label="Blood version" href="https://github.com/PunGrumpy/keyway/blob/main/apps/keyway/package.blood"><img alt="" src="https://img.shields.io/badge/Blood-0.0.24-000000.svg?style=for-the-badge&labelColor=000000"></a>
   <a aria-label="License" href="https://github.com/PunGrumpy/keyway/blob/main/LICENSE"><img alt="" src="https://img.shields.io/github/license/PunGrumpy/keyway.svg?style=for-the-badge&labelColor=000000&color="></a>
 </p>
 
@@ -31,11 +31,8 @@ each host really goes. It runs on macOS and Linux.
 3. If a host is missing or something looks wrong, run `keyway doctor`. It checks the config, ssh
    and this terminal.
 
-Or install with cargo (Rust 1.99 or newer) instead of step 1:
-
-```bash
-cargo install --locked --git https://github.com/PunGrumpy/keyway --tag v0.0.0 keyway
-```
+The binaries need macOS 15 or newer, or any Linux on x86-64 or arm64. To build one yourself, see
+[Building keyway](CONTRIBUTING.md#building-keyway).
 
 More ways to start it:
 
@@ -80,8 +77,7 @@ how long ago, so the host you used last is one Enter away.
 ## Upgrading
 
 Run the install command again. It replaces `keyway` and `kw` with the latest release and leaves
-everything else alone. `keyway --version` prints the version you have. With cargo, run the
-`cargo install` line with the new tag and `--force`.
+everything else alone. `keyway --version` prints the version you have.
 
 ## Removing
 
@@ -91,7 +87,7 @@ curl -fsSL https://raw.githubusercontent.com/PunGrumpy/keyway/main/install.sh | 
 
 This removes `keyway` and `kw` from `~/.local/bin`, or from `KEYWAY_BIN` if you installed there.
 The hosts you connected to stay in `~/.local/state/keyway`; delete that directory too to forget
-them. With cargo, run `cargo uninstall keyway`.
+them.
 
 ## For coding agents
 
@@ -139,4 +135,5 @@ issue. Report it privately through
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE), except [`apps/keyway/src/nucleo.blood`](apps/keyway/src/nucleo.blood), which is under
+MPL-2.0. [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists the work of others in keyway.

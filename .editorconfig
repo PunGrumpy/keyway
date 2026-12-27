@@ -11,13 +11,11 @@ trim_trailing_whitespace = true
 [Makefile]
 indent_style = tab
 
-[*.rs]
-# Keep in sync with rustfmt
-max_line_length = 100
+[*.{blood,py}]
 indent_size = 4
 
-# Fixtures are byte-exact inputs (CRLF, BOM, trailing spaces); editors must not "fix" them.
-[crates/*/tests/fixtures/**]
+# Byte-exact inputs and outputs (CRLF, BOM, trailing spaces); editors must not "fix" them.
+[apps/keyway/tests/{fixtures,expected,snapshots}/**]
 charset = unset
 end_of_line = unset
 insert_final_newline = unset

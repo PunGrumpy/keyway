@@ -1,0 +1,249 @@
+/// The rows of the panel: the prompt, the note, the hosts, the key help and the footer.
+namespace keyway.tui
+
+/// Blank columns at each side of the list, and of every other row but the help.
+const MARGIN: u64 = 1
+/// Blank columns inside the bar, before its first and after its last character.
+const PADDING: u64 = 1
+const GAP: u64 = 2
+/// The cell of the cursor, after the query.
+const CURSOR: u64 = 1
+/// `now`, `59m`, `23h`, `13d`, `52w` and `99y` all fit in 4 columns.
+const LAST_WIDTH: u64 = 4
+/// WHAT is left out entirely when it would keep fewer columns than this, or fewer than the widest
+/// WHAT when that is shorter.
+const WHAT_MIN: u64 = 8
+/// ENV is cut before HOST has fewer columns than this, or fewer than the widest HOST when that is
+/// shorter.
+const HOST_MIN: u64 = 8
+
+/// The same as `integrations/rex/keyway.lua`.
+const PLACEHOLDER: str = "Search host, ENV or what"
+
+@derive(Copy)
+pub struct HostTable {
+    env: u64,
+    host: u64,
+    what: u64,
+}
+
+priv struct Shape {
+    host: Cols,
+    what: Option<Cols>,
+    env: Option<Cols>,
+    last: Option<Cols>,
+}
+
+/// `len` columns from column `from`.
+@derive(Copy)
+priv struct Cols {
+    from: u64,
+    len: u64,
+}
+
+pub fn HostTable.new(items: Vec<keyway.rank.Item>) -> HostTable {
+    let table = HostTable { env: 0, host: 4, what: 0 }
+    for item in items {
+        let entry = item.entry
+        table.env = std.num.max(table.env, keyway.text.columns(entry.env))
+        table.host = std.num.max(table.host, keyway.text.columns(entry.host))
+        // A name goes to ssh as it is written, so only here is it drawable.
+        table.host = std.num.max(table.host, keyway.text.columns(keyway.text.drawable(entry.host)))
+        table.what = std.num.max(table.what, keyway.text.columns(entry.what))
+    }
+    if table.env > 0 { table.env = std.num.max(table.env, 3) }
+    table
+}
+
+pub fn HostTable.list(table: HostTable, mut grid: Grid, area: Area, view: keyway.picker.View, theme: Theme) {
+    if view.matched == 0 {
+        if view.total == 0 { return }
+        let text = "No host matches \"${keyway.text.drawable(view.query)}\""
+        if view.suggestion is .Some(command) { text.push(" · did you mean $command?") }
+        let at = place(area, area.top, inside(area.cols))
+        write_text(mut grid, at, keyway.text.cut(text, at.cols), theme.look(.Muted))
+        return
+    }
+    let shape = shape(table, area.cols, view.recents)
+    for at in 0..std.num.min(view.rows.len(), area.rows) {
+        host_row(mut grid, area, area.top + at, view.rows[at], shape, theme)
+    }
+}
+
+/// ENV is at the far end, whole while HOST keeps `HOST_MIN` columns. Before it is LAST, before that
+/// WHAT, and HOST is what is left. WHAT is cut first when the row is narrow; LAST goes when WHAT
+/// would keep fewer than `WHAT_MIN` columns, or fewer than the widest WHAT when that is shorter,
+/// WHAT goes at fewer still, and then HOST is cut down to `HOST_MIN`. Past that ENV is cut, and in
+/// a list too narrow for both ENV goes.
+priv fn shape(table: HostTable, total: u64, recents: bool) -> Shape {
+    let inner = inside(total)
+    let host = std.num.min(table.host, inner.len)
+    let env = std.num.min(table.env, inner.len.saturating_sub(std.num.min(host, HOST_MIN) + GAP))
+    let beside_env = if env > 0 { env + GAP } else { 0 }
+    let what_min = std.num.min(table.what, WHAT_MIN)
+    let end = inner.from + inner.len
+    let last = recents && host + GAP + what_min + GAP + LAST_WIDTH + beside_env <= inner.len
+    let from = inner.from + host + GAP
+    let what = (end - beside_env - (if last { LAST_WIDTH + GAP } else { 0 })).saturating_sub(from)
+    Shape {
+        host: Cols { from: inner.from, len: std.num.min(host, inner.len - beside_env) },
+        what: if what >= what_min { .Some(Cols { from, len: what }) } else { .None },
+        env: if env > 0 { .Some(Cols { from: end - env, len: env }) } else { .None },
+        last: if last { .Some(Cols { from: end - beside_env - LAST_WIDTH, len: LAST_WIDTH }) } else { .None },
+    }
+}
+
+priv fn bar(total: u64) -> Cols { Cols { from: MARGIN, len: total.saturating_sub(2 * MARGIN) } }
+
+priv fn inside(total: u64) -> Cols {
+    Cols { from: MARGIN + PADDING, len: bar(total).len.saturating_sub(2 * PADDING) }
+}
+
+priv fn place(area: Area, y: u64, columns: Cols) -> Area {
+    (Area { left: area.left + columns.from, top: y, cols: columns.len, rows: 1 }).within(area)
+}
+
+priv fn host_row(mut grid: Grid, area: Area, y: u64, row: keyway.picker.Row, shape: Shape, theme: Theme) {
+    if row.selected { grid.paint(place(area, y, bar(area.cols)), theme.look(.Bar)) }
+    let text = theme.look(if row.selected { .Bar } else { .Fg })
+    let context = theme.look(if row.selected { .Bar } else { .Muted })
+    write(mut grid, place(area, y, shape.host), spans(row.host, shape.host, text), .Left)
+    if shape.what is .Some(columns) {
+        write(mut grid, place(area, y, columns), spans(row.what, columns, context), .Left)
+    }
+    if shape.last is .Some(columns) {
+        write(mut grid, place(area, y, columns), [Span { text: row.last.clone(), look: context }], .Right)
+    }
+    if shape.env is .Some(columns) {
+        write(mut grid, place(area, y, columns), spans(row.env, columns, context), .Right)
+    }
+}
+
+priv fn spans(runs: Vec<keyway.Run>, columns: Cols, look: Look) -> Vec<Span> {
+    let out: Vec<Span> = []
+    for run in keyway.text.fit(keyway.text.drawable_runs(runs), columns.len) {
+        let drawn = if run.matched { Look { bold: true, dim: false, ..look } } else { look }
+        out.push(Span { text: run.text.clone(), look: drawn })
+    }
+    out
+}
+
+/// `aside` is for a block too short for the note or for a host row: it takes the count's place, and
+/// columns from the query, up to half the strip while hosts are listed.
+pub fn prompt_row(mut grid: Grid, area: Area, view: keyway.picker.View, theme: Theme, aside: Option<str>) {
+    let strip = (Area { left: area.left + MARGIN, cols: area.cols.saturating_sub(2 * MARGIN), ..area }).within(area)
+    grid.paint(strip, theme.look(.Field))
+    let query = keyway.text.drawable(view.query)
+    let right = ""
+    let role: Role = .Typed
+    if aside is .Some(said) {
+        let room = if view.rows.is_empty() {
+            strip.cols.saturating_sub(PADDING)
+        } else {
+            strip.cols.saturating_sub(PADDING + CURSOR + GAP + PADDING) / 2
+        }
+        right = keyway.text.cut(keyway.text.drawable(said), room)
+    } else {
+        let count = keyway.hints.counter(view)
+        let typed = keyway.text.columns(if query.is_empty() { PLACEHOLDER } else { query })
+        role = .Placeholder
+        if strip.cols > PADDING + GAP + PADDING + keyway.text.columns(count) + typed { right = count }
+    }
+    let right_cols = keyway.text.columns(right)
+    let trailing = if right.is_empty() { 0 } else { right_cols + PADDING + GAP }
+    let input = (Area {
+        left: strip.left + PADDING,
+        cols: strip.cols.saturating_sub(PADDING + trailing),
+        ..strip
+    }).within(strip)
+    if !right.is_empty() {
+        let at = (Area {
+            left: strip.right().saturating_sub(PADDING + right_cols),
+            cols: right_cols,
+            ..strip
+        }).within(strip)
+        write_text(mut grid, at, right, theme.look(role))
+    }
+    let typed = keyway.text.tail(query, input.cols.saturating_sub(CURSOR)).to_owned()
+    if query.is_empty() {
+        write_text(mut grid, input, PLACEHOLDER, theme.look(.Placeholder))
+    } else {
+        grid.paint(input, theme.look(.Typed))
+        write_text(mut grid, input, typed, theme.look(.Typed))
+    }
+    grid.cursor = (
+        std.num.min(input.left + keyway.text.columns(typed), area.right().saturating_sub(1)),
+        input.top,
+    )
+}
+
+pub fn note_row(mut grid: Grid, area: Area, view: keyway.picker.View, theme: Theme) {
+    if keyway.hints.note(view) is .Some(note) {
+        let at = place(area, area.top, inside(area.cols))
+        write_text(mut grid, at, keyway.text.cut(keyway.text.drawable(note), at.cols), theme.look(.Fg))
+    }
+}
+
+pub fn hint_row(
+    mut grid: Grid, area: Area, view: keyway.picker.View, theme: Theme, route: Option<(str, Role)>,
+) {
+    let inside = (Area { left: area.left + MARGIN, cols: area.cols.saturating_sub(2 * MARGIN), ..area }).within(area)
+    let caps = keyway.hints.hint(view, inside.cols)
+    if route is .Some((text, role)) {
+        let at = (Area {
+            left: inside.left + PADDING,
+            cols: inside.cols.saturating_sub(PADDING + GAP + keyway.hints.spread(caps)),
+            ..inside
+        }).within(area)
+        write_text(mut grid, at, keyway.text.cut(keyway.text.drawable(text), at.cols), theme.look(role))
+    }
+    let line: Vec<Span> = []
+    // The keys at the end are the last thing a row too narrow for them all loses.
+    let over = keyway.hints.spread(caps).saturating_sub(inside.cols)
+    for cap in caps {
+        if !line.is_empty() { line.push(Span { text: " ".repeat(keyway.hints.HINT_GAP), look: theme.look(.Fg) }) }
+        line.push(Span { text: cap.label.clone(), look: theme.look(.Muted) })
+        line.push(Span { text: " ${cap.key} ", look: theme.look(.Keycap) })
+    }
+    write(mut grid, inside, without(line, over), .Right)
+}
+
+/// `line` without its first `cells` letters, which are all one cell wide.
+priv fn without(line: Vec<Span>, cells: u64) -> Vec<Span> {
+    let left = cells
+    let out: Vec<Span> = []
+    for span in line {
+        let text = ""
+        for c in span.text.chars() {
+            if left > 0 { left -= 1 } else { text.push_scalar(c) }
+        }
+        out.push(Span { text, look: span.look })
+    }
+    out
+}
+
+/// The descriptions stay put as the pages turn.
+pub fn help(mut grid: Grid, area: Area, page: keyway.keyhelp.HelpPage, theme: Theme) {
+    let across = area.cols.saturating_sub(MARGIN)
+    let widest: u64 = 0
+    for binding in keyway.keymap.BINDINGS { widest = std.num.max(widest, keyway.text.columns(binding.keys)) }
+    let y = area.top + (if page.blank { 1 } else { 0 })
+    for at in page.from..page.to {
+        if y >= area.bottom() { break }
+        let binding = keyway.keymap.BINDINGS[at]
+        let head = "  ${binding.keys}${" ".repeat(widest - keyway.text.columns(binding.keys))}  "
+        let taken = keyway.text.columns(head)
+        let line: Vec<Span> = [Span { text: keyway.text.cut(head, across), look: theme.look(.Fg) }]
+        if taken < across {
+            line.push(Span { text: keyway.text.cut(binding.does, across - taken), look: theme.look(.Muted) })
+        }
+        write(mut grid, Area { top: y, rows: 1, ..area }, line, .Left)
+        y += 1
+    }
+    if page.pages > 1 && area.rows > 0 {
+        let next = if page.page < page.pages { "next" } else { "closes" }
+        let text = "  ${page.page}/${page.pages} · f1 $next"
+        let last = Area { top: area.bottom() - 1, rows: 1, ..area }
+        write_text(mut grid, last, keyway.text.cut(text, across), theme.look(.Muted))
+    }
+}

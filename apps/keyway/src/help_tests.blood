@@ -1,0 +1,110 @@
+namespace keyway.help
+
+const PLAIN: keyway.Colors = keyway.Colors { color: false, attributes: false }
+const PAINTED: keyway.Colors = keyway.Colors { color: true, attributes: true }
+
+priv fn file(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.text.from_utf8_lossy(std.sys.Fs.read(path)?)
+}
+
+pub fn stripped(text: str) -> str {
+    let parts = text.split("\u{1b}[")
+    let out = parts[0].clone()
+    for part in parts[1..parts.len()] { out.push(part[(part.find("m") ?? 0) + 1..part.len()]) }
+    out
+}
+
+test "every page is the one in its snapshot" {
+    provide { std.sys.SystemFs } {
+        for name in ["pick", "list", "inspect", "doctor", "help"] {
+            assert render(keyway.spec.command(name), 80, PLAIN) == file("tests/snapshots/help_$name.txt")?
+        }
+        for (width, name) in [(0u64, "root_40"), (40, "root_40"), (80, "root"), (100, "root_100"), (500, "root_100")] {
+            assert render(.None, width, PLAIN).replace("keyway ${keyway.VERSION}\n", "keyway [version]\n")
+                == file("tests/snapshots/help_$name.txt")?
+        }
+    }
+}
+
+test "no line is wider than the terminal or ends in a space, and colour changes no text" {
+    let topics: Vec<Option<keyway.spec.CommandSpec>> = [.None]
+    for spec in keyway.spec.commands() { topics.push(.Some(spec.clone())) }
+    for topic in topics {
+        for width in MIN_WIDTH..MAX_WIDTH + 1 {
+            let text = render(topic, width, PLAIN)
+            for line in text.lines() {
+                // An example is typed as it stands, so it never wraps.
+                assert line.char_count() <= width || line.starts_with("    ") || line.starts_with("  ") && !line.starts_with("   ")
+                assert !line.ends_with(" ")
+            }
+            assert stripped(render(topic, width, PAINTED)) == text
+        }
+    }
+}
+
+test "what to type is cyan and the titles are bold" {
+    let root = render(.None, 80, PAINTED)
+    assert root.contains("  \u{1b}[1mCommands\u{1b}[22m:\n")
+    assert root.contains("    \u{1b}[36mls\u{1b}[39m | \u{1b}[36mlist\u{1b}[39m")
+    assert root.contains("\u{1b}[1m(default)\u{1b}[22m")
+    assert root.contains("  \u{1b}[36m-h\u{1b}[39m,  \u{1b}[36m--help\u{1b}[39m")
+}
+
+priv fn table(docs: str, header: str) -> Vec<Vec<str>> {
+    let rows: Vec<Vec<str>> = []
+    let inside = false
+    for line in docs.lines() {
+        if line.starts_with(header) { inside = true }
+        if inside && !line.starts_with("|") { break }
+        if inside { 
+            let cells: Vec<str> = []
+            let row = line[1..line.len()].clone()
+            for cell in row.split("|") { cells.push(cell.clone()) }
+            rows.push(cells)
+        }
+    }
+    rows[2..rows.len()].to_vec()
+}
+
+test "the docs list the commands, the options, the variables and the exit codes" {
+    provide { std.sys.SystemFs } {
+        let commands = file("../../docs/commands.md")?
+        let scripting = file("../../docs/scripting.md")?
+        for spec in keyway.spec.commands() {
+            assert table(commands, "| Command").any({ row => row[0].contains("`${spec.name}") })
+        }
+        let documented: Vec<str> = []
+        for row in table(commands, "| Option") {
+            for cell in row[0].split(",") { documented.push(keyway.text.trim(cell.replace("`", "")).to_owned()) }
+        }
+        let options = keyway.spec.global()
+        for spec in keyway.spec.commands() { options.append_cloned(spec.options) }
+        for option in options { assert option.hidden || documented.contains("--${option.long}") }
+        for spelling in documented {
+            assert keyway.spec.global_option(spelling).is_some() || keyway.spec.command_option(spelling).is_some()
+        }
+        for row in keyway.spec.environment() { assert scripting.contains("`${row.label}") }
+        let codes: Vec<str> = []
+        for row in table(scripting, "| Status") { codes.push(keyway.text.trim(row[0].replace("`", "")).to_owned()) }
+        for row in keyway.spec.exit_status() { assert codes.contains(row.label) }
+    }
+}
+
+test "every variable keyway reads is in the help" {
+    provide { std.sys.SystemFs } {
+        let known: Vec<str> = ["HOME", "PATH"]
+        for row in keyway.spec.environment() { known.push(row.label.clone()) }
+        let seen: u64 = 0
+        for entry in std.sys.Fs.list("src")? {
+            if !entry.name.ends_with(".blood") || entry.name.ends_with("_tests.blood") { continue }
+            let parts = file("src/${entry.name}")?.split("var")
+            for part in parts[1..parts.len()] {
+                let open = if part.starts_with("(\"") { 2 } else if part.starts_with("_bytes(\"") { 8 } else { continue }
+                let rest = part[open..part.len()].clone()
+                assert known.contains(rest[0..rest.find("\"")?])
+                seen += 1
+            }
+        }
+        assert seen > 5
+    }
+}

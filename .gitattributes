@@ -1,3 +1,5 @@
 * text=auto eol=lf
-# Fixtures are byte-exact (one is CRLF on purpose): no line-ending normalization.
-crates/*/tests/fixtures/** -text
+# Byte-exact (one fixture is CRLF on purpose): no line-ending normalization.
+apps/keyway/tests/fixtures/** -text
+apps/keyway/tests/expected/** -text
+apps/keyway/tests/snapshots/** -text

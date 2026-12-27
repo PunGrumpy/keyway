@@ -1,0 +1,184 @@
+=== which hosts a query finds, the best first
+web   -> web webdb01 web-new lab-web01 lab-web02 stg-web01 stg-web02 prod-web01 prod-web02 Db-web new-web prod.web_1 and 1 more
+w   -> web w-e-b webdb01 web-new lab-web01 lab-web02 stg-web01 stg-web02 prod-web01 prod-web02 Db-web new-web and 2 more
+we   -> web webdb01 web-new lab-web01 lab-web02 stg-web01 stg-web02 prod-web01 prod-web02 Db-web new-web prod.web_1 and 1 more
+wb   -> w-e-b
+pw   -> prod.web_1 prod-web01 prod-web02
+p-w   -> nothing
+prodweb   -> prod.web_1 prod-web01 prod-web02
+prod.web   -> prod.web_1
+web1   -> lab-web01 stg-web01 prod-web01
+web01   -> lab-web01 stg-web01 prod-web01
+01   -> webdb01 lab-api01 lab-web01 stg-api01 stg-web01 lab-db01 prod-api01 prod-web01 stg-db01 lab-consul01 prod-db01 stg-consul01 and 2 more
+1   -> lab-api01 lab-web01 stg-api01 stg-web01 lab-db01 prod-api01 prod-web01 stg-db01 lab-consul01 prod-db01 stg-consul01 prod-consul01 and 4 more
+2   -> lab-api02 lab-web02 stg-api02 stg-web02 lab-db02 prod-api02 prod-web02 stg-db02 lab-consul02 prod-db02 stg-consul02 prod-consul02
+10   -> bastion10 consul101
+101   -> consul101
+db   -> Db-web lab-db01 lab-db02 stg-db01 stg-db02 prod-db01 prod-db02 ลูกค้า-db webdb01
+d   -> Db-web lab-db01 lab-db02 stg-db01 stg-db02 lab-consul01 lab-consul02 prod-db01 prod-db02 stg-consul01 stg-consul02 prod-consul01 and 11 more
+b   -> bastion10 w-e-b lab-bastion stg-bastion prod-bastion web xwebx Db-web webdb01 new-web web-new ลูกค้า-db and 21 more
+dw   -> Db-web
+dbweb   -> Db-web
+api   -> apiProd lab-api01 lab-api02 stg-api01 stg-api02 prod-api01 prod-api02 PRODAPI
+API   -> lab-api01 lab-api02 stg-api01 stg-api02 prod-api01 prod-api02 PRODAPI
+Api   -> nothing
+apip   -> apiProd
+papi   -> lab-api01 lab-api02 stg-api01 stg-api02 prod-api01 prod-api02
+consul   -> consul101 lab-consul01 lab-consul02 stg-consul01 stg-consul02 prod-consul01 prod-consul02
+cons   -> consul101 lab-consul01 lab-consul02 stg-consul01 stg-consul02 prod-consul01 prod-consul02
+csl   -> nothing
+cnsl   -> nothing
+bastion   -> bastion10 lab-bastion stg-bastion prod-bastion
+bast   -> bastion10 lab-bastion stg-bastion prod-bastion
+stg   -> stg-api01 stg-api02 stg-web01 stg-web02 stg-bastion stg-db01 stg-db02 stg-consul01 stg-consul02 lab-db01 lab-db02 prod-db01 and 1 more
+s   -> stg-api01 stg-api02 stg-web01 stg-web02 stg-bastion stg-db01 stg-db02 lab-consul01 lab-consul02 stg-consul01 stg-consul02 prod-consul01 and 9 more
+st   -> stg-api01 stg-api02 stg-web01 stg-web02 stg-bastion stg-db01 stg-db02 stg-consul01 stg-consul02 bastion10 lab-bastion lab-db01 and 4 more
+sw   -> stg-web01 stg-web02
+lab   -> lab-api01 lab-api02 lab-web01 lab-web02 lab-bastion lab-db01 lab-db02 lab-consul01 lab-consul02
+l   -> lab-api01 lab-api02 lab-web01 lab-web02 lab-bastion lab-db01 lab-db02 lab-consul01 lab-consul02 consul101 stg-api01 stg-api02 and 6 more
+labdb   -> lab-db01 lab-db02
+ops   -> lab-bastion stg-bastion prod-bastion
+postgres   -> lab-db01 lab-db02 stg-db01 stg-db02 prod-db01 prod-db02
+Postgres   -> lab-db01 lab-db02 stg-db01 stg-db02 prod-db01 prod-db02
+primary   -> lab-db01 lab-db02 stg-db01 stg-db02 prod-db01 prod-db02
+nginx   -> lab-web01 lab-web02 stg-web01 stg-web02 prod-web01 prod-web02
+front   -> lab-web01 lab-web02 stg-web01 stg-web02 prod-web01 prod-web02
+jump   -> lab-bastion stg-bastion prod-bastion
+test   -> lab-api01 lab-api02 lab-web01 lab-web02 stg-api01 stg-api02 stg-web01 stg-web02 lab-db01 lab-db02 prod-api01 prod-api02 and 12 more
+prod1.web   -> prod-web01
+web1.prod   -> prod-web01
+ลูกค้า   -> ลูกค้า-db
+ลูก   -> ลูกค้า-db
+ค้า   -> ลูกค้า-db
+cafe   -> café
+café   -> café
+é   -> café
+zzz   -> nothing
+^web   -> web webdb01 web-new lab-web01 lab-web02 stg-web01 stg-web02 prod-web01 prod-web02
+^prod   -> PRODAPI prod.web_1 prod-api01 prod-api02 prod-web01 prod-web02 prod-bastion prod-db01 prod-db02 prod-consul01 prod-consul02
+web$   -> web Db-web new-web
+01$   -> webdb01 lab-api01 lab-web01 stg-api01 stg-web01 lab-db01 prod-api01 prod-web01 stg-db01 lab-consul01 prod-db01 stg-consul01 and 2 more
+^web$   -> web
+^prod$   -> nothing
+'web   -> web webdb01 web-new lab-web01 lab-web02 stg-web01 stg-web02 prod-web01 prod-web02 Db-web new-web prod.web_1 and 1 more
+'Web   -> nothing
+'pw   -> nothing
+'   -> prod-web01 prod-web02 prod-db01 prod-db02 prod-api01 prod-api02 prod-consul01 prod-consul02 prod-bastion stg-web01 stg-web02 stg-db01 and 29 more
+^   -> prod-web01 prod-web02 prod-db01 prod-db02 prod-api01 prod-api02 prod-consul01 prod-consul02 prod-bastion stg-web01 stg-web02 stg-db01 and 29 more
+$   -> prod-web01 prod-web02 prod-db01 prod-db02 prod-api01 prod-api02 prod-consul01 prod-consul02 prod-bastion stg-web01 stg-web02 stg-db01 and 29 more
+!   -> prod-web01 prod-web02 prod-db01 prod-db02 prod-api01 prod-api02 prod-consul01 prod-consul02 prod-bastion stg-web01 stg-web02 stg-db01 and 29 more
+!web   -> café w-e-b apiProd PRODAPI bastion10 consul101 ลูกค้า-db lab-api01 lab-api02 lab-bastion stg-api01 stg-api02 and 16 more
+!prod   -> web café w-e-b xwebx Db-web webdb01 new-web web-new bastion10 consul101 ลูกค้า-db lab-api01 and 17 more
+!^prod   -> web café w-e-b xwebx Db-web webdb01 apiProd new-web web-new bastion10 consul101 ลูกค้า-db and 18 more
+!01$   -> web café w-e-b xwebx Db-web apiProd PRODAPI new-web web-new bastion10 ลูกค้า-db prod.web_1 and 15 more
+\web   -> nothing
+\^web   -> nothing
+\'web   -> nothing
+prod web   -> prod-web01 prod-web02 prod.web_1
+web prod   -> prod-web01 prod-web02 prod.web_1
+p w   -> prod-web01 prod-web02 prod.web_1
+w 1   -> lab-web01 stg-web01 prod-web01 prod.web_1 webdb01
+web 1   -> lab-web01 stg-web01 prod-web01 prod.web_1 webdb01
+prod db 2   -> prod-db02
+stg !web   -> stg-api01 stg-api02 stg-bastion stg-db01 stg-db02 stg-consul01 stg-consul02 lab-db01 lab-db02 prod-db01 prod-db02
+!prod web   -> web webdb01 web-new lab-web01 lab-web02 stg-web01 stg-web02 Db-web new-web xwebx
+'web !lab   -> web webdb01 web-new stg-web01 stg-web02 prod-web01 prod-web02 Db-web new-web prod.web_1 xwebx
+^stg 01$   -> stg-api01 stg-web01 stg-db01 stg-consul01
+db primary   -> lab-db01 lab-db02 stg-db01 stg-db02 prod-db01 prod-db02
+jump lab   -> lab-bastion
+service 2   -> lab-consul02 stg-consul02 prod-consul02
+Production web   -> prod-web01 prod-web02
+production web   -> prod-web01 prod-web02
+prod prod   -> PRODAPI prod.web_1 prod-api01 prod-api02 prod-web01 prod-web02 prod-bastion prod-db01 prod-db02 prod-consul01 prod-consul02 apiProd
+web web   -> web webdb01 web-new lab-web01 lab-web02 stg-web01 stg-web02 prod-web01 prod-web02 Db-web new-web prod.web_1 and 1 more
+ web    -> web webdb01 web-new lab-web01 lab-web02 stg-web01 stg-web02 prod-web01 prod-web02 Db-web new-web prod.web_1 and 1 more
+a p i   -> lab-api01 lab-api02 stg-api01 stg-api02 prod-api01 prod-api02 apiProd PRODAPI lab-db01 lab-db02 prod-bastion stg-db01 and 5 more
+ops prod   -> prod-bastion
+prod-web1   -> nothing
+prod-wbe01   -> nothing
+stg_db01   -> nothing
+lab-consl01   -> nothing
+root@web   -> web webdb01 web-new lab-web01 lab-web02 stg-web01 stg-web02 prod-web01 prod-web02 Db-web new-web prod.web_1 and 1 more
+root@prod-web01   -> prod-web01
+ssh prod-web01   -> nothing
+ssh -p 22 prod-web01   -> nothing
+scp prod-web01   -> nothing
+
+=== what is bold
+$ keyway ls -- web   (terminal 100 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m 13 of 41 hosts match "web"
+tty|   \x1b[38;5;245mHOST\x1b[39m        \x1b[38;5;245mWHAT\x1b[39m
+tty|   \x1b[1mweb\x1b[22m
+tty|   \x1b[1mweb\x1b[22mdb01
+tty|   \x1b[1mweb\x1b[22m-new
+tty|   lab-\x1b[1mweb\x1b[22m01   \x1b[38;5;245mnginx front 1 (Lab)\x1b[39m
+tty|   lab-\x1b[1mweb\x1b[22m02   \x1b[38;5;245mnginx front 2 (Lab)\x1b[39m
+tty|   stg-\x1b[1mweb\x1b[22m01   \x1b[38;5;245mnginx front 1 (Staging)\x1b[39m
+tty|   stg-\x1b[1mweb\x1b[22m02   \x1b[38;5;245mnginx front 2 (Staging)\x1b[39m
+tty|   prod-\x1b[1mweb\x1b[22m01  \x1b[38;5;245mnginx front 1 (Production)\x1b[39m
+tty|   prod-\x1b[1mweb\x1b[22m02  \x1b[38;5;245mnginx front 2 (Production)\x1b[39m
+tty|   Db-\x1b[1mweb\x1b[22m
+tty|   new-\x1b[1mweb\x1b[22m
+tty|   prod.\x1b[1mweb\x1b[22m_1
+tty|   x\x1b[1mweb\x1b[22mx
+$ keyway ls -- pw   (terminal 100 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m 3 of 41 hosts match "pw"
+tty|   \x1b[38;5;245mHOST\x1b[39m        \x1b[38;5;245mWHAT\x1b[39m
+tty|   \x1b[1mp\x1b[22mrod.\x1b[1mw\x1b[22meb_1
+tty|   \x1b[1mp\x1b[22mrod-\x1b[1mw\x1b[22meb01  \x1b[38;5;245mnginx front 1 (Production)\x1b[39m
+tty|   \x1b[1mp\x1b[22mrod-\x1b[1mw\x1b[22meb02  \x1b[38;5;245mnginx front 2 (Production)\x1b[39m
+$ keyway ls -- ''"'"'web'   (terminal 100 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m 13 of 41 hosts match "'web"
+tty|   \x1b[38;5;245mHOST\x1b[39m        \x1b[38;5;245mWHAT\x1b[39m
+tty|   \x1b[1mweb\x1b[22m
+tty|   \x1b[1mweb\x1b[22mdb01
+tty|   \x1b[1mweb\x1b[22m-new
+tty|   lab-\x1b[1mweb\x1b[22m01   \x1b[38;5;245mnginx front 1 (Lab)\x1b[39m
+tty|   lab-\x1b[1mweb\x1b[22m02   \x1b[38;5;245mnginx front 2 (Lab)\x1b[39m
+tty|   stg-\x1b[1mweb\x1b[22m01   \x1b[38;5;245mnginx front 1 (Staging)\x1b[39m
+tty|   stg-\x1b[1mweb\x1b[22m02   \x1b[38;5;245mnginx front 2 (Staging)\x1b[39m
+tty|   prod-\x1b[1mweb\x1b[22m01  \x1b[38;5;245mnginx front 1 (Production)\x1b[39m
+tty|   prod-\x1b[1mweb\x1b[22m02  \x1b[38;5;245mnginx front 2 (Production)\x1b[39m
+tty|   Db-\x1b[1mweb\x1b[22m
+tty|   new-\x1b[1mweb\x1b[22m
+tty|   prod.\x1b[1mweb\x1b[22m_1
+tty|   x\x1b[1mweb\x1b[22mx
+$ keyway ls -- '^prod db'   (terminal 100 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m 2 of 41 hosts match "^prod db"
+tty|   \x1b[38;5;245mHOST\x1b[39m       \x1b[38;5;245mWHAT\x1b[39m
+tty|   \x1b[1mprod\x1b[22m-\x1b[1mdb\x1b[22m01  \x1b[38;5;245mPostgres primary 1 (Production)\x1b[39m
+tty|   \x1b[1mprod\x1b[22m-\x1b[1mdb\x1b[22m02  \x1b[38;5;245mPostgres primary 2 (Production)\x1b[39m
+$ keyway ls -- 'prod 1'   (terminal 100 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m 5 of 41 hosts match "prod 1"
+tty|   \x1b[38;5;245mHOST\x1b[39m           \x1b[38;5;245mWHAT\x1b[39m
+tty|   \x1b[1mprod\x1b[22m-api0\x1b[1m1\x1b[22m     \x1b[38;5;245mpublic API \x1b[39m\x1b[38;5;245m\x1b[1m1\x1b[22m\x1b[39m\x1b[38;5;245m (\x1b[39m\x1b[38;5;245m\x1b[1mProd\x1b[22m\x1b[39m\x1b[38;5;245muction)\x1b[39m
+tty|   \x1b[1mprod\x1b[22m-web0\x1b[1m1\x1b[22m     \x1b[38;5;245mnginx front \x1b[39m\x1b[38;5;245m\x1b[1m1\x1b[22m\x1b[39m\x1b[38;5;245m (\x1b[39m\x1b[38;5;245m\x1b[1mProd\x1b[22m\x1b[39m\x1b[38;5;245muction)\x1b[39m
+tty|   \x1b[1mprod\x1b[22m-db0\x1b[1m1\x1b[22m      \x1b[38;5;245mPostgres primary \x1b[39m\x1b[38;5;245m\x1b[1m1\x1b[22m\x1b[39m\x1b[38;5;245m (\x1b[39m\x1b[38;5;245m\x1b[1mProd\x1b[22m\x1b[39m\x1b[38;5;245muction)\x1b[39m
+tty|   \x1b[1mprod\x1b[22m-consul0\x1b[1m1\x1b[22m  \x1b[38;5;245mservice discovery \x1b[39m\x1b[38;5;245m\x1b[1m1\x1b[22m\x1b[39m\x1b[38;5;245m (\x1b[39m\x1b[38;5;245m\x1b[1mProd\x1b[22m\x1b[39m\x1b[38;5;245muction)\x1b[39m
+tty|   \x1b[1mprod\x1b[22m.web_\x1b[1m1\x1b[22m
+$ keyway ls -- 'ลูก'   (terminal 100 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m 1 of 41 hosts matches "ลูก"
+tty|   \x1b[38;5;245mHOST\x1b[39m     \x1b[38;5;245mWHAT\x1b[39m
+tty|   \x1b[1mลูก\x1b[22mค้า-db
+$ keyway ls -- papi   (terminal 100 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m 6 of 41 hosts match "papi"
+tty|   \x1b[38;5;245mHOST\x1b[39m        \x1b[38;5;245mWHAT\x1b[39m
+tty|   lab-api01   \x1b[38;5;245m\x1b[1mp\x1b[22m\x1b[39m\x1b[38;5;245mublic \x1b[39m\x1b[38;5;245m\x1b[1mAPI\x1b[22m\x1b[39m\x1b[38;5;245m 1 (Lab)\x1b[39m
+tty|   lab-api02   \x1b[38;5;245m\x1b[1mp\x1b[22m\x1b[39m\x1b[38;5;245mublic \x1b[39m\x1b[38;5;245m\x1b[1mAPI\x1b[22m\x1b[39m\x1b[38;5;245m 2 (Lab)\x1b[39m
+tty|   stg-api01   \x1b[38;5;245m\x1b[1mp\x1b[22m\x1b[39m\x1b[38;5;245mublic \x1b[39m\x1b[38;5;245m\x1b[1mAPI\x1b[22m\x1b[39m\x1b[38;5;245m 1 (Staging)\x1b[39m
+tty|   stg-api02   \x1b[38;5;245m\x1b[1mp\x1b[22m\x1b[39m\x1b[38;5;245mublic \x1b[39m\x1b[38;5;245m\x1b[1mAPI\x1b[22m\x1b[39m\x1b[38;5;245m 2 (Staging)\x1b[39m
+tty|   \x1b[1mp\x1b[22mrod-\x1b[1mapi\x1b[22m01  \x1b[38;5;245m\x1b[1mp\x1b[22m\x1b[39m\x1b[38;5;245mublic \x1b[39m\x1b[38;5;245m\x1b[1mAPI\x1b[22m\x1b[39m\x1b[38;5;245m 1 (Production)\x1b[39m
+tty|   \x1b[1mp\x1b[22mrod-\x1b[1mapi\x1b[22m02  \x1b[38;5;245m\x1b[1mp\x1b[22m\x1b[39m\x1b[38;5;245mublic \x1b[39m\x1b[38;5;245m\x1b[1mAPI\x1b[22m\x1b[39m\x1b[38;5;245m 2 (Production)\x1b[39m
+$ keyway ls -- 'nginx lab'   (terminal 100 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m 2 of 41 hosts match "nginx lab"
+tty|   \x1b[38;5;245mHOST\x1b[39m       \x1b[38;5;245mWHAT\x1b[39m
+tty|   \x1b[1mlab\x1b[22m-web01  \x1b[38;5;245m\x1b[1mnginx\x1b[22m\x1b[39m\x1b[38;5;245m front 1 (\x1b[39m\x1b[38;5;245m\x1b[1mLab\x1b[22m\x1b[39m\x1b[38;5;245m)\x1b[39m
+tty|   \x1b[1mlab\x1b[22m-web02  \x1b[38;5;245m\x1b[1mnginx\x1b[22m\x1b[39m\x1b[38;5;245m front 2 (\x1b[39m\x1b[38;5;245m\x1b[1mLab\x1b[22m\x1b[39m\x1b[38;5;245m)\x1b[39m

@@ -1,0 +1,240 @@
+=== the hosts in the order ssh reads them
+$ keyway ls   (config)
+exit 0
+out| LAB\tlab-a\tLAB — personal VMs (direct, no bastion)
+out| LAB\tlab-b\tbuild box
+out| NEW STAGING\tnew-bastion\tbastion: jump host for the stg network
+out| NEW STAGING\tnew-consul1\tindented comment wins (the last comment above Host)
+out| NEW STAGING\tnew-consul2\t
+out| NEW STAGING\tjumpbox\t
+out| OLD STAGING\told-eq\tOLD STAGING — stg.example (kolla)
+out| OLD STAGING\told-tab\t
+out| OLD STAGING\told-indented\t
+out| OLD STAGING\told-ok\t
+out| OLD STAGING\told-trail\t
+out| OLD STAGING\told-db\t
+out| nocomment\tnocomment-first\t
+out| CRLF\tsolo-crlf\tsolo
+out| LATE\tlate\t
+out| \troot-host\treachable from anywhere
+err| ! <home>/.ssh/config.d/9-late.conf: skipped, include cycle
+$ keyway doctor   (config)
+exit 0
+out| [doctor] ok=4 warn=2 fail=0
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config and 6 included files
+out| [ok] hosts: 16 hosts, 15 with an ENV label, 7 with a WHAT comment
+out| [warn] include: <home>/.ssh/config.d/9-late.conf: skipped, include cycle; remove the Include that points back
+out| [ok] ssh: OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+out| [ok] resolve: ssh -G answered for lab-a in <n> ms
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+
+=== an Include deeper than sixteen
+$ keyway ls   (deep)
+exit 0
+out| DEEP\th01\tDEEP
+out| DEEP\th02\tDEEP
+out| DEEP\th03\tDEEP
+out| DEEP\th04\tDEEP
+out| DEEP\th05\tDEEP
+out| DEEP\th06\tDEEP
+out| DEEP\th07\tDEEP
+out| DEEP\th08\tDEEP
+out| DEEP\th09\tDEEP
+out| DEEP\th10\tDEEP
+out| DEEP\th11\tDEEP
+out| DEEP\th12\tDEEP
+out| DEEP\th13\tDEEP
+out| DEEP\th14\tDEEP
+out| DEEP\th15\tDEEP
+out| DEEP\th16\tDEEP
+err| ! <home>/.ssh/chain/d17.conf: skipped, Include nested deeper than 16 levels
+$ keyway doctor   (deep)
+exit 0
+out| [doctor] ok=4 warn=2 fail=0
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config and 16 included files
+out| [ok] hosts: 16 hosts, 16 with an ENV label, 16 with a WHAT comment
+out| [warn] include: <home>/.ssh/chain/d17.conf: skipped, Include nested deeper than 16 levels; flatten the Include chain
+out| [ok] ssh: OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+out| [ok] resolve: ssh -G answered for h01 in <n> ms
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+
+=== an Include that cannot be read, and a bad one
+$ keyway ls
+exit 0
+out| \tkept\t
+err| ! <home>/.ssh/locked.conf: skipped, Permission denied (os error 13)
+err| ! Include [: skipped, Pattern syntax error near position 33: invalid range pattern
+$ keyway ls --json
+exit 0
+out| {
+out|   "query": "",
+out|   "total": 1,
+out|   "hosts": [
+out|     {
+out|       "host": "kept",
+out|       "env": "",
+out|       "what": "",
+out|       "names": [
+out|         "kept"
+out|       ]
+out|     }
+out|   ],
+out|   "warnings": [
+out|     {
+out|       "kind": "unreadable",
+out|       "path": "<home>/.ssh/locked.conf",
+out|       "message": "<home>/.ssh/locked.conf: skipped, Permission denied (os error 13)"
+out|     },
+out|     {
+out|       "kind": "bad_include",
+out|       "message": "Include [: skipped, Pattern syntax error near position 33: invalid range pattern"
+out|     }
+out|   ]
+out| }
+$ keyway doctor
+exit 0
+out| [doctor] ok=4 warn=3 fail=0
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config
+out| [ok] hosts: 1 host, 0 with an ENV label, 0 with a WHAT comment
+out| [warn] include: <home>/.ssh/locked.conf: skipped, Permission denied (os error 13); make the file readable, or remove the Include that names it
+out| [warn] include: Include [: skipped, Pattern syntax error near position 33: invalid range pattern; fix the Include pattern
+out| [ok] ssh: OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+out| [ok] resolve: ssh -G answered for kept in <n> ms
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+
+=== the config cannot be read
+$ keyway ls
+exit 2
+err| Error: cannot read <home>/.ssh/config: Permission denied (os error 13)
+$ keyway ls --json
+exit 2
+err| {"status":"error","reason":"config_error","message":"cannot read <home>/.ssh/config: Permission denied (os error 13)"}
+$ keyway doctor
+exit 2
+out| [doctor] ok=1 warn=1 fail=1
+out| [doctor] config=<home>/.ssh/config
+out| [fail] config: cannot read <home>/.ssh/config: Permission denied (os error 13); create `~/.ssh/config`, or make it readable
+out| [ok] ssh: OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+
+=== what a Host line names
+Host web !web\n   -> no_hosts
+Host !web web db\n   -> db
+Host web-1 db !web*\n   -> db
+Host web db !w?b\n   -> db
+Host web !WEB !we !webs\n   -> web
+Host 'web'\n   -> web
+Host 'it"s' "it's"\n   -> it"s it's   ! bad_host: Host it"s: OpenSSH 9.6 and later refuse a host name with " in it; give it another name   ! bad_host: Host it's: OpenSSH 9.6 and later refuse a host name with ' in it; give it another name
+Host a\"b\n   -> a"b   ! bad_host: Host a"b: OpenSSH 9.6 and later refuse a host name with " in it; give it another name
+Host a\b\n   -> a\b   ! bad_host: Host a\b: OpenSSH 9.6 and later refuse a host name with \ in it; give it another name
+Host a\ b\n   -> no_hosts
+Host =eq\nHost==eq\n   -> eq, =eq
+"Host" web\n   -> web
+Host web\x0c\n   -> web
+Host web\xa0db\n   -> no_hosts
+Host caf\xe9 web\n   -> web
+Host w\u200beb db\n   -> db
+Host w\u202eeb db\n   -> db
+
+=== a HostName is searched as ssh reads it
+Host web\n"HostName" h1.test\n   -> web
+Host web\nHostName 'h1.test'\n   -> web
+Host web\nHostName h1.test\x0c\n   -> web
+
+=== an Include inside a block
+Host a\n  Include inner\n   -> a   ! bad_include: Include inner: skipped, ssh reads it only for the Host line above it, so web never matches; move it above the first Host
+Host a !web w*\n  Include inner\n   -> a   ! bad_include: Include inner: skipped, ssh reads it only for the Host line above it, so web never matches; move it above the first Host
+Host w*\n  Include inner\n   -> web
+Match all\n  Include inner\n   -> web
+Match host x\n  Include inner\n   -> web
+
+=== an Include that a block disables
+Host a\nInclude inner\n   -> a   ! bad_include: Include inner: skipped, ssh reads it only for the Host line above it, so web never matches; move it above the first Host
+Host a\nInclude inner\nMatch all\nInclude inner\n   -> a, web, db   ! bad_include: Include inner: skipped, ssh reads it only for the Host line above it, so web never matches; move it above the first Host
+Host a\nInclude inner\n   -> a
+
+=== the files an Include finds
+Include sub*/x\n   -> star, hyphen, plain
+Include su**/x\n   -> star, hyphen, plain
+Include sub\*/x\n   -> star
+Include 'sub/x'\n   -> plain
+
+=== a wildcard matches no leading dot
+Include d/*\n   -> seen
+Include d/.h*\n   -> hidden
+Include d/[.]h*\n   -> no_hosts
+Include .d/*\n   -> inside
+Include */x\n   -> seen
+
+=== files that all include each other
+$ keyway ls
+exit 0
+out| 0\th0\t
+out| 1\th1\t
+out| 2\th2\t
+err| ! <home>/.ssh/d/0: skipped, include cycle
+err| ! <home>/.ssh/d/0: skipped, include cycle
+err| ! <home>/.ssh/d/1: skipped, include cycle
+err| ! <home>/.ssh/d/0: skipped, include cycle
+err| ! <home>/.ssh/d/1: skipped, include cycle
+err| ! <home>/.ssh/d/2: skipped, include cycle
+$ keyway doctor
+exit 0
+out| [doctor] ok=4 warn=7 fail=0
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config and 3 included files
+out| [ok] hosts: 3 hosts, 3 with an ENV label, 0 with a WHAT comment
+out| [warn] include: <home>/.ssh/d/0: skipped, include cycle; remove the Include that points back
+out| [warn] include: <home>/.ssh/d/0: skipped, include cycle; remove the Include that points back
+out| [warn] include: <home>/.ssh/d/1: skipped, include cycle; remove the Include that points back
+out| [warn] include: <home>/.ssh/d/0: skipped, include cycle; remove the Include that points back
+out| [warn] include: <home>/.ssh/d/1: skipped, include cycle; remove the Include that points back
+out| [warn] include: <home>/.ssh/d/2: skipped, include cycle; remove the Include that points back
+out| [ok] ssh: OpenSSH_9.6p1 Ubuntu-3ubuntu13.5, OpenSSL 3.0.13 30 Jan 2024
+out| [ok] resolve: ssh -G answered for h0 in <n> ms
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches
+
+=== a pattern keyway does not judge
+$ keyway ls
+exit 0
+out| \ta\t
+out| \tb\t
+out| \tc\t
+err| ! Include ${UNSET}/x: skipped, ${UNSET} is not set
+
+=== odd files
+   -> no_hosts
+\n   -> no_hosts
+#   -> no_hosts
+Host   -> no_hosts
+Host *\n   -> no_hosts
+\ufeff   -> no_hosts
+\ufeffHost a   -> a
+Host a\rHost b\n   -> b
+Host a   -> a
+
+=== combining marks match as scalars
+é   -> İdb_é
+ép   -> İdb_é
+ู   -> ลูกค้า1db
+i̇$   -> nothing
+'ูก   -> ลูกค้า1db
+
+=== a long line
+$ keyway ls
+exit 0
+out| \ta\t
+out| \tbHost\t
+
+=== no config, and a directory in its place
+$ keyway ls
+exit 2
+err| Error: cannot read <home>/.ssh/config: No such file or directory (os error 2)
+err| Fix: create `~/.ssh/config` with a `Host` line.
+err| Learn More: https://github.com/PunGrumpy/keyway/blob/main/docs/configuration.md#config-conventions
+$ keyway ls
+exit 2
+err| Error: cannot read <home>/.ssh/config: Is a directory (os error 21)

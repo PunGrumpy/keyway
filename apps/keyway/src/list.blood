@@ -1,0 +1,122 @@
+namespace keyway
+
+@derive(std.Json)
+pub struct HostView {
+    host: str,
+    env: str,
+    what: str,
+    names: Vec<str>,
+}
+
+@derive(std.Json)
+priv struct ListView {
+    query: str,
+    total: u64,
+    hosts: Vec<HostView>,
+    warnings: Vec<WarningView>,
+}
+
+pub fn HostView.of(entry: keyway.config.Entry) -> HostView {
+    HostView {
+        host: entry.host.clone(),
+        env: entry.env.clone(),
+        what: entry.what.clone(),
+        names: entry.names(),
+    }
+}
+
+pub fn pretty<T: std.Json>(value: T) -> str {
+    let out = std.bytes.Bytes.new()
+    std.json.encode_pretty_into(value, std.json.PrettyOptions {}, mut out)
+    out.push_byte('\n')
+    std.text.from_utf8_lossy(out)
+}
+
+pub fn load(home: str, output: Output) -> keyway.config.Loaded
+needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } fails { Failure } {
+    let loaded = try { keyway.config.load(home)? } catch {
+        keyway.config.LoadError { path, kind } => {
+            let missing = kind is .NotFound
+            fail Failure {
+                reason: "config_error",
+                message: (keyway.config.LoadError { path, kind }).message(),
+                fix: if missing { .Some("create `~/.ssh/config` with a `Host` line.") } else { .None },
+                docs: missing,
+            }
+        }
+    }
+    for warning in loaded.warnings { output.warn(warning.message()) }
+    if loaded.entries.is_empty() {
+        fail Failure {
+            reason: "no_hosts",
+            message: "no hosts found in ~/.ssh/config or the files it Includes",
+            fix: .Some("add `Host` lines; ENV and WHAT come from comments."),
+            docs: true,
+            warnings: loaded.warnings.clone(),
+        }
+    }
+    loaded
+}
+
+pub fn note_if_also_a_host(output: Output, word: str, entries: Vec<keyway.config.Entry>)
+needs { std.sys.Stdio } {
+    if (entries.any { entry => entry.names().contains(word) }) {
+        output.log("NOTE: \"$word\" is also a host. Connect with `keyway pick $word`.")
+    }
+}
+
+pub fn list(home: str, output: Output, query: str, format: Format, recent: bool, typed: Option<str>) -> u8
+needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Tty } fails { Failure } {
+    let loaded = load(home, output)?
+    if typed is .Some(word) && format == .Auto { note_if_also_a_host(output, word, loaded.entries) }
+    let total = loaded.entries.len()
+    let recents = if recent {
+        keyway.history.read(keyway.history.directory(home), keyway.history.now())
+    } else {
+        keyway.history.Recents.none()
+    }
+    let picker = keyway.picker.Picker.new(loaded.entries.clone(), query, recents)
+    if format == .Auto { output.log(summary(picker.matches.len(), total, query)) }
+    let status: u8 = if picker.matches.is_empty() { 1 } else { 0 }
+    let text = ""
+    if format == .Json {
+        let hosts: Vec<HostView> = []
+        for item in picker.matches { hosts.push(HostView.of(picker.entry(item))) }
+        text = pretty(ListView {
+            query: query.clone(),
+            total,
+            hosts: move hosts,
+            warnings: warning_views(loaded.warnings),
+        })
+    } else if format == .Auto && output.human && !picker.matches.is_empty() {
+        let rows: Vec<Row> = []
+        for item in picker.matches { rows.push(row(picker, item)) }
+        text = table(rows, output.columns(), output.stdout)
+    } else {
+        for item in picker.matches {
+            let entry = picker.entry(item)
+            text.push("${entry.env}\t${entry.host}\t${entry.what}\n")
+        }
+    }
+    try { output.result(text)? } catch {
+        std.sys.IoError { kind, .. } => fail not_written("the host list", kind),
+    }
+    status
+}
+
+priv fn row(picker: keyway.picker.Picker, item: u64) -> Row {
+    let entry = picker.entry(item)
+    let hits = picker.ranker.hits(item)
+    Row {
+        env: runs(entry.env, hits.env),
+        host: runs(entry.host, hits.host),
+        what: runs(entry.what, hits.what),
+    }
+}
+
+priv fn summary(matched: u64, total: u64, query: str) -> str {
+    let hosts = if total == 1 { "host" } else { "hosts" }
+    if keyway.text.trim(query).is_empty() { return "$total $hosts" }
+    let verb = if matched == 1 { "matches" } else { "match" }
+    "$matched of $total $hosts $verb \"$query\""
+}

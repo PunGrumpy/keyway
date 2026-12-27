@@ -1,0 +1,11 @@
+PATH=/nonexistent keyway lab-a
+80x24
+
+exit code 127
+the shell's screen
+  0|> ssh -- lab-a
+  1|Error: cannot run ssh: No such file or directory (os error 2)
+  2|Fix: install OpenSSH, or put `ssh` on your PATH.
+  0: 0 245
+  1: 0-5 red bold
+  2: 0-3 bold, 30-32 cyan

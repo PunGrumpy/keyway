@@ -1,0 +1,159 @@
+/// What is on the terminal, cell by cell, and the bytes that turn one frame into the next.
+namespace keyway.tui
+
+@derive(Copy, Eq, Show)
+pub struct Space {
+    cols: u64,
+    rows: u64,
+}
+
+/// Some pty wrappers report 0x0. That is taken as 80x24 rather than a reason not to open.
+pub fn Space.reported(cols: u64, rows: u64) -> Space {
+    if cols == 0 || rows == 0 { Space { cols: 80, rows: 24 } } else { Space { cols, rows } }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Area {
+    left: u64,
+    top: u64,
+    cols: u64,
+    rows: u64,
+}
+
+pub fn Area.right(area: Area) -> u64 { area.left + area.cols }
+pub fn Area.bottom(area: Area) -> u64 { area.top + area.rows }
+
+pub fn Area.within(area: Area, other: Area) -> Area {
+    let left = std.num.max(area.left, other.left)
+    let top = std.num.max(area.top, other.top)
+    Area {
+        left,
+        top,
+        cols: std.num.min(area.right(), other.right()).saturating_sub(left),
+        rows: std.num.min(area.bottom(), other.bottom()).saturating_sub(top),
+    }
+}
+
+/// The colours are xterm's 256; `.None` is the terminal's own.
+@derive(Copy, Eq, Show, Default)
+pub struct Look {
+    fg: Option<u8> = .None,
+    bg: Option<u8> = .None,
+    bold: bool = false,
+    dim: bool = false,
+    reverse: bool = false,
+}
+
+pub fn Look.on(over: Look, under: Look) -> Look {
+    Look {
+        fg: if over.fg is .None { under.fg } else { over.fg },
+        bg: if over.bg is .None { under.bg } else { over.bg },
+        bold: over.bold || under.bold,
+        dim: over.dim || under.dim,
+        reverse: over.reverse || under.reverse,
+    }
+}
+
+@derive(Eq, Show)
+pub struct Cell {
+    /// A letter with its marks. Empty in a cell that the wide letter at its left covers.
+    text: str,
+    look: Look,
+}
+
+pub struct Grid {
+    space: Space,
+    /// Row by row from the top left.
+    cells: Vec<Cell>,
+    /// The column and the row of the cursor.
+    cursor: (u64, u64),
+}
+
+pub fn Grid.blank(space: Space) -> Grid {
+    Grid {
+        space,
+        cells: Vec.filled(space.cols * space.rows, Cell { text: " ", look: Look {} }),
+        cursor: (0, 0),
+    }
+}
+
+pub fn Grid.area(grid: Grid) -> Area {
+    Area { left: 0, top: 0, cols: grid.space.cols, rows: grid.space.rows }
+}
+
+/// One letter of `cells` columns. The caller has checked that it fits.
+pub fn Grid.put(mut grid: Grid, x: u64, y: u64, letter: str, cells: u64, look: Look) {
+    let at = y * grid.space.cols + x
+    grid.cells[at].text = letter.clone()
+    grid.cells[at].look = look.on(grid.cells[at].look)
+    for hidden in at + 1..at + cells { grid.cells[hidden] = Cell { text: "", look: Look {} } }
+}
+
+pub fn Grid.paint(mut grid: Grid, area: Area, look: Look) {
+    let seen = area.within(grid.area())
+    for y in seen.top..seen.bottom() {
+        for at in y * grid.space.cols + seen.left..y * grid.space.cols + seen.right() {
+            grid.cells[at].look = look.on(grid.cells[at].look)
+        }
+    }
+}
+
+const SYNC_ON: str = "\u{1b}[?2026h"
+const SYNC_OFF: str = "\u{1b}[?2026l"
+const CLEAR: str = "\u{1b}[1;1H\u{1b}[J"
+const PLAIN: str = "\u{1b}[0m"
+const SHOW_CURSOR: str = "\u{1b}[?25h"
+
+/// Without a `before` of the same size nothing is known of what is on the terminal, so it
+/// is cleared.
+pub fn changes(before: Option<Grid>, after: Grid) -> str {
+    let out = SYNC_ON.clone()
+    let known = before is .Some(grid) && grid.space == after.space
+    if !known {
+        out.push(PLAIN)
+        out.push(CLEAR)
+    }
+    let blank = Cell { text: " ", look: Look {} }
+    let look = Look {}
+    // Where the terminal's cursor is after the last letter, when that is certain.
+    let reached: Option<u64> = .None
+    let cols = after.space.cols
+    for at in 0..after.cells.len() {
+        let cell = after.cells[at]
+        let same = match before {
+            .Some(grid) if known => cell == grid.cells[at],
+            _ => cell == blank,
+        }
+        if same || cell.text.is_empty() { continue }
+        let x = at % cols
+        if x == 0 || reached != .Some(at) { out.push(move_to(x, at / cols)) }
+        if cell.look != look {
+            out.push(select(cell.look))
+            look = cell.look
+        }
+        let columns = keyway.text.columns(cell.text)
+        // Marks with no letter go on a blank, or what the cell showed before would stay.
+        if columns == 0 { out.push(" ") }
+        out.push(cell.text)
+        reached = if columns < 2 { .Some(at + 1) } else { .None }
+    }
+    if look != blank.look { out.push(PLAIN) }
+    let (x, y) = after.cursor
+    out.push(SHOW_CURSOR)
+    out.push(move_to(x, y))
+    out.push(SYNC_OFF)
+    out
+}
+
+priv fn move_to(x: u64, y: u64) -> str { "\u{1b}[${y + 1};${x + 1}H" }
+
+priv fn select(look: Look) -> str {
+    let out = "\u{1b}[0"
+    if look.bold { out.push(";1") }
+    if look.dim { out.push(";2") }
+    if look.reverse { out.push(";7") }
+    if look.fg is .Some(color) { out.push(";38;5;$color") }
+    if look.bg is .Some(color) { out.push(";48;5;$color") }
+    out.push("m")
+    out
+}

@@ -1,0 +1,24 @@
+keyway
+4x1
+
+  0| …
+  0: 1 255 on 236, 2 on 236
+cursor 2,0
+
+> type "w"
+the same rows
+cursor 2,0
+
+> type "x"
+  0|
+  0: 1 on 236, 2 255 on 236
+cursor 2,0
+
+> ctrl+u
+  0| …
+  0: 1 255 on 236, 2 on 236
+cursor 2,0
+
+> type "?"
+the same rows
+cursor 2,0

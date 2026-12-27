@@ -1,6 +1,0 @@
----
-source: crates/keyway/tests/fallback_test.rs
-expression: stderr(&out)
----
-Error: 2 hosts match "lab" in the ssh command, keyway would ignore -v, and the picker needs an interactive terminal
-Fix: narrow the query to one host, or list them with `keyway ls lab`.

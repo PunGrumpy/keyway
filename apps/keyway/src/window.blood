@@ -1,0 +1,13 @@
+/// Which hosts the list shows. Every host is one line, so the window is counted in hosts.
+namespace keyway.window
+
+/// The first host to draw, so that the cursor host is in `room` lines of the `len` matches. The
+/// window moves as little as it can, and never leaves room at the end while hosts are above it.
+pub fn scroll_to_show(scroll: u64, cursor: u64, len: u64, room: u64) -> u64 {
+    if room == 0 || cursor >= len { return scroll }
+    let first = std.num.min(scroll, cursor)
+    if cursor - first >= room { first = cursor + 1 - room }
+    std.num.min(first, len.saturating_sub(room))
+}
+
+pub fn shown(scroll: u64, len: u64, room: u64) -> u64 { std.num.min(len.saturating_sub(scroll), room) }

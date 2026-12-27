@@ -5,7 +5,7 @@ on:
     branches: [main]
   workflow_dispatch:
   pull_request:
-    paths: [".github/workflows/release.yml"]
+    paths: [".github/workflows/release.yml", ".github/actions/setup-blood/**", "apps/keyway/package.blood"]
 
 permissions:
   contents: read
@@ -13,10 +13,6 @@ permissions:
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
-
-env:
-  CARGO_TERM_COLOR: always
-  CARGO_INCREMENTAL: 0
 
 jobs:
   changesets:
@@ -64,9 +60,9 @@ jobs:
       - id: check
         run: |
           set -eu
-          version="$(jq -r .version crates/keyway/package.json)"
+          version="$(jq -r .version apps/keyway/package.json)"
           echo "$version" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$' \
-            || { echo "crates/keyway/package.json: version ${version} is not X.Y.Z" >&2; exit 1; }
+            || { echo "apps/keyway/package.json: version ${version} is not X.Y.Z" >&2; exit 1; }
           echo "version=${version}" >> "$GITHUB_OUTPUT"
           if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/v${version}" > /dev/null 2>&1; then
             echo "v${version} is already released"
@@ -90,26 +86,28 @@ jobs:
           - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
           - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
           - { os: macos-15, target: aarch64-apple-darwin }
-          - { os: macos-15-intel, target: x86_64-apple-darwin }
+          # Blood does not run on an Intel Mac, so this one is built on Apple silicon.
+          - { os: macos-15, target: x86_64-apple-darwin }
+    env:
+      TARGET: ${{ matrix.target }}
+      # Blood's default needs a Haswell or newer.
+      BLOOD_CPU: generic
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
-        with:
-          target: ${{ matrix.target }}
-          rustflags: ""
-          cache: false
+      - uses: ./.github/actions/setup-blood
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
-      - run: cargo build --release --locked --target ${{ matrix.target }}
-      - name: Package
+        run: sudo apt-get update && sudo apt-get install -y musl-dev
+      - name: Build and package
         run: |
           set -eu
-          version="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
-          name="keyway-${version}-${{ matrix.target }}"
+          version="$(jq -r .version apps/keyway/package.json)"
+          name="keyway-${version}-${TARGET}"
           mkdir -p "dist/${name}"
-          cp "target/${{ matrix.target }}/release/keyway" "target/${{ matrix.target }}/release/kw" LICENSE README.md "dist/${name}/"
+          (cd apps/keyway && blood pkg fetch && blood build --release --target "$TARGET" -o "../../dist/${name}/keyway")
+          cp "dist/${name}/keyway" "dist/${name}/kw"
+          cp LICENSE README.md THIRD_PARTY_NOTICES.md "dist/${name}/"
           tar -C dist -czf "dist/${name}.tar.gz" "${name}"
           (cd dist && shasum -a 256 "${name}.tar.gz" > "${name}.tar.gz.sha256")
           rm -r "dist/${name}"
@@ -120,10 +118,37 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  try:
+    name: Try (${{ matrix.target }})
+    needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { os: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
+          - { os: macos-15, target: aarch64-apple-darwin }
+          - { os: macos-15-intel, target: x86_64-apple-darwin }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.target }}
+          path: dist
+      - run: tar -C dist --strip-components=1 -xzf dist/*.tar.gz
+      - run: python3 -I apps/keyway/tests/commands.py dist/keyway
+      - run: python3 -I apps/keyway/tests/picker.py dist/keyway
+      - run: python3 -I apps/keyway/tests/terminal.py dist/keyway
+
   publish:
     name: Publish
-    needs: [check-version, build]
-    if: ${{ !cancelled() && needs.check-version.outputs.needed == 'true' && needs.build.result == 'success' }}
+    needs: [check-version, try]
+    if: ${{ !cancelled() && needs.check-version.outputs.needed == 'true' && needs.try.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -138,16 +163,16 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: Check Cargo.toml matches package.json
+      - name: Check version.blood matches package.json
         run: |
           set -eu
-          cargo="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"
-          test "${cargo}" = "${VERSION}" || { echo "package.json says ${VERSION} but Cargo.toml says ${cargo}; run bun scripts/sync-version.ts" >&2; exit 1; }
+          grep -qxF "pub const VERSION: str = \"${VERSION}\"" apps/keyway/src/version.blood \
+            || { echo "apps/keyway/src/version.blood does not say ${VERSION}; run bun scripts/sync-version.ts" >&2; exit 1; }
       - name: Release notes from the changelog
         run: |
           set -eu
-          awk -v v="$VERSION" '/^## /{h=$2; gsub(/[][]/, "", h); f=(h==v); next} /^\[[^]]+\]: /{next} f' crates/keyway/CHANGELOG.md > notes.md
-          grep -q . notes.md || { echo "crates/keyway/CHANGELOG.md has no section for ${VERSION}" >&2; exit 1; }
+          awk -v v="$VERSION" '/^## /{h=$2; gsub(/[][]/, "", h); f=(h==v); next} /^\[[^]]+\]: /{next} f' apps/keyway/CHANGELOG.md > notes.md
+          grep -q . notes.md || { echo "apps/keyway/CHANGELOG.md has no section for ${VERSION}" >&2; exit 1; }
       # The release creates the tag on this commit. A tag pushed with GITHUB_TOKEN starts no
       # workflow run, so a tag cannot trigger the release the way a hand-pushed tag used to.
       - run: gh release create "v${VERSION}" --target "${GITHUB_SHA}" --title "keyway v${VERSION}" --notes-file notes.md dist/*

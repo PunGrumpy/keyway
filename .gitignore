@@ -1,9 +1,7 @@
-target/
 .DS_Store
 *.log
-rustc-ice-*.txt
-*.snap.new
-*.pending-snap
+dist/
+__pycache__/
 node_modules/
 .turbo/
 .next/

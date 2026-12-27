@@ -1,0 +1,15 @@
+=== a script with no #!
+$ keyway db
+exit 7
+out| <home>/bin/ssh -- db
+$ keyway inspect db
+exit 2
+err| Error: cannot run ssh -G: Exec format error (os error 8)
+$ keyway doctor
+exit 2
+out| [doctor] ok=2 warn=1 fail=1
+out| [doctor] config=<home>/.ssh/config
+out| [ok] config: read <home>/.ssh/config
+out| [ok] hosts: 1 host, 0 with an ENV label, 0 with a WHAT comment
+out| [fail] ssh: ssh -V failed: Exec format error (os error 8)
+out| [warn] terminal: TERM=xterm-256color, colour off (stdout is not a terminal); the picker needs an interactive terminal; `keyway <query>` still connects when one host matches

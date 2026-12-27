@@ -126,7 +126,7 @@ target() {
     Linux/x86_64 | Linux/amd64) echo x86_64-unknown-linux-musl ;;
     *)
       fail "no keyway release for ${os} ${arch}" \
-        "build it with cargo: cargo install --locked --git https://github.com/${REPO} keyway"
+        "on Linux and macOS, build it yourself: https://github.com/${REPO}/blob/main/CONTRIBUTING.md#building-keyway"
       ;;
   esac
 }

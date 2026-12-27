@@ -1,0 +1,125 @@
+/// No test runs a real ssh.
+namespace keyway.ssh
+
+/// Long enough for a script to start on a busy machine.
+const ROOM: u64 = 5 * SECOND
+
+priv fn script(body: str) -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let path = "${std.test.TempDir.new()?.keep()}/ssh"
+    let file = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o700)?
+    let written = try std.sys.Fs.write_all(file, "#!/bin/sh\n$body\n")
+    std.sys.Fs.close(move file)?
+    written?
+    path
+}
+
+priv fn why(program: str, timeout: u64) -> str needs { std.sys.Clock, std.sys.Process } {
+    try { "${resolve_with(program, "web-1", timeout)?.lines.len()} lines" } catch {
+        ResolveError.Spawn(why) => ResolveError.Spawn(why).message(),
+        ResolveError.Timeout => "timeout",
+        ResolveError.Ssh { code, stderr } => ResolveError.Ssh { code, stderr }.message(),
+    }
+}
+
+priv fn version_of(program: str, timeout: u64) -> str needs { std.sys.Clock, std.sys.Process } {
+    try { version_with(program, timeout)? } catch { VersionError { why, .. } => "failed: $why" }
+}
+
+test "a preview keeps five keys in ssh's order, safe to print" {
+    let text = "host db\nuser ubuntu\nhostname 192.0.2.9\nport 12345\r\nhostnamex a\nport\nremotecommand echo \u{1b}[31mhi\u{7}\nproxyjump a, b"
+    assert Preview.parse(text).lines == [
+        ("user", "ubuntu"), ("hostname", "192.0.2.9"), ("port", "12345"),
+        ("remotecommand", "echo  [31mhi "), ("proxyjump", "a, b"),
+    ]
+    assert Preview.parse("").lines.is_empty()
+}
+
+test "a route is picked by key, and needs a hostname" {
+    let route = Preview.parse("proxyjump b\nport 2222\nremotecommand sudo -i\nhostname 10.0.0.5\nuser ops\n").route()
+    assert route is .Some(all) && all.target() == "ops@10.0.0.5:2222" && all.via == .Some("b") && all.runs == .Some("sudo -i")
+    assert Preview.parse("user ubuntu\nport 22\n").route() is .None
+    assert Preview.parse("user \nhostname a\nproxyjump  \n").route() is .Some(bare)
+        && bare.target() == "a" && bare.via is .None
+}
+
+test "a headline is the first line ssh said, and may name a config line" {
+    let cases: Vec<(str, str, bool)> = [
+        ("/h/config: line 12: Bad configuration option: foo\n/h/config: terminating",
+            "ssh -G failed: /h/config: line 12: Bad configuration option: foo", true),
+        ("/etc/ssh_config line 3: Unsupported", "ssh -G failed: /etc/ssh_config line 3: Unsupported", true),
+        ("\n  \n  second  \nthird", "ssh -G failed: second", false),
+        ("command line: bad \u{1b}[31m\u{7}\tx", "ssh -G failed: command line: bad  [31m  x", false),
+        ("", "ssh -G exited with 255", false),
+    ]
+    for (stderr, headline, named) in cases {
+        let error = ResolveError.Ssh { code: .Some(255), stderr: stderr.clone() }
+        assert error.headline() == headline && error.names_a_line() == named
+    }
+    assert ResolveError.Ssh { code: .None, stderr: "" }.headline() == "ssh -G was killed by a signal"
+    assert ResolveError.Timeout.headline() == "ssh -G gave no answer within 2 s"
+    assert ResolveError.Timeout.is_transient() && !ResolveError.Timeout.names_a_line()
+}
+
+test "the wait for ssh to exit grows with its run time" {
+    for (ran, want) in [(0u64, 1_000_000u64), (8_000_000, 1_000_000), (10_000_000, 1_250_000),
+        (64_000_000, 8_000_000), (2_000_000_000, 8_000_000)] {
+        assert poll_pause(ran) == want
+    }
+}
+
+test "ssh is asked with a double dash, and its answer or its complaint comes back" {
+    provide { std.sys.Clock.Live, std.sys.Env.Snapshot, std.sys.SystemFs, std.sys.SystemProcess } {
+        let ok = script("echo user \"$$1$$2$$3\"; echo hostname h")?
+        assert resolve_with(ok, "web-1", ROOM)?.lines == [("user", "-G--web-1"), ("hostname", "h")]
+        let bad = script("echo 'Pseudo-terminal will not be allocated because' >&2; printf ' a\\tb \\n\\nc\\n' >&2; exit 255")?
+        assert why(bad, ROOM) == "a b\nc"
+        assert why(script("exit 7")?, ROOM) == "ssh -G exited with 7"
+        assert why(script("kill -9 $$$$")?, ROOM) == "ssh -G was killed by a signal"
+        assert why("/nonexistent/ssh", ROOM) == "cannot run ssh -G: No such file or directory (os error 2)"
+    }
+}
+
+test "a version is the first line that is not blank, stderr first" {
+    provide { std.sys.Clock.Live, std.sys.Env.Snapshot, std.sys.SystemFs, std.sys.SystemProcess } {
+        assert version_of(script("echo out; printf '\\n  OpenSSH_9.6p1  \\nx\\n' >&2; [ \"$$1\" = -V ]")?, ROOM) == "OpenSSH_9.6p1"
+        assert version_of(script("echo out")?, ROOM) == "out"
+        assert version_of(script("exit 0")?, ROOM) == "failed: printed nothing"
+        assert version_of(script("echo x; exit 255")?, ROOM) == "failed: exited with 255"
+        assert version_of(script("exec sleep 30")?, SECOND / 10) == "failed: no answer within 2 s"
+        let missing = try version_with("/nonexistent/ssh", ROOM)
+        assert missing is .Err(e) && e.missing
+    }
+}
+
+/// A killed grandchild is reaped by init, so it can take a moment to disappear.
+priv fn is_alive(pid: str) -> bool needs { std.sys.Clock, std.sys.Process } {
+    for _i in 0..50u64 {
+        if (try std.sys.Process.kill(std.num.parse_u64(pid) ?? 0, 0)) is .Err(_) { return false }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+    true
+}
+
+test "a hung ssh and what it started are killed at the deadline" {
+    provide { std.sys.Clock.Live, std.sys.Env.Snapshot, std.sys.SystemFs, std.sys.SystemProcess } {
+        let hung = script("sleep 30 & echo $$! > \"$$0.pid\"; wait")?
+        assert why(hung, SECOND) == "timeout"
+        assert !is_alive(keyway.text.trim(std.sys.Fs.read_text("$hung.pid")?).to_owned())
+    }
+}
+
+test "what ssh leaves behind does not take its answer away, and is killed" {
+    provide { std.sys.Clock.Live, std.sys.Env.Snapshot, std.sys.SystemFs, std.sys.SystemProcess } {
+        let orphan = script("sleep 30 & echo $$! > \"$$0.pid\"; echo hostname h")?
+        assert why(orphan, SECOND) == "1 lines"
+        assert !is_alive(keyway.text.trim(std.sys.Fs.read_text("$orphan.pid")?).to_owned())
+    }
+}
+
+test "an ssh that never stops printing is cut off, on either pipe" {
+    provide { std.sys.Clock.Live, std.sys.Env.Snapshot, std.sys.SystemFs, std.sys.SystemProcess } {
+        assert why(script("exec yes hostname h")?, 4 * ROOM) == "ssh -G was killed by a signal"
+        let loud = run(script("exec yes 0123456789 >&2")?, [], 4 * ROOM)?
+        assert loud.stderr.len() == OUTPUT_MAX && loud.stdout.is_empty()
+    }
+}

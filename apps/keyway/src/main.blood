@@ -1,0 +1,62 @@
+/// `kw` is this binary under a second name, and says `keyway` too.
+namespace keyway
+
+/// The arguments as a person can be shown them, which is also how they are matched.
+priv fn arguments() -> Vec<str> needs { std.sys.Env } {
+    let out: Vec<str> = []
+    for arg in std.os.args_bytes() { out.push(keyway.text.printable(std.text.from_utf8_lossy(arg))) }
+    out
+}
+
+pub fn run(args: Args, output: Output) -> u8
+needs { std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Tty, keyway.home.Accounts, keyway.ssh.Exec, keyway.tui.Chooser }
+fails { Failure } {
+    let command = match args.command {
+        .Ok(command) => command.clone(),
+        .Err(failure) => fail failure.clone(),
+    }
+    let typed = args.typed.clone()
+    let home = keyway.home.dir()
+    match command {
+        .Help(topic) => {
+            let spec = keyway.spec.command(topic ?? "")
+            print(output, keyway.help.render(spec, output.columns(), output.stdout))?
+        }
+        .Version => print(output, "keyway $VERSION\n")?,
+        .Doctor(json) => doctor(home, output, json, args.non_interactive, typed ?? "doctor")?,
+        .List { query, format, recent } => list(found(home)?, output, query, format, recent, typed)?,
+        .Inspect { query, json } => inspect(found(home)?, output, query, json, typed ?? "inspect")?,
+        .Pick { query, landing } => pick(found(home)?, output, query, landing, args.non_interactive)?,
+    }
+}
+
+priv fn found(home: Option<str>) -> str fails { Failure } {
+    match home {
+        .Some(home) => home.clone(),
+        .None => fail Failure {
+            reason: "config_error",
+            message: "cannot find the home directory",
+            fix: .Some("set `HOME` to your home directory."),
+        },
+    }
+}
+
+priv fn print(output: Output, text: str) -> u8 needs { std.sys.Stdio } fails { Failure } {
+    try { output.result(text)? } catch {
+        std.sys.IoError { kind, .. } => fail not_written("to stdout", kind),
+    }
+    0
+}
+
+pub fn main() -> u8
+needs { std.os.Libc, std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio, std.sys.Tty, std.sys.ProcSys } {
+    let args = parse(arguments())
+    let output = Output.of(args.no_color, args.json)
+    try { provide { keyway.home.Accounts, keyway.ssh.Live, keyway.tui.Live } { run(args, output)? } } catch {
+        Failure { exit, reason, message, fix, docs, warnings, candidates } => {
+            let failure = Failure { exit, reason, message, fix, docs, warnings, candidates }
+            say(if args.json { "${failure.document()}\n" } else { failure.text(output.stderr) })
+            exit
+        }
+    }
+}

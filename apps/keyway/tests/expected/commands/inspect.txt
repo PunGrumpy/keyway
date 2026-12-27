@@ -1,0 +1,277 @@
+=== the host, what ssh says and the command
+$ keyway inspect stg-consul1   (inspect)
+exit 0
+out|   General
+out|
+out|     host   stg-consul1
+out|     env    STAGING
+out|     what   consul server 1
+out|     names  stg-consul1, consul1.stg
+out|
+out|   Resolved
+out|
+out|     user       ubuntu
+out|     hostname   192.0.2.11
+out|     port       22
+out|     proxyjump  stg-bastion
+out|
+out|   Command
+out|
+out|     ssh -- stg-consul1
+$ keyway inspect stg-consul1 --json   (inspect)
+exit 0
+out| {
+out|   "host": "stg-consul1",
+out|   "env": "STAGING",
+out|   "what": "consul server 1",
+out|   "names": [
+out|     "stg-consul1",
+out|     "consul1.stg"
+out|   ],
+out|   "resolved": {
+out|     "user": "ubuntu",
+out|     "hostname": "192.0.2.11",
+out|     "port": "22",
+out|     "proxyjump": "stg-bastion"
+out|   },
+out|   "command": [
+out|     "ssh",
+out|     "--",
+out|     "stg-consul1"
+out|   ],
+out|   "warnings": []
+out| }
+
+=== a query and an alias
+keyway inspect consul1.stg   (inspect)   exit 0   out|   General
+keyway inspect consul 1   (inspect)   exit 0   out|   General
+keyway inspect list --json   (inspect)   exit 0   out| {"host": "list", "env": "", "what": "the host that is also a command", "names": ["list"], "resolved": {"user": "ubuntu", "hostname": "192.0.2.11", "port": "22", "proxyjump": "stg-bastion"}, "command": ["ssh", "--", "list"], "warnings": []}
+
+=== several matches
+$ keyway inspect consul   (inspect)
+exit 2
+err| Error: 2 hosts match "consul"; inspect needs exactly one
+err| Fix: name one of stg-consul1, stg-consul2, or list them with `keyway ls consul`.
+
+=== no match, and a typo in the command word
+$ keyway inspect zzz   (inspect)
+exit 1
+err| Error: no host matches "zzz"
+err| Fix: list every host with `keyway ls`.
+$ keyway inspekt stg-consul1 zzz   (inspect)
+exit 1
+err| Error: no host matches "inspekt stg-consul1 zzz"
+err| Fix: did you mean `keyway inspect stg-consul1 zzz`?
+
+=== ssh -G fails
+$ keyway inspect stg-broken   (inspect)
+exit 2
+err| Error: /home/me/.ssh/config.d/10-staging.conf line 6: Bad configuration option: bogus
+err| /home/me/.ssh/config: terminating, 1 bad configuration options
+err| Fix: correct the line ssh names, then run `keyway doctor`.
+
+=== ssh -G gives no answer
+$ keyway inspect stg-slow   (slow)
+exit 2
+err| Error: ssh -G gave no answer within 2 s
+err| Fix: retry once; if it stays slow, time `ssh -G -- <host>` yourself: a `Match exec` or `ProxyCommand` in the config is probably waiting on something.
+
+=== no ssh
+$ PATH=/nonexistent-path keyway inspect stg-consul1   (inspect)
+exit 2
+err| Error: cannot run ssh -G: No such file or directory (os error 2)
+err| Fix: install OpenSSH, or put `ssh` on your PATH.
+
+=== a warning goes into the document
+$ keyway inspect solo --json   (cycle)
+exit 0
+out| {
+out|   "host": "solo",
+out|   "env": "",
+out|   "what": "",
+out|   "names": [
+out|     "solo"
+out|   ],
+out|   "resolved": {
+out|     "user": "ubuntu",
+out|     "hostname": "192.0.2.11",
+out|     "port": "22",
+out|     "proxyjump": "stg-bastion"
+out|   },
+out|   "command": [
+out|     "ssh",
+out|     "--",
+out|     "solo"
+out|   ],
+out|   "warnings": [
+out|     {
+out|       "kind": "cycle",
+out|       "path": "<home>/.ssh/config",
+out|       "message": "<home>/.ssh/config: skipped, include cycle"
+out|     }
+out|   ]
+out| }
+$ keyway inspect solo   (cycle)
+exit 0
+out|   General
+out|
+out|     host   solo
+out|     names  solo
+out|
+out|   Resolved
+out|
+out|     user       ubuntu
+out|     hostname   192.0.2.11
+out|     port       22
+out|     proxyjump  stg-bastion
+out|
+out|   Command
+out|
+out|     ssh -- solo
+err| ! <home>/.ssh/config: skipped, include cycle
+
+=== a name the shell would misread
+$ keyway inspect -- 'we$b'   (shell)
+exit 0
+out|   General
+out|
+out|     host   we$b
+out|     names  we$b
+out|
+out|   Resolved
+out|
+out|     user       ubuntu
+out|     hostname   192.0.2.11
+out|     port       22
+out|     proxyjump  stg-bastion
+out|
+out|   Command
+out|
+out|     ssh -- 'we$b'
+err| ! Host we$b: OpenSSH 9.6 and later refuse a host name with $ in it; give it another name
+err| ! Host -dash: OpenSSH 9.6 and later refuse a host name that starts with -; give it another name
+$ keyway inspect -- -dash   (shell)
+exit 0
+out|   General
+out|
+out|     host   -dash
+out|     names  -dash
+out|
+out|   Resolved
+out|
+out|     user       ubuntu
+out|     hostname   192.0.2.11
+out|     port       22
+out|     proxyjump  stg-bastion
+out|
+out|   Command
+out|
+out|     ssh -- -dash
+err| ! Host we$b: OpenSSH 9.6 and later refuse a host name with $ in it; give it another name
+err| ! Host -dash: OpenSSH 9.6 and later refuse a host name that starts with -; give it another name
+$ keyway inspect --json -- 'we$b'   (shell)
+exit 0
+out| {
+out|   "host": "we$b",
+out|   "env": "",
+out|   "what": "",
+out|   "names": [
+out|     "we$b"
+out|   ],
+out|   "resolved": {
+out|     "user": "ubuntu",
+out|     "hostname": "192.0.2.11",
+out|     "port": "22",
+out|     "proxyjump": "stg-bastion"
+out|   },
+out|   "command": [
+out|     "ssh",
+out|     "--",
+out|     "we$b"
+out|   ],
+out|   "warnings": [
+out|     {
+out|       "kind": "bad_host",
+out|       "message": "Host we$b: OpenSSH 9.6 and later refuse a host name with $ in it; give it another name"
+out|     },
+out|     {
+out|       "kind": "bad_host",
+out|       "message": "Host -dash: OpenSSH 9.6 and later refuse a host name that starts with -; give it another name"
+out|     }
+out|   ]
+out| }
+
+=== a fix quotes the query
+$ keyway inspect ''"'"'stg' --non-interactive   (inspect)
+exit 2
+err| Error: 3 hosts match "'stg"; inspect needs exactly one
+err| Fix: name one of stg-broken, stg-consul1, stg-consul2, or list them with `keyway ls ''\''stg'`.
+
+=== a name that prefixes another
+$ keyway inspect web --json   (names)
+exit 0
+out| {
+out|   "host": "web",
+out|   "env": "",
+out|   "what": "",
+out|   "names": [
+out|     "web"
+out|   ],
+out|   "resolved": {
+out|     "user": "ubuntu",
+out|     "hostname": "192.0.2.11",
+out|     "port": "22",
+out|     "proxyjump": "stg-bastion"
+out|   },
+out|   "command": [
+out|     "ssh",
+out|     "--",
+out|     "web"
+out|   ],
+out|   "warnings": []
+out| }
+
+=== at a terminal
+$ keyway inspect stg-consul1   (inspect, terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m Resolved "stg-consul1" with ssh -G [<n>ms]
+tty|   \x1b[1mGeneral\x1b[22m
+tty|
+tty|     \x1b[2mhost\x1b[22m   stg-consul1
+tty|     \x1b[2menv\x1b[22m    STAGING
+tty|     \x1b[2mwhat\x1b[22m   consul server 1
+tty|     \x1b[2mnames\x1b[22m  stg-consul1, consul1.stg
+tty|
+tty|   \x1b[1mResolved\x1b[22m
+tty|
+tty|     \x1b[2muser\x1b[22m       ubuntu
+tty|     \x1b[2mhostname\x1b[22m   192.0.2.11
+tty|     \x1b[2mport\x1b[22m       22
+tty|     \x1b[2mproxyjump\x1b[22m  stg-bastion
+tty|
+tty|   \x1b[1mCommand\x1b[22m
+tty|
+tty|     ssh -- stg-consul1
+$ keyway inspect consul   (inspect, terminal 80 wide)
+exit 2
+tty| \x1b[1m\x1b[31mError:\x1b[39m\x1b[22m 2 hosts match "consul"; inspect needs exactly one
+tty| \x1b[1mFix:\x1b[22m name one of stg-consul1, stg-consul2, or list them with `\x1b[36mkeyway ls consul\x1b[39m`.
+$ keyway inspect stg-consul1   (inspect, terminal 80 wide, stdout is a pipe)
+exit 0
+out|   General
+out|
+out|     host   stg-consul1
+out|     env    STAGING
+out|     what   consul server 1
+out|     names  stg-consul1, consul1.stg
+out|
+out|   Resolved
+out|
+out|     user       ubuntu
+out|     hostname   192.0.2.11
+out|     port       22
+out|     proxyjump  stg-bastion
+out|
+out|   Command
+out|
+out|     ssh -- stg-consul1

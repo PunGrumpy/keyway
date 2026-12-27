@@ -1,0 +1,221 @@
+/// `ssh -G` for the selected host, one at a time and never waited for.
+///
+/// `Previews` is what is known of each host and what is still to ask, a plain value. `Worker` is the
+/// one `ssh -G` that runs, and moves on by a step whenever the picker's loop comes round, so there
+/// is no thread that could draw, fail or hold the terminal behind the picker's back.
+namespace keyway.preview
+
+pub enum Slot {
+    Waiting
+    Ready { preview: keyway.ssh.Preview }
+    Failed { error: keyway.ssh.ResolveError }
+}
+
+pub struct Previews {
+    slots: Map<str, Slot>,
+    /// Hosts to ask for, oldest first.
+    queue: Vec<str>,
+    waiting: u64,
+    shown: Option<str>,
+    news: bool,
+}
+
+pub fn Previews.new() -> Previews {
+    Previews { slots: Map.new(), queue: [], waiting: 0, shown: .None, news: false }
+}
+
+/// A host that gave no answer in time is asked again when the cursor comes back to it.
+pub fn Previews.fetch(mut previews: Previews, host: str) {
+    if previews.shown != .Some(host.clone()) {
+        if previews.slots.get_view_str(host) is .Some(.Failed(.Timeout)) {
+            let _ = previews.slots.remove(host)
+        }
+        previews.shown = .Some(host.clone())
+    }
+    if previews.slots.get_view_str(host) is .Some(_) { return }
+    previews.slots.insert(host.clone(), .Waiting)
+    previews.queue.push(host.clone())
+    previews.waiting += 1
+}
+
+pub fn Previews.slot(previews: Previews, host: str) -> Option<view Slot> { previews.slots.get_view_str(host) }
+
+pub fn Previews.busy(previews: Previews) -> bool { previews.waiting > 0 }
+
+pub fn Previews.changed(mut previews: Previews) -> bool {
+    let news = previews.news
+    previews.news = false
+    news
+}
+
+/// The host to ask for now: the newest. The ones before it are forgotten, to be asked for again
+/// when the cursor comes back.
+pub fn Previews.next(mut previews: Previews) -> Option<str> {
+    let newest = previews.queue.try_pop()
+    for host in previews.queue {
+        let _ = previews.slots.remove(host)
+        previews.waiting -= 1
+        previews.news = true
+    }
+    previews.queue = []
+    newest
+}
+
+pub fn Previews.answer(mut previews: Previews, host: str, move slot: Slot) {
+    previews.slots.insert(host.clone(), move slot)
+    previews.waiting -= 1
+    previews.news = true
+}
+
+/// How long a pipe may stay open after the group is killed, for a holder outside the group.
+const GRACE_NS: u64 = 100_000_000
+
+priv struct Pipe {
+    bytes: std.bytes.Bytes,
+    /// The other end is closed, or enough was read.
+    done: bool,
+}
+
+priv struct Job {
+    host: str,
+    child: std.sys.IoChild,
+    pid: u32,
+    out: Pipe,
+    err: Pipe,
+    exit: Option<std.sys.Exit>,
+    deadline: u64,
+    /// The group was killed because something kept a pipe open after ssh was gone.
+    killed: bool,
+}
+
+pub struct Worker {
+    program: str,
+    timeout: u64,
+    job: Option<Job>,
+}
+
+pub fn Worker.new() -> Worker { Worker.of("ssh", keyway.ssh.TIMEOUT) }
+
+pub fn Worker.of(program: str, timeout: u64) -> Worker { Worker { program: program.clone(), timeout, job: .None } }
+
+pub fn Worker.step(move worker: Worker, mut previews: Previews) -> Worker
+needs { std.sys.Clock, std.sys.Process, std.sys.ProcSys } {
+    let Worker { program, timeout, job } = move worker
+    let left: Option<Job> = match move job {
+        .Some(job) => settle(advance(move job), mut previews),
+        .None => .None,
+    }
+    loop (job: Option<Job> = move left) {
+        match move job {
+            .Some(job) => break Worker { program, timeout, job: .Some(move job) },
+            .None => match previews.next() {
+                .Some(host) => continue(settle(start(program, host, timeout), mut previews)),
+                .None => break Worker { program, timeout, job: .None },
+            },
+        }
+    }
+}
+
+priv fn settle(move progress: Progress, mut previews: Previews) -> Option<Job> {
+    match move progress {
+        .Running(job) => .Some(move job),
+        .Done { host, slot } => {
+            previews.answer(host, move slot)
+            .None
+        }
+    }
+}
+
+pub fn Worker.stop(move worker: Worker) needs { std.sys.Process } {
+    let Worker { job, .. } = move worker
+    if move job is .Some(job) {
+        let Job { child, .. } = move job
+        child.abort()
+    }
+}
+
+priv enum Progress {
+    Running { job: Job }
+    Done { host: str, slot: Slot }
+}
+
+priv fn start(program: str, host: str, timeout: u64) -> Progress needs { std.sys.Clock, std.sys.Process } {
+    let command = std.sys.command(program)
+    command.args = ["-G", "--", host.clone()]
+    let options = std.sys.SpawnOptions.piped()
+    options.stdin = .Null
+    let deadline = std.sys.Clock.now() + timeout
+    try {
+        let child = std.sys.spawn_io(command, options)?
+        .Running(Job {
+            host: host.clone(),
+            pid: child.pid(),
+            child: move child,
+            out: Pipe { bytes: std.bytes.Bytes.new(), done: false },
+            err: Pipe { bytes: std.bytes.Bytes.new(), done: false },
+            exit: .None,
+            deadline,
+            killed: false,
+        })
+    } catch {
+        std.sys.IoError { kind, .. } => .Done { host: host.clone(), slot: .Failed(.Spawn(kind)) },
+    }
+}
+
+priv fn advance(move job: Job) -> Progress needs { std.sys.Clock, std.sys.Process, std.sys.ProcSys } {
+    let late = std.sys.Clock.now() >= job.deadline
+    if job.exit is .None { job.exit = job.child.try_wait() ?? .Some(.Unknown) }
+    // After the exit is known, so that nothing said before it is missed.
+    drain(mut job)
+    let quiet = job.out.done && job.err.done
+    if job.exit is .Some(exit) && (quiet || (late && job.killed)) {
+        let Job { host, child, out, err, .. } = move job
+        child.abort()
+        return .Done { host, slot: settled(exit, move out.bytes, move err.bytes) }
+    }
+    if late {
+        if job.exit is .None {
+            let Job { host, child, .. } = move job
+            child.abort()
+            return .Done { host, slot: .Failed(.Timeout) }
+        }
+        let _ = std.sys.ProcSys.kill(-job.pid.to_i32(), std.sys.SIGKILL)
+        job.killed = true
+        job.deadline = std.sys.Clock.now() + GRACE_NS
+    }
+    .Running(move job)
+}
+
+/// Everything the pipes hold now. Past `keyway.ssh.OUTPUT_MAX` ssh gets the signal that a closed pipe would
+/// give it, so a program that never stops printing fills no memory.
+priv fn drain(mut job: Job) needs { std.sys.ProcSys } {
+    loop {
+        if job.out.done && job.err.done { break }
+        let got: u64 = 0
+        if !job.out.done {
+            let n: Option<u64> = try { .Some(job.child.read_stdout_within(mut job.out.bytes, 0)?) } catch {
+                std.sys.IoError { kind, .. } => if kind is .TimedOut { .None } else { .Some(0) },
+            }
+            if n is .Some(n) { if n == 0 { job.out.done = true } else { got += n } }
+        }
+        if !job.err.done {
+            let n: Option<u64> = try { .Some(job.child.read_stderr_within(mut job.err.bytes, 0)?) } catch {
+                std.sys.IoError { kind, .. } => if kind is .TimedOut { .None } else { .Some(0) },
+            }
+            if n is .Some(n) { if n == 0 { job.err.done = true } else { got += n } }
+        }
+        if job.out.bytes.len() >= keyway.ssh.OUTPUT_MAX || job.err.bytes.len() >= keyway.ssh.OUTPUT_MAX {
+            if job.exit is .None { let _ = std.sys.ProcSys.kill(job.pid.to_i32(), std.sys.SIGPIPE) }
+            job.out.done = true
+            job.err.done = true
+        }
+        if got == 0 { break }
+    }
+}
+
+priv fn settled(exit: std.sys.Exit, move out: std.bytes.Bytes, move err: std.bytes.Bytes) -> Slot {
+    match (try keyway.ssh.answer(exit, out.into_str_lossy(), err.into_str_lossy())) {
+        .Ok(preview) => .Ready(preview.clone()),
+        .Err(error) => .Failed(error.clone()),
+    }
+}

@@ -1,0 +1,300 @@
+/// Everything keyway asks of ssh: the connection, and what `ssh -G` and `ssh -V` say.
+namespace keyway.ssh
+
+const SECOND: u64 = 1_000_000_000
+const MILLISECOND: u64 = 1_000_000
+
+pub const TIMEOUT_SECONDS: u64 = 2
+pub const TIMEOUT: u64 = TIMEOUT_SECONDS * SECOND
+
+const POLL_MIN: u64 = MILLISECOND
+const POLL_MAX: u64 = 8 * MILLISECOND
+
+/// The most that is kept from one pipe. `ssh -G` prints a few KiB; a program that never stops
+/// printing fills no memory.
+pub const OUTPUT_MAX: u64 = 1_048_576
+
+const KEYS: [str; 5] = ["user", "hostname", "port", "remotecommand", "proxyjump"]
+
+/// What `ssh -G` prints on stderr on every call (`RequestTTY`), whatever the exit status.
+const TTY_NOTICE: str = "Pseudo-terminal will not be allocated"
+
+/// The first executable `ssh` in `PATH`, searched as `execvp` does: an empty entry is the current
+/// directory, and an unset `PATH` is `/usr/bin:/bin`.
+pub fn find() -> str needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let path = std.sys.Env.var("PATH") ?? "/usr/bin:/bin"
+    for dir in path.split(":") {
+        let candidate = keyway.path.join(if dir.is_empty() { "." } else { dir.clone() }, "ssh")
+        if (try std.sys.Fs.stat(candidate)) is .Ok(stat) && stat.kind == .File && stat.mode & 0o111 != 0 {
+            return candidate
+        }
+    }
+    fail std.sys.IoError { kind: .NotFound, path: "ssh" }
+}
+
+/// What `execve` says of a script with no `#!` line. `execvp` gives one to `/bin/sh`, and so does
+/// this: a wrapper around ssh can be one.
+const ENOEXEC: i32 = 8
+
+pub service Exec {
+    /// Returns only if the program could not be started.
+    fn replace(program: str, words: Vec<str>) -> std.sys.IoKind;
+}
+
+pub layer Live: Exec needs { std.sys.Env, std.sys.ProcSys } {
+    fn replace(program: str, words: Vec<str>) -> std.sys.IoKind {
+        match (try std.sys.exec_replace(program, words, std.sys.Env.snapshot())) {
+            .Ok(_) => .Invalid,
+            .Err(e) => {
+                if e.code == ENOEXEC {
+                    let script: Vec<str> = ["/bin/sh", program.clone()]
+                    script.append_cloned(words[1..words.len()].to_vec())
+                    let _ = try std.sys.exec_replace("/bin/sh", script, std.sys.Env.snapshot())
+                }
+                std.sys.io_of(e.code, program).kind
+            }
+        }
+    }
+}
+
+pub fn command(host: str) -> Vec<str> { ["ssh", "--", host.clone()] }
+
+/// In ssh's output order. A key ssh does not print is absent.
+@derive(Eq)
+pub struct Preview {
+    lines: Vec<(str, str)>,
+}
+
+/// Where a host goes, in the pieces of `user@hostname:port via jump runs cmd`.
+@derive(Eq)
+pub struct Route {
+    user: Option<str>,
+    hostname: str,
+    port: Option<str>,
+    via: Option<str>,
+    runs: Option<str>,
+}
+
+pub fn Route.target(route: Route) -> str {
+    let user = if route.user is .Some(user) { "$user@" } else { "" }
+    let port = if route.port is .Some(port) { ":$port" } else { "" }
+    "$user${route.hostname}$port"
+}
+
+pub fn Preview.parse(stdout: str) -> Preview {
+    let lines: Vec<(str, str)> = []
+    for line in stdout.lines() {
+        let space = line.find(" ") catch { NotFound { .. } => continue }
+        let key = line[0..space].clone()
+        if KEYS.any({ known => known == key }) {
+            lines.push((move key, keyway.text.printable(line[space + 1..line.len()])))
+        }
+    }
+    Preview { lines: move lines }
+}
+
+pub fn Preview.get(preview: Preview, key: str) -> Option<str> {
+    for (name, value) in preview.lines {
+        if name == key {
+            let text = keyway.text.trim(value).to_owned()
+            return if text.is_empty() { .None } else { .Some(move text) }
+        }
+    }
+    .None
+}
+
+pub fn Preview.route(preview: Preview) -> Option<Route> {
+    let .Some(hostname) = preview.get("hostname") else { return .None }
+    .Some(Route {
+        user: preview.get("user"),
+        hostname: move hostname,
+        port: preview.get("port"),
+        via: preview.get("proxyjump"),
+        runs: preview.get("remotecommand"),
+    })
+}
+
+@derive(Eq)
+pub enum ResolveError {
+    Spawn { kind: std.sys.IoKind }
+    Timeout
+    /// `ssh -G` failed, with no `code` if a signal killed it. `stderr` is what it said. One bad
+    /// option anywhere in the config fails every host this way.
+    Ssh { code: Option<u8>, stderr: str }
+}
+
+pub fn ResolveError.message(e: ResolveError) -> str {
+    match e {
+        .Spawn(kind) => "cannot run ssh -G: ${keyway.text.os_error(kind)}",
+        .Timeout => "ssh -G gave no answer within $TIMEOUT_SECONDS s",
+        .Ssh { code, stderr } => {
+            if !stderr.is_empty() { return stderr.clone() }
+            match code {
+                .Some(code) => "ssh -G exited with $code",
+                .None => "ssh -G was killed by a signal",
+            }
+        }
+    }
+}
+
+pub fn ResolveError.is_transient(e: ResolveError) -> bool { e is .Timeout }
+
+pub fn ResolveError.headline(e: ResolveError) -> str {
+    let text = e.message()
+    if e is .Ssh { stderr, .. } && first_line(stderr) is .Some(line) { text = "ssh -G failed: $line" }
+    let out = ""
+    for c in (first_line(text) ?? "").chars() {
+        out.push_scalar(if keyway.unicode.is_control(c) { ' ' } else { c })
+    }
+    out
+}
+
+/// Whether ssh said which config line it rejects, as in `<path>: line 12: Bad configuration
+/// option: foo`.
+pub fn ResolveError.names_a_line(e: ResolveError) -> bool {
+    let .Ssh { stderr, .. } = e else { return false }
+    let words = keyway.text.words(stderr)
+    for i in 1..words.len() {
+        if words[i - 1] != "line" { continue }
+        let end = words[i].len()
+        while end > 0 && words[i].byte(end - 1) == ':' { end -= 1 }
+        let from: u64 = if words[i].starts_with("+") { 1 } else { 0 }
+        if end > from && (std.num.parse_u64(words[i][from..end].clone()) ?? 4_294_967_296) < 4_294_967_296 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn first_line(text: str) -> Option<str> {
+    for line in text.lines() {
+        let said = keyway.text.trim(line).to_owned()
+        if !said.is_empty() { return .Some(move said) }
+    }
+    .None
+}
+
+pub fn resolve(host: str) -> Preview needs { std.sys.Clock, std.sys.Process } fails { ResolveError } {
+    resolve_with("ssh", host, TIMEOUT)?
+}
+
+priv fn resolve_with(program: str, host: str, timeout: u64) -> Preview
+needs { std.sys.Clock, std.sys.Process } fails { ResolveError } {
+    let finished = try { run(program, ["-G", "--", host.clone()], timeout)? } catch {
+        std.sys.IoError { kind, .. } => fail ResolveError.Spawn(kind),
+        TimedOut => fail ResolveError.Timeout,
+    }
+    answer(finished.exit, finished.stdout, finished.stderr)?
+}
+
+/// What an `ssh -G` that ended has said.
+pub fn answer(exit: std.sys.Exit, stdout: str, stderr: str) -> Preview fails { ResolveError } {
+    let code: Option<u8> = match exit {
+        .Code(0) => return Preview.parse(stdout),
+        .Code(code) => .Some(code),
+        _ => .None,
+    }
+    let said: Vec<str> = []
+    for line in stderr.lines() {
+        let text = keyway.text.trim(line).to_owned()
+        if !text.is_empty() && !text.starts_with(TTY_NOTICE) { said.push(keyway.text.printable(text)) }
+    }
+    fail ResolveError.Ssh { code, stderr: std.text.join(said, "\n") }
+}
+
+pub struct VersionError {
+    why: str,
+    missing: bool = false,
+}
+
+pub fn version() -> str needs { std.sys.Clock, std.sys.Process } fails { VersionError } {
+    version_with("ssh", TIMEOUT)?
+}
+
+priv fn version_with(program: str, timeout: u64) -> str
+needs { std.sys.Clock, std.sys.Process } fails { VersionError } {
+    let finished = try { run(program, ["-V"], timeout)? } catch {
+        std.sys.IoError { kind, .. } =>
+            fail VersionError { why: keyway.text.os_error(kind), missing: kind is .NotFound },
+        TimedOut => fail VersionError { why: "no answer within $TIMEOUT_SECONDS s" },
+    }
+    match finished.exit {
+        .Code(0) => {}
+        .Code(code) => fail VersionError { why: "exited with $code" },
+        _ => fail VersionError { why: "was killed by a signal" },
+    }
+    // OpenSSH prints its version on stderr; a wrapper that prints it on stdout is read too.
+    if first_line(finished.stderr) is .Some(line) { return line }
+    if first_line(finished.stdout) is .Some(line) { return line }
+    fail VersionError { why: "printed nothing" }
+}
+
+priv struct Finished {
+    exit: std.sys.Exit,
+    stdout: str,
+    stderr: str,
+}
+
+priv struct TimedOut {}
+
+priv struct Pipe {
+    bytes: std.bytes.Bytes,
+    open: bool = true,
+    full: bool = false,
+}
+
+priv fn run(program: str, args: Vec<str>, timeout: u64) -> Finished
+needs { std.sys.Clock, std.sys.Process } fails { std.sys.IoError, TimedOut } {
+    let started = std.sys.Clock.now()
+    let child = std.sys.spawn_io(std.sys.Command { args: args.clone(), ..std.sys.command(program) }, std.sys.SpawnOptions {
+        stdin: .Null, stdout: .Capture, stderr: .Capture, own_group: true, reset_sigpipe: true,
+    })?
+    let (out, err) = (Pipe { bytes: std.bytes.Bytes.new() }, Pipe { bytes: std.bytes.Bytes.new() })
+    let exit = try watch(mut child, mut out, mut err, started, timeout)
+    // This kills all that ssh left behind too.
+    child.abort()
+    let .Some(exit) = exit? else { fail TimedOut {} }
+    Finished { exit, stdout: std.text.from_utf8_lossy(out.bytes), stderr: std.text.from_utf8_lossy(err.bytes) }
+}
+
+/// Reads both pipes until the child is done, or until the deadline. A process that ssh left behind
+/// can hold a pipe open that long; ssh's own answer stands. `.None` is a child that still runs.
+priv fn watch(mut child: std.sys.IoChild, mut out: Pipe, mut err: Pipe, started: u64, timeout: u64)
+-> Option<std.sys.Exit> needs { std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
+    loop {
+        let ran = std.sys.Clock.now() - started
+        if ran >= timeout { return child.try_wait()? }
+        let left = timeout - ran
+        if !out.open && !err.open { return child.wait_within(left)? }
+        let pause = std.num.min(poll_pause(ran), left)
+        let flowing = out.open && err.open
+        if out.open {
+            let read = try child.read_stdout_within(mut out.bytes, pause)
+            keep(mut child, mut out, read)?
+        }
+        if err.open {
+            let read = try child.read_stderr_within(mut err.bytes, if flowing { 0 } else { pause })
+            keep(mut child, mut err, read)?
+        }
+    }
+}
+
+/// Settles what one read of a pipe came to. A child that prints more than is kept gets the signal it
+/// would get from a closed pipe, and what it still says is dropped.
+priv fn keep(mut child: std.sys.IoChild, mut pipe: Pipe, read: Result<u64, std.sys.IoError>)
+needs { std.sys.Process } fails { std.sys.IoError } {
+    match read {
+        .Ok(0) => pipe.open = false,
+        .Ok(_) => if pipe.bytes.len() > OUTPUT_MAX {
+            pipe.bytes.truncate(OUTPUT_MAX)
+            if !pipe.full { let _ = try std.sys.Process.kill(child.pid().to_u64(), std.sys.SIGPIPE) }
+            pipe.full = true
+        },
+        .Err(e) => if !(e.kind is .TimedOut) { fail e.clone() },
+    }
+}
+
+/// How long to wait before looking again whether ssh is done, after it has run for `ran`: an eighth
+/// of that. A typical `ssh -G` exits in about 10 ms and is seen within a millisecond; a hung one
+/// costs a few hundred wake-ups before the deadline.
+priv fn poll_pause(ran: u64) -> u64 { std.num.max(POLL_MIN, std.num.min(POLL_MAX, ran / 8)) }

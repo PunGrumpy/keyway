@@ -1,0 +1,11 @@
+=== a history that is a FIFO
+$ keyway db   (terminal 80 wide)
+exit 0
+tty| \x1b[38;5;245m>\x1b[39m ssh -- db
+tty| \x1b[33m!\x1b[39m cannot save recent hosts to <home>/.local/state/keyway/history: No such device or address (os error 6)
+tty| COOKED
+tty| ssh -- db
+$ keyway ls --recent
+exit 0
+out| \tdb\t
+out| \tweb\t

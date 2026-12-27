@@ -1,0 +1,351 @@
+/// The bytes a terminal sends, read as keys and pastes. A terminal sends its own replies the same
+/// way; those are no event at all.
+namespace keyway.tui
+
+pub enum Event {
+    Key { key: keyway.picker.Key }
+    Paste { text: str }
+    /// A key or a click that means nothing here.
+    Other
+}
+
+pub struct Decoder { held: std.bytes.Bytes }
+
+pub fn Decoder.new() -> Decoder { Decoder { held: std.bytes.Bytes.new() } }
+
+const ESC: u8 = 0x1b
+const PASTE_FROM: [u8; 6] = [0x1b, 0x5b, 0x32, 0x30, 0x30, 0x7e]
+const PASTE_TO: [u8; 6] = [0x1b, 0x5b, 0x32, 0x30, 0x31, 0x7e]
+
+priv enum Parsed {
+    Short
+    /// Not one that is known, or one that says nothing: its bytes are dropped.
+    Nothing
+    Got { event: Event }
+}
+
+/// Adds the events in `bytes` to `events`. `more` says that bytes are waiting behind these, so an
+/// escape at the end may still be the start of a sequence and not the key.
+pub fn Decoder.feed(mut decoder: Decoder, bytes: [u8], more: bool, mut events: Vec<Event>) {
+    for at in 0..bytes.len {
+        decoder.held.push_byte(bytes[at])
+        match move parse(decoder.held.view_of(), more || at + 1 < bytes.len) {
+            .Short => {}
+            .Nothing => decoder.held.clear(),
+            .Got(event) => {
+                decoder.held.clear()
+                events.push(move event)
+            }
+        }
+    }
+}
+
+/// `key` is `.None` for one that means nothing here.
+@derive(Copy)
+priv struct Press {
+    key: Option<keyway.picker.Key>,
+    shift: bool = false,
+    alt: bool = false,
+    ctrl: bool = false,
+    /// Not a repeat or a release.
+    down: bool = true,
+}
+
+priv fn press(key: keyway.picker.Key) -> Parsed { got(Press { key: .Some(key) }) }
+
+priv fn got(press: Press) -> Parsed {
+    let .Some(key) = press.key else { return .Got(.Other) }
+    if !press.down { return .Got(.Other) }
+    match key {
+        .Char(c) => if press.ctrl {
+            if c >= 0x80 { return .Got(.Other) }
+            .Got(.Key(.Ctrl((if c >= 'A' && c <= 'Z' { c + 32 } else { c }).to_u8())))
+        } else if press.alt {
+            .Got(.Other)
+        } else {
+            .Got(.Key(key))
+        },
+        _ => .Got(.Key(key)),
+    }
+}
+
+priv fn parse(held: [u8], more: bool) -> Parsed {
+    let first = held[0]
+    if first != ESC { return plain(held) }
+    if held.len == 1 { return if more { .Short } else { press(.Esc) } }
+    match held[1] {
+        '[' => csi(held),
+        'O' => if held.len == 2 { .Short } else { ss3(held[2]) },
+        ESC => press(.Esc),
+        _ => with_alt(plain(held[1..])),
+    }
+}
+
+priv fn with_alt(move parsed: Parsed) -> Parsed {
+    match move parsed {
+        .Got(.Key(.Char(_))) => .Got(.Other),
+        other => other,
+    }
+}
+
+priv fn plain(held: [u8]) -> Parsed {
+    let first = held[0]
+    match first {
+        '\r' => press(.Enter),
+        '\t' => .Got(.Other),
+        0x7f => press(.Backspace),
+        0 => press(.Ctrl(' ')),
+        _ if first <= 0x1a => press(.Ctrl(first - 1 + 'a')),
+        _ if first < 0x20 => press(.Ctrl(first - 0x1c + '4')),
+        _ => character(held),
+    }
+}
+
+priv fn character(held: [u8]) -> Parsed {
+    let first = held[0]
+    if first < 0x80 { return press(.Char(first.to_u32())) }
+    let len: u64 = if first >= 0xc0 && first < 0xe0 {
+        2
+    } else if first >= 0xe0 && first < 0xf0 {
+        3
+    } else if first >= 0xf0 && first < 0xf8 {
+        4
+    } else {
+        return .Nothing
+    }
+    for at in 1..held.len {
+        if held[at] & 0xc0 != 0x80 { return .Nothing }
+    }
+    if held.len < len { return .Short }
+    try { press(.Char(std.bytes.decode_utf8_at(held, 0)?.c)) } catch { std.Malformed { .. } => .Nothing }
+}
+
+priv fn ss3(last: u8) -> Parsed {
+    if last >= 'P' && last <= 'S' { return press(.F(last - 'P' + 1)) }
+    match last {
+        'A' => press(.Up),
+        'B' => press(.Down),
+        'C' => .Got(.Other),
+        'D' => .Got(.Other),
+        'H' => press(.Home),
+        'F' => press(.End),
+        _ => .Nothing,
+    }
+}
+
+priv fn csi(held: [u8]) -> Parsed {
+    if held.len == 2 { return .Short }
+    let last = held[held.len - 1]
+    match held[2] {
+        '[' => if held.len == 3 {
+            .Short
+        } else if last >= 'A' && last <= 'E' {
+            press(.F(last - 'A' + 1))
+        } else {
+            .Nothing
+        },
+        'A' => press(.Up),
+        'B' => press(.Down),
+        'H' => press(.Home),
+        'F' => press(.End),
+        'P' => press(.F(1)),
+        'Q' => press(.F(2)),
+        'S' => press(.F(4)),
+        // The other arrows, back tab, and the focus coming and going.
+        'C' => .Got(.Other),
+        'D' => .Got(.Other),
+        'Z' => .Got(.Other),
+        'I' => .Got(.Other),
+        'O' => .Got(.Other),
+        'M' => if held.len < 6 {
+            .Short
+        } else if held[3] >= 32 && is_mouse(held[3] - 32) {
+            .Got(.Other)
+        } else {
+            .Nothing
+        },
+        '<' => if last == 'M' || last == 'm' { mouse(held[3..held.len - 1], 0) } else { .Short },
+        // What the terminal answers when it is asked what it is.
+        '?' => if last == 'c' || (last == 'u' && held.len > 4) { .Nothing } else { .Short },
+        first if first >= '0' && first <= '9' => numbered(held, last),
+        _ => .Nothing,
+    }
+}
+
+/// `ESC [`, a number, and what follows up to a letter or `~`.
+priv fn numbered(held: [u8], last: u8) -> Parsed {
+    if held.len == 3 || last < 64 || last > 126 { return .Short }
+    if starts_with(held, PASTE_FROM) {
+        if held.len < 12 || !starts_with(held[held.len - 6..], PASTE_TO) { return .Short }
+        return .Got(.Paste(std.text.from_utf8_lossy(held[6..held.len - 6])))
+    }
+    let body = held[2..held.len - 1]
+    match last {
+        'M' => mouse(body, 32),
+        '~' => tilde(body),
+        'u' => kitty(body),
+        'R' => .Nothing,
+        _ => arrow(body, last),
+    }
+}
+
+priv fn starts_with(held: [u8], start: [u8]) -> bool {
+    if held.len < start.len { return false }
+    for at in 0..start.len {
+        if held[at] != start[at] { return false }
+    }
+    true
+}
+
+/// `button ; column ; row`, the button counted from `base`.
+priv fn mouse(body: [u8], base: u64) -> Parsed {
+    let .Some(button) = number(part(body, ';', 0), 255) else { return .Nothing }
+    let known = button >= base && is_mouse((button - base).to_u8())
+        && number(part(body, ';', 1), 65535) is .Some(_) && number(part(body, ';', 2), 65535) is .Some(_)
+    if known { .Got(.Other) } else { .Nothing }
+}
+
+priv fn is_mouse(code: u8) -> bool {
+    let button = (code & 3) | ((code & 0xc0) >> 4)
+    if code & 0x20 != 0 { button <= 5 } else { button <= 7 }
+}
+
+/// The modifiers and the kind of a press, from its second parameter.
+priv fn modified(body: [u8]) -> Option<Press> {
+    let second = part(body, ';', 1)
+    let .Some(mask) = number(part(second, ':', 0), 255) else { return .None }
+    let bits = mask.saturating_sub(1)
+    let kind = number(part(second, ':', 1), 255) ?? 1
+    .Some(Press {
+        key: .None,
+        shift: bits & 1 != 0,
+        alt: bits & 2 != 0,
+        ctrl: bits & 4 != 0,
+        down: kind != 2 && kind != 3,
+    })
+}
+
+priv fn tilde(body: [u8]) -> Parsed {
+    let .Some(code) = number(part(body, ';', 0), 255) else { return .Nothing }
+    let press = modified(body) ?? Press { key: .None }
+    let n = code.to_u8()
+    press.key = match code {
+        1 => .Some(.Home),
+        7 => .Some(.Home),
+        4 => .Some(.End),
+        8 => .Some(.End),
+        5 => .Some(.PageUp),
+        6 => .Some(.PageDown),
+        2 => .None,
+        3 => .None,
+        _ if code >= 11 && code <= 15 => .Some(.F(n - 10)),
+        _ if code >= 17 && code <= 21 => .Some(.F(n - 11)),
+        _ if code >= 23 && code <= 26 => .Some(.F(n - 12)),
+        _ if code >= 28 && code <= 29 => .Some(.F(n - 15)),
+        _ if code >= 31 && code <= 34 => .Some(.F(n - 17)),
+        _ => return .Nothing,
+    }
+    got(press)
+}
+
+/// `ESC [ 1 ; modifiers letter`, and rxvt's `ESC [ modifiers letter`. The modifiers change none of
+/// these keys, but a release is not a press.
+priv fn arrow(body: [u8], last: u8) -> Parsed {
+    let press = match modified(body) {
+        .Some(press) => press,
+        .None => {
+            let digit = body[body.len - 1]
+            if digit < '0' || digit > '9' { return .Nothing }
+            Press { key: .None }
+        }
+    }
+    press.key = match last {
+        'A' => .Some(.Up),
+        'B' => .Some(.Down),
+        'C' => .None,
+        'D' => .None,
+        'F' => .Some(.End),
+        'H' => .Some(.Home),
+        'P' => .Some(.F(1)),
+        'Q' => .Some(.F(2)),
+        'S' => .Some(.F(4)),
+        _ => return .Nothing,
+    }
+    got(press)
+}
+
+/// Kitty's `ESC [ code : shifted ; modifiers : kind u`.
+priv fn kitty(body: [u8]) -> Parsed {
+    let codes = part(body, ';', 0)
+    let .Some(code) = number(part(codes, ':', 0), 0xffff_ffff) else { return .Nothing }
+    let press = modified(body) ?? Press { key: .None }
+    if code >= 57399 && code <= 57427 {
+        press.key = keypad(code)
+    } else if code >= 57376 && code <= 57398 {
+        press.key = .Some(.F((code - 57376 + 13).to_u8()))
+    } else if (code >= 57358 && code <= 57363) || (code >= 57428 && code <= 57454) {
+        press.key = .None
+    } else if !is_scalar(code) {
+        return .Nothing
+    } else {
+        press.key = match code {
+            0x1b => .Some(.Esc),
+            '\r' => .Some(.Enter),
+            '\t' => .None,
+            0x7f => .Some(.Backspace),
+            _ => .Some(.Char(code.to_u32())),
+        }
+    }
+    if press.shift && number(part(codes, ':', 1), 0xffff_ffff) is .Some(shifted) && is_scalar(shifted) {
+        press.key = .Some(.Char(shifted.to_u32()))
+    }
+    got(press)
+}
+
+priv fn is_scalar(code: u64) -> bool { code < 0xd800 || (code > 0xdfff && code <= 0x10_ffff) }
+
+priv fn keypad(code: u64) -> Option<keyway.picker.Key> {
+    if code <= 57408 { return .Some(.Char((code - 57399).to_u32() + '0')) }
+    match code {
+        57409 => .Some(.Char('.')),
+        57410 => .Some(.Char('/')),
+        57411 => .Some(.Char('*')),
+        57412 => .Some(.Char('-')),
+        57413 => .Some(.Char('+')),
+        57414 => .Some(.Enter),
+        57415 => .Some(.Char('=')),
+        57416 => .Some(.Char(',')),
+        57419 => .Some(.Up),
+        57420 => .Some(.Down),
+        57421 => .Some(.PageUp),
+        57422 => .Some(.PageDown),
+        57423 => .Some(.Home),
+        57424 => .Some(.End),
+        _ => .None,
+    }
+}
+
+priv fn part(body: [u8], separator: u8, wanted: u64) -> [u8] {
+    let from: u64 = 0
+    let seen: u64 = 0
+    for at in 0..body.len {
+        if body[at] == separator {
+            if seen == wanted { return body[from..at] }
+            seen += 1
+            from = at + 1
+        }
+    }
+    if seen == wanted { body[from..] } else { body[body.len..] }
+}
+
+priv fn number(digits: [u8], most: u64) -> Option<u64> {
+    let from: u64 = if digits.len > 1 && digits[0] == '+' { 1 } else { 0 }
+    if digits.len == from { return .None }
+    let value: u64 = 0
+    for at in from..digits.len {
+        if digits[at] < '0' || digits[at] > '9' { return .None }
+        value = value * 10 + (digits[at] - '0').to_u64()
+        if value > most { return .None }
+    }
+    .Some(value)
+}

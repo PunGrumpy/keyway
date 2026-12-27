@@ -1,0 +1,600 @@
+/// The rule that keyway never connects to a host the person did not name exactly, or see on the
+/// screen and confirm: a pasted ssh command and a name with a typing slip.
+namespace keyway.fallback.tests
+
+const HOME: str = "/h"
+
+pub fn entries(config: str) -> Vec<keyway.config.Entry> {
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        try {
+            std.sys.Fs.make_dir_all("$HOME/.ssh")?
+            std.sys.Fs.write("$HOME/.ssh/config", std.bytes.of_str(config))?
+            keyway.config.load(HOME)?.entries.clone()
+        } catch {
+            std.sys.IoError { .. } => [],
+            keyway.config.LoadError { .. } => [],
+        }
+    }
+}
+
+/// One entry per `"host alias... # what"`; the aliases and the WHAT are optional.
+pub fn hosts(lines: Vec<str>) -> Vec<keyway.config.Entry> {
+    let config = ""
+    for line in lines {
+        let parts = line.split(" # ")
+        if parts.len() > 1 { config.push("# ${parts[1]}\n") }
+        config.push("Host ${parts[0]}\n\n")
+    }
+    let out = entries(config)
+    assert out.len() == lines.len()
+    out
+}
+
+pub fn used(uses: Vec<(str, u64)>) -> keyway.history.Recents {
+    let recents = keyway.history.Recents { now: 1_794_556_800, last: Map.new() }
+    let log = ""
+    for (name, ago) in uses { log.push("${1_794_556_800 - ago}\t$name\n") }
+    keyway.history.collect(mut recents, log)
+    recents
+}
+
+priv fn lenient(lines: Vec<str>, query: str) -> keyway.picker.Picker {
+    keyway.picker.Picker.with_fallbacks(hosts(lines), query, keyway.history.Recents.none())
+}
+
+pub fn names(picker: keyway.picker.Picker) -> str {
+    let out: Vec<str> = []
+    for item in picker.listing() { out.push(picker.entry(item).host.clone()) }
+    std.text.join(out, " ")
+}
+
+pub fn selected(picker: keyway.picker.Picker) -> str {
+    match picker.selected() {
+        .Some(item) => picker.entry(item).host.clone(),
+        .None => "",
+    }
+}
+
+pub fn type_text(mut picker: keyway.picker.Picker, text: str) {
+    for c in text.chars() { assert picker.handle(.Char(c)) is .None }
+}
+
+pub fn ends_on(mut picker: keyway.picker.Picker, key: keyway.picker.Key) -> str {
+    match picker.handle(key) {
+        .Some(.Pick(item)) => picker.entry(item).host.clone(),
+        .Some(.Cancel) => "(cancelled)",
+        .Some(.NoMatch) => "(no match)",
+        .None => "(nothing)",
+    }
+}
+
+pub fn settles(picker: keyway.picker.Picker) -> str {
+    match picker.resolve() {
+        .One(item) => "one ${picker.entry(item).host}",
+        .Loose(item) => "loose ${picker.entry(item).host}",
+        .NoMatch => "none",
+        .Many(count) => "many $count",
+    }
+}
+
+priv fn found(picker: keyway.picker.Picker) -> str {
+    let how = match picker.found_by() {
+        .Typed => "typed",
+        .Pasted(command) => "pasted ${without(command)}",
+        .Near(.None) => "near",
+        .Near(.Some(command)) => "near ${without(command)}",
+    }
+    "$how: ${names(picker)}"
+}
+
+priv fn without(command: keyway.pasted.SshCommand) -> str {
+    "${command.destination} without [${std.text.join(command.ignored, ", ")}]"
+}
+
+test "a fallback is tried only when nothing before it finds a host" {
+    let lines: Vec<str> = ["web", "web-2", "Web-9", "db-prod pg-primary", "^odd", "runbook # use ssh web first"]
+    for (query, want) in [
+        ("web", "typed: web web-2 Web-9 runbook"),
+        ("ssh web", "typed: runbook"),
+        ("ssh web-2", "pasted web-2 without []: web-2"),
+        ("ssh -p 22 db", "pasted db without [-p 22]: db-prod"),
+        ("ssh root@web-2", "pasted web-2 without [user root]: web-2"),
+        ("ssh ^odd uptime", "pasted ^odd without [command uptime]: ^odd"),
+        ("wbe-2", "near: web-2"),
+        ("wb-2", "near: web-2"),
+        ("web-22", "near: web-2"),
+        ("WEB-3", "typed: "),
+        ("web-3", "near: web-2 Web-9"),
+        ("pg-primry", "near: db-prod"),
+        ("root@wbe-2", "near: web-2"),
+        ("ssh -v wbe-2", "near wbe-2 without [-v]: web-2"),
+        ("xx-prod", "typed: "),
+        ("wx", "typed: "),
+        ("wbe", "near: web"),
+        ("!b", "typed: ^odd"),
+        ("^eb-2", "typed: "),
+        ("", "typed: web web-2 Web-9 db-prod ^odd runbook"),
+        ("ssh", "typed: runbook"),
+    ] {
+        std.test.assert_eq_str("query $query", found(lenient(lines, query)), want)
+    }
+}
+
+test "an excluded host is not offered as a near name" {
+    assert found(lenient(["web"], "!web")) == "typed: "
+}
+
+// Everything before an `@` was once taken for the user.
+test "a word before user@host still has to match" {
+    for (query, want) in [("prod root@web", ""), ("root@web", "web")] {
+        let picker = keyway.picker.Picker.new(hosts(["web", "db"]), query, keyway.history.Recents.none())
+        assert names(picker) == want
+        assert picker.found_by() is .Typed
+    }
+}
+
+test "a fallback settles only on a command that is a whole name" {
+    for (query, want) in [
+        ("ssh web", "one web"),
+        ("ssh pg", "one db-prod"),
+        ("ssh web -v", "many 2"),
+        ("ssh db", "many 1"),
+        ("wbe", "none"),
+        ("ssh wbe", "none"),
+    ] {
+        std.test.assert_eq_str(query, settles(lenient(["web", "web-2", "db-prod pg"], query)), want)
+    }
+}
+
+test "enter takes what a fallback found only once a frame showed it" {
+    for (query, host) in [("wbe", "web"), ("ssh -p 22 web", "web"), ("ssh db", "db-prod")] {
+        let picker = lenient(["web", "db-prod"], "")
+        picker.drawn()
+        type_text(mut picker, query)
+        assert ends_on(mut picker, .Enter) == "(nothing)"
+        assert picker.query() == query
+        picker.drawn()
+        assert ends_on(mut picker, .Enter) == host
+    }
+}
+
+test "a letter typed and deleted leaves what the frame showed" {
+    let picker = lenient(["web-1", "web-2"], "web-3")
+    picker.drawn()
+    type_text(mut picker, "z")
+    let _ = picker.handle(.Backspace)
+    assert ends_on(mut picker, .Enter) == "web-1"
+
+    let _ = picker.handle(.Down)
+    picker.drawn()
+    type_text(mut picker, "z")
+    let _ = picker.handle(.Backspace)
+    assert selected(picker) == "web-1"
+    // The screen has the cursor on web-2.
+    assert ends_on(mut picker, .Enter) == "(nothing)"
+}
+
+test "enter ahead of the frame takes no other row beside the one a command names" {
+    let picker = lenient(["web", "web-2"], "")
+    picker.paste("ssh web")
+    let _ = picker.handle(.Down)
+    assert ends_on(mut picker, .Enter) == "(nothing)"
+    picker.drawn()
+    assert ends_on(mut picker, .Enter) == "web-2"
+}
+
+test "enter takes a near name an arrow moved to only when the frame had a row for it" {
+    let cases: Vec<(u64, str)> = [(2, "web-2"), (1, "(nothing)"), (0, "(nothing)")]
+    for (room, host) in cases {
+        let picker = lenient(["web-1", "web-2"], "web-3")
+        picker.follow(room)
+        picker.drawn()
+        let _ = picker.handle(.Down)
+        std.test.assert_eq_str("$room rows", ends_on(mut picker, .Enter), host)
+        picker.follow(room)
+        picker.drawn()
+        assert ends_on(mut picker, .Enter) == "web-2"
+    }
+}
+
+test "enter ahead of the frame takes the host the query names" {
+    for query in ["web", "ssh web"] {
+        let picker = lenient(["web-2", "web"], "")
+        type_text(mut picker, query)
+        assert ends_on(mut picker, .Enter) == "web"
+    }
+}
+
+test "the host used last is the first near name" {
+    let picker = keyway.picker.Picker.with_fallbacks(hosts(["web-1", "web-2"]), "web-3", used([("web-2", 60)]))
+    assert found(picker) == "near: web-2 web-1"
+}
+
+test "a near name is not bold and a destination is" {
+    assert lenient(["web"], "wbe").view(1).rows[0].host.len() == 1
+    assert !lenient(["web"], "wbe").view(1).rows[0].host[0].matched
+    let runs = lenient(["web"], "ssh -v we").view(1).rows[0].host.clone()
+    assert runs.len() == 2 && runs[0].matched && runs[0].text == "we" && !runs[1].matched && runs[1].text == "b"
+}
+
+test "a suggested command stays beside near names" {
+    let picker = lenient(["lsa"], "lsx")
+    picker.suggest("keyway list")
+    let view = picker.view(5)
+    assert view.matched == 1 && view.suggestion == .Some("keyway list")
+}
+
+priv layer NoScreen: keyway.tui.Chooser {
+    fn pick(
+        _output: keyway.Output, mut _picker: keyway.picker.Picker, _surface: keyway.interaction.Surface,
+    ) -> keyway.picker.Outcome { .Cancel }
+}
+
+priv layer NoExec: keyway.ssh.Exec {
+    fn replace(_program: str, _words: Vec<str>) -> std.sys.IoKind { .Invalid }
+}
+
+priv struct Seen { status: u8, out: str, err: str }
+
+priv fn keyway_on(config: str, line: Vec<str>) -> Seen
+needs { keyway.home.Accounts, keyway.ssh.Exec, std.os.Libc, std.sys.Tty } fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture, std.sys.Clock.Test, NoScreen } {
+        std.sys.Env.Test.set("HOME", HOME)
+        std.sys.Env.Test.set("PATH", "/none")
+        std.sys.Fs.make_dir_all("$HOME/.ssh")?
+        std.sys.Fs.write("$HOME/.ssh/config", std.bytes.of_str(config))?
+        let args = keyway.parse(line)
+        let output = keyway.Output.of(args.no_color, args.json)
+        let status = try { keyway.run(args, output)? } catch {
+            keyway.Failure { exit, message, fix, .. } => {
+                std.sys.Stdio.write_err_bytes("$message\n${fix ?? ""}\n")?
+                exit
+            }
+        }
+        Seen { status, out: std.sys.Stdio.Capture.stdout_text()?, err: std.sys.Stdio.Capture.stderr_text()? }
+    }
+}
+
+const FLEET: str = "Host lab-a\nHost lab-b\nHost newstg-consul1\nHost newstg-consul2\n# Postgres\nHost db-prod pg-primary\n"
+/// No ssh is on this PATH, so a run that goes on to connect ends here.
+const CONNECTS: u8 = 127
+
+test "a pasted command that is only a host connects" {
+    provide { keyway.home.Accounts, std.os.Libc, std.sys.Tty.Live, NoExec } {
+        for (query, host) in [
+            ("ssh lab-a", "lab-a"), ("ssh -- lab-a", "lab-a"), ("ssh ssh://lab-a", "lab-a"), ("ssh pg-primary", "db-prod"),
+        ] {
+            assert keyway_on(FLEET, [query.clone()])?.status == CONNECTS
+            assert keyway_on(FLEET, ["--non-interactive", query.clone()])?.status == CONNECTS
+            assert keyway_on(FLEET, ["--print", query.clone()])?.out == "$host\n"
+        }
+    }
+}
+
+test "a pasted command with more in it never connects at once" {
+    provide { keyway.home.Accounts, std.os.Libc, std.sys.Tty.Live, NoExec } {
+        for (query, ignored) in [
+            ("ssh lab-a -p 22", "-p 22"),
+            ("ssh -p 22 deploy@lab-a", "-p 22, user deploy"),
+            ("ssh deploy@lab-a", "user deploy"),
+            ("ssh -J a,b lab-a uptime", "-J a,b, command uptime"),
+            ("ssh ssh://lab-a:2200", "port 2200"),
+            ("ssh -v lab-a", "-v"),
+        ] {
+            let flags: Vec<Vec<str>> = [[], ["--non-interactive"], ["--print"], ["--print", "--json"]]
+            for given in flags {
+                let line = given.clone()
+                line.push(query.clone())
+                let seen = keyway_on(FLEET, line)?
+                assert seen.status == 2 && seen.out == ""
+                assert seen.err.contains(" in the ssh command, keyway would ignore $ignored, and ")
+                assert seen.err.contains("`keyway lab-a`")
+            }
+        }
+    }
+}
+
+test "a pasted command that names no host exactly never connects at once" {
+    provide { keyway.home.Accounts, std.os.Libc, std.sys.Tty.Live, NoExec } {
+        // As typed, one loose match connects.
+        assert keyway_on(FLEET, ["postgres"])?.status == CONNECTS
+        let one = keyway_on(FLEET, ["ssh postgres"])?
+        assert one.status == 2 && one.out == ""
+        assert one.err == "1 host matches \"postgres\" in the ssh command, and the picker needs an interactive terminal\nconnect with `keyway db-prod`, or list candidates with `keyway ls postgres`.\n"
+        let several = keyway_on(FLEET, ["ssh -v lab"])?
+        assert several.status == 2 && several.out == ""
+        assert several.err == "2 hosts match \"lab\" in the ssh command, keyway would ignore -v, and the picker needs an interactive terminal\nnarrow the query to one host, or list them with `keyway ls lab`.\n"
+    }
+}
+
+test "a near name is never connected to without the picker" {
+    provide { keyway.home.Accounts, std.os.Libc, std.sys.Tty.Live, NoExec } {
+        for query in ["newstg-consl1", "newstg-consul9", "ssh newstg-consl1", "deploy@newstg-consl1"] {
+            let flags: Vec<Vec<str>> = [[], ["--non-interactive"], ["--print"], ["--print", "--json"]]
+            for given in flags {
+                let line = given.clone()
+                line.push(query.clone())
+                let seen = keyway_on(FLEET, line)?
+                assert seen.status == 1 && seen.out == ""
+                assert seen.err.starts_with("no host matches ") && seen.err.contains("`keyway newstg-consul1`")
+            }
+            let listed = keyway_on(FLEET, ["ls", query.clone()])?
+            assert listed.status == 1 && listed.out == ""
+        }
+    }
+}
+
+test "the error for a typo names the near hosts, five of them at most" {
+    provide { keyway.home.Accounts, std.os.Libc, std.sys.Tty.Live, NoExec } {
+        assert keyway_on(FLEET, ["newstg-consul9"])?.err.ends_with("\ndid you mean `keyway newstg-consul1` or `keyway newstg-consul2`?\n")
+        let many = ""
+        for n in 10..20 { many.push("Host host-$n\n") }
+        assert keyway_on(many, ["host-1x"])?.err.ends_with(
+            "\ndid you mean `keyway host-10`, `keyway host-11`, `keyway host-12`, `keyway host-13`, `keyway host-14` or one of 5 more near names?\n",
+        )
+    }
+}
+
+priv fn piece(mut t: std.Tape, from: Vec<str>) -> str { from[t.pick(from.len())].clone() }
+
+priv fn some_name(mut t: std.Tape) -> str {
+    let parts: Vec<str> = []
+    for _ in 0..1 + t.pick(3) {
+        parts.push(piece(mut t, ["web", "db", "prod", "stg", "a", "b", "1", "2", "10", "X", "né", "ssh"]))
+    }
+    std.text.join(parts, piece(mut t, ["-", ".", ""]))
+}
+
+priv fn slip(mut t: std.Tape, word: str) -> str {
+    let letters = keyway.text.scalars(word)
+    for _ in 0..1 + t.pick(5) / 4 {
+        let at = t.pick(std.num.max(letters.len(), 1))
+        let letter = keyway.text.scalars(piece(mut t, ["a", "e", "z", "1", "-"]))[0]
+        let kind = t.pick(4)
+        let out = letters[0..std.num.min(at, letters.len())].to_vec()
+        if kind == 0 || at >= letters.len() {
+            out.push(letter)
+            for i in at..letters.len() { out.push(letters[i]) }
+        } else if kind == 2 && at + 1 < letters.len() {
+            out.push(letters[at + 1])
+            out.push(letters[at])
+            for i in at + 2..letters.len() { out.push(letters[i]) }
+        } else {
+            if kind == 3 { out.push(letter) }
+            for i in at + 1..letters.len() { out.push(letters[i]) }
+        }
+        letters = move out
+    }
+    let out = ""
+    for c in letters { out.push_scalar(c) }
+    out
+}
+
+priv fn option(mut t: std.Tape) -> str {
+    piece(mut t, [
+        "-p 2222", "-p2222", "-tp 2222", "-l bob", "-J a,b", "-v", "-4", "-tt", "-AC", "-o ConnectTimeout=3",
+        "-oUser=eve", "-L 1:h:1", "-D 1080", "-i /nowhere", "-l -v", "-e none",
+    ])
+}
+
+priv fn some_command(mut t: std.Tape, host: str) -> str {
+    let words: Vec<str> = ["ssh"]
+    for _ in 0..t.pick(3) { words.push(option(mut t)) }
+    if t.pick(6) == 0 { words.push("--") }
+    words.push(match t.pick(6) {
+        0 => "bob@$host",
+        1 => "ssh://$host",
+        2 => "ssh://bob@$host:2222/",
+        _ => host.clone(),
+    })
+    for _ in 0..t.pick(3) { words.push(option(mut t)) }
+    for _ in 0..t.pick(3) { words.push(piece(mut t, ["uptime", "-v", "--", "ls", "-p"])) }
+    std.text.join(words, " ")
+}
+
+priv fn one_slip(typed: str, name: str) -> bool {
+    let a = keyway.text.scalars(typed)
+    let b = keyway.text.scalars(name)
+    if a.len() < 3 || a == b { return false }
+    let same: fn([u32], [u32]) -> bool = { x, y => x.eq(y) }
+    for at in 0..a.len() + 1 {
+        for with: u32 in b {
+            let added = a[0..at].to_vec()
+            added.push(with)
+            let changed = added.clone()
+            for i in at..a.len() { added.push(a[i]) }
+            for i in at + 1..a.len() { changed.push(a[i]) }
+            if same(added, b) || (at < a.len() && same(changed, b)) { return true }
+        }
+        if at < a.len() {
+            let fewer = a[0..at].to_vec()
+            for i in at + 1..a.len() { fewer.push(a[i]) }
+            if same(fewer, b) { return true }
+        }
+        if at + 1 < a.len() {
+            let swapped = a.clone()
+            swapped[at] = a[at + 1]
+            swapped[at + 1] = a[at]
+            if same(swapped, b) { return true }
+        }
+    }
+    false
+}
+
+/// The names made here have one capital letter with one lower case.
+priv fn lower(text: str) -> str { text.replace("X", "x") }
+
+test "a fallback never changes what matches and never settles on a guess" (_seed: u64, mut t: std.Tape) {
+    let lines: Vec<str> = []
+    for _ in 0..1 + t.pick(12) {
+        lines.push(if t.pick(4) == 0 { "${some_name(mut t)} ${some_name(mut t)}" } else { some_name(mut t) })
+    }
+    let config = ""
+    for line in lines { config.push("Host $line\n") }
+    let entries = entries(config)
+    for _ in 0..12 {
+        let name = lines[t.pick(lines.len())].split(" ")[0].clone()
+        let query = match t.pick(7) {
+            0 => some_name(mut t),
+            1 | 2 => slip(mut t, name),
+            3 => some_command(mut t, name),
+            4 => {
+                let slipped = slip(mut t, name)
+                some_command(mut t, slipped)
+            }
+            5 => "ssh $name",
+            _ => "${piece(mut t, ["!", "^", "'", "bob@", "db "])}$name",
+        }
+        check_query(entries, query)
+    }
+}
+
+priv fn check_query(entries: Vec<keyway.config.Entry>, query: str) needs { std.test.Asserts } {
+    let none = keyway.history.Recents.none()
+    let as_typed = keyway.picker.Picker.new(entries.clone(), query, none)
+    let picker = keyway.picker.Picker.with_fallbacks(entries.clone(), query, none)
+    let listed = names(picker)
+    assert as_typed.found_by() is .Typed
+
+    let typed = keyway.picker.Picker.with_fallbacks(entries.clone(), "", none)
+    type_text(mut typed, query)
+    std.test.assert_eq_str("typed and given: $query", found(typed), found(picker))
+
+    if !names(as_typed).is_empty() {
+        std.test.assert_eq(query, found(picker), found(as_typed))
+        std.test.assert_eq_str(query, settles(picker), settles(as_typed))
+    } else if !listed.is_empty() {
+        match picker.found_by() {
+            .Typed => std.test.fail_msg("$query lists $listed as typed"),
+            .Pasted(command) => match picker.resolve() {
+                .One(item) => {
+                    assert command.ignored.is_empty()
+                    assert picker.entry(item).names().contains(command.destination)
+                }
+                .Many(count) => assert count == picker.listing().len(),
+                _ => std.test.fail_msg("$query is ${settles(picker)}"),
+            },
+            .Near(command) => {
+                assert picker.resolve() is .NoMatch
+                let near = if command is .Some(command) { command.destination.clone() } else { query.clone() }
+                let want: Vec<str> = []
+                for entry in entries {
+                    if (entry.names().any { name =>
+                        one_slip(near, name) || (near == lower(near) && one_slip(near, lower(name)))
+                    }) { want.push(entry.host.clone()) }
+                }
+                std.test.assert_eq("near $near", listed, std.text.join(want, " "))
+            }
+        }
+    }
+
+    // Enter ahead of the frame connects only where `keyway <query>` would.
+    let guess = !(picker.found_by() is .Typed)
+    let on = selected(picker)
+    let ahead = ends_on(mut picker, .Enter)
+    if listed.is_empty() {
+        assert ahead == "(no match)"
+    } else if !guess || settles(picker).starts_with("one ") {
+        std.test.assert_eq(query, ahead, on)
+    } else {
+        std.test.assert_eq(query, ahead, "(nothing)")
+    }
+    if guess && ahead != "(nothing)" { std.test.assert_eq(query, "one $ahead", settles(picker)) }
+    picker.drawn()
+    std.test.assert_eq(query, ends_on(mut picker, .Enter), if on.is_empty() { "(no match)" } else { on })
+}
+
+test "a line is read as ssh reads it" {
+    for (line, want) in [
+        ("ssh web", "web | "),
+        ("  ssh   web ", "web | "),
+        ("ssh web -p 22", "web | -p 22"),
+        ("ssh -p 22 user@web", "web | -p 22, user user"),
+        ("ssh -J a,b web uptime", "web | -J a,b, command uptime"),
+        ("ssh -p22 web", "web | -p22"),
+        ("ssh -tp 22 web", "web | -tp 22"),
+        ("ssh -tt -A web", "web | -tt, -A"),
+        ("ssh -o p web", "web | -o p"),
+        ("ssh -l -v web", "web | -l -v"),
+        ("ssh web ls -la", "web | command ls -la"),
+        ("ssh web -v ls -p 1", "web | -v, command ls -p 1"),
+        ("ssh -- web", "web | "),
+        ("ssh -- web -p 22", "web | command -p 22"),
+        ("ssh web -- -p 22", "web | command -p 22"),
+        ("ssh a@b@web", "web | user a@b"),
+        ("ssh ssh://bob@web:2200/", "web | user bob, port 2200"),
+        ("ssh web:2200", "web:2200 | "),
+        ("ssh -o 'ProxyJump none' \"web\"", "web | -o ProxyJump none"),
+        ("ssh web \"echo \\\"a\\\" \\n\" 'b\"'", "web | command echo \"a\" \\n b\""),
+        ("ssh web 'echo hi", "web | command echo hi"),
+        ("ssh web ''", "web | command "),
+        ("ssh -p 22 \\ \\   web", "web | -p 22"),
+        ("ssh web -p", "web | -p"),
+        ("ssh -", "- | "),
+        ("ssh", "none"),
+        ("ssh -p 22", "none"),
+        ("ssh -p", "none"),
+        ("ssh -Z web", "none"),
+        ("ssh -é web", "none"),
+        ("ssh --verbose web", "none"),
+        ("ssh @web", "none"),
+        ("ssh user@", "none"),
+        ("ssh ''", "none"),
+        ("ssh ssh://web:x", "none"),
+        ("ssh ssh://web:0", "none"),
+        ("ssh ssh://web:65536", "none"),
+        ("ssh ssh://web/x", "none"),
+        ("sshd web", "none"),
+        ("web ssh", "none"),
+        ("", "none"),
+    ] {
+        let read = match keyway.pasted.SshCommand.read(line) {
+            .Some(command) => "${command.destination} | ${std.text.join(command.ignored, ", ")}",
+            .None => "none",
+        }
+        std.test.assert_eq_str(line, read, want)
+    }
+}
+
+const ABC: [u32; 3] = ['a', 'b', 'c']
+
+priv fn words(most: u64) -> Vec<Vec<u32>> {
+    let out: Vec<Vec<u32>> = [[]]
+    let from: u64 = 0
+    for _ in 0..most {
+        let to = out.len()
+        for at in from..to {
+            for c in ABC {
+                let longer = out[at].clone()
+                longer.push(c)
+                out.push(move longer)
+            }
+        }
+        from = to
+    }
+    out
+}
+
+test "a slip is exactly one edit, over every pair of short words" {
+    let all = words(4)
+    for typed in all {
+        for word in all {
+            let want = one_slip(text_of(typed), text_of(word))
+            assert keyway.typo.is_typo(typed, word) == want
+        }
+    }
+}
+
+priv fn text_of(letters: Vec<u32>) -> str {
+    let out = ""
+    for c in letters { out.push_scalar(c) }
+    out
+}
+
+test "a near name is read with Rust's case rules" {
+    assert text_of(keyway.typo.lowercase("WEB-İß\u{1c5}")) == "web-i\u{307}ß\u{1c6}"
+    let upper: Vec<u32> = ['A', 'Z', 'É', 0x3d2, 0x1d400, 0x1f130]
+    let other: Vec<u32> = ['a', '-', 'é', 'ก', 0x1c5, 0x1f88, 0xa7dd]
+    assert upper.all { c => keyway.typo.is_uppercase(c) }
+    assert !(other.any { c => keyway.typo.is_uppercase(c) })
+}

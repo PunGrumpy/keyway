@@ -1,0 +1,21 @@
+keyway
+2x3
+
+the same rows
+cursor 1,0
+
+> type "w"
+the same rows
+cursor 1,0
+
+> type "x"
+the same rows
+cursor 1,0
+
+> ctrl+u
+the same rows
+cursor 1,0
+
+> type "?"
+the same rows
+cursor 1,0

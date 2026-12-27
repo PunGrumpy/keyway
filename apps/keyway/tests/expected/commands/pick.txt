@@ -1,0 +1,193 @@
+=== one match becomes ssh
+$ keyway   (home)
+exit 0
+out| ssh -- only-host
+$ keyway --non-interactive   (home)
+exit 0
+out| ssh -- only-host
+$ TERM=dumb keyway   (home)
+exit 0
+out| ssh -- only-host
+
+=== several matches
+$ keyway   (ui)
+exit 2
+err| Error: 5 hosts to choose from, and the picker needs an interactive terminal
+err| Fix: narrow the query to one host, or list them with `keyway ls`.
+$ keyway consul   (ui)
+exit 2
+err| Error: 2 hosts match "consul", and the picker needs an interactive terminal
+err| Fix: narrow the query to one host, or list them with `keyway ls consul`.
+$ keyway --non-interactive   (ui)
+exit 2
+err| Error: 5 hosts to choose from, and --non-interactive never opens the picker
+err| Fix: narrow the query to one host, or list them with `keyway ls`.
+
+=== no match
+$ keyway zzz   (ui)
+exit 1
+err| Error: no host matches "zzz"
+err| Fix: list every host with `keyway ls`.
+$ keyway --non-interactive zzz   (ui)
+exit 1
+err| Error: no host matches "zzz"
+err| Fix: list every host with `keyway ls`.
+$ keyway lst zzz   (ui)
+exit 1
+err| Error: no host matches "lst zzz"
+err| Fix: did you mean `keyway list zzz`?
+
+=== an exact name
+keyway --non-interactive web   (names)   exit 0   out| ssh -- web
+keyway --non-interactive pg-primary   (names)   exit 0   out| ssh -- db-prod
+keyway --non-interactive bastion   (aliased)   exit 0   out| ssh -- bastion
+keyway --non-interactive bastion   (repeated)   exit 0   out| ssh -- bastion
+keyway shared   (repeated)   exit 2   err| Error: 2 hosts match "shared", and the picker needs an interactive terminal
+
+=== a loose match
+$ keyway postgres   (names)
+exit 0
+out| ssh -- db-prod
+$ keyway --non-interactive postgres   (names)
+exit 1
+err| Error: no host is named "postgres"; "db-prod" matches loosely
+err| Fix: connect with `keyway --non-interactive db-prod`, or list candidates with `keyway ls postgres`.
+
+=== a suggested command pastes
+$ keyway --non-interactive we   (shell)
+exit 1
+err| ! Host we$b: OpenSSH 9.6 and later refuse a host name with $ in it; give it another name
+err| ! Host -dash: OpenSSH 9.6 and later refuse a host name that starts with -; give it another name
+err| Error: no host is named "we"; "we$b" matches loosely
+err| Fix: connect with `keyway --non-interactive 'we$b'`, or list candidates with `keyway ls we`.
+$ keyway --non-interactive dash   (shell)
+exit 1
+err| ! Host we$b: OpenSSH 9.6 and later refuse a host name with $ in it; give it another name
+err| ! Host -dash: OpenSSH 9.6 and later refuse a host name that starts with -; give it another name
+err| Error: no host is named "dash"; "-dash" matches loosely
+err| Fix: connect with `keyway --non-interactive -- -dash`, or list candidates with `keyway ls dash`.
+$ keyway --non-interactive -- -dash   (shell)
+exit 0
+out| ssh -- -dash
+err| ! Host we$b: OpenSSH 9.6 and later refuse a host name with $ in it; give it another name
+err| ! Host -dash: OpenSSH 9.6 and later refuse a host name that starts with -; give it another name
+$ keyway --non-interactive docto   (named-doctor)
+exit 1
+err| Error: no host is named "docto"; "doctor" matches loosely
+err| Fix: connect with `keyway --non-interactive pick doctor`, or list candidates with `keyway ls docto`.
+$ keyway --non-interactive pick doctor   (named-doctor)
+exit 0
+out| ssh -- doctor
+
+=== no hosts
+$ keyway   (empty)
+exit 2
+err| Error: no hosts found in ~/.ssh/config or the files it Includes
+err| Fix: add `Host` lines; ENV and WHAT come from comments.
+err| Learn More: https://github.com/PunGrumpy/keyway/blob/main/docs/configuration.md#config-conventions
+
+=== no config
+$ HOME=/nonexistent-home keyway   (home)
+exit 2
+err| Error: cannot read /nonexistent-home/.ssh/config: No such file or directory (os error 2)
+err| Fix: create `~/.ssh/config` with a `Host` line.
+err| Learn More: https://github.com/PunGrumpy/keyway/blob/main/docs/configuration.md#config-conventions
+
+=== no ssh
+$ PATH=/nonexistent-path keyway   (home)
+exit 127
+err| Error: cannot run ssh: No such file or directory (os error 2)
+err| Fix: install OpenSSH, or put `ssh` on your PATH.
+
+=== a warning comes first and once
+$ keyway   (cycle)
+exit 0
+out| ssh -- solo
+err| ! <home>/.ssh/config: skipped, include cycle
+$ keyway   (warns)
+exit 2
+err| ! <home>/.ssh/config: skipped, include cycle
+err| Error: 2 hosts to choose from, and the picker needs an interactive terminal
+err| Fix: narrow the query to one host, or list them with `keyway ls`.
+$ keyway zzz   (warns)
+exit 1
+err| ! <home>/.ssh/config: skipped, include cycle
+err| Error: no host matches "zzz"
+err| Fix: list every host with `keyway ls`.
+$ keyway warm-a   (warns)
+exit 0
+out| ssh -- warm-a
+err| ! <home>/.ssh/config: skipped, include cycle
+$ keyway --non-interactive   (warns)
+exit 2
+err| ! <home>/.ssh/config: skipped, include cycle
+err| Error: 2 hosts to choose from, and --non-interactive never opens the picker
+err| Fix: narrow the query to one host, or list them with `keyway ls`.
+
+=== a host named like a command
+$ keyway pick list   (words)
+exit 0
+out| ssh -- list
+$ keyway -- list   (words)
+exit 0
+out| ssh -- list
+$ keyway web list   (words)
+exit 1
+err| Error: no host matches "web list"
+err| Fix: list every host with `keyway ls`.
+
+=== hosts with odd names
+$ keyway -- ls
+exit 0
+out| ssh -- ls
+err| ! Host -x: OpenSSH 9.6 and later refuse a host name that starts with -; give it another name
+err| ! Host db$: OpenSSH 9.6 and later refuse a host name with $ in it; give it another name
+$ keyway pick ls
+exit 0
+out| ssh -- ls
+err| ! Host -x: OpenSSH 9.6 and later refuse a host name that starts with -; give it another name
+err| ! Host db$: OpenSSH 9.6 and later refuse a host name with $ in it; give it another name
+$ keyway 'it'"'"'s'
+exit 1
+err| ! Host -x: OpenSSH 9.6 and later refuse a host name that starts with -; give it another name
+err| ! Host db$: OpenSSH 9.6 and later refuse a host name with $ in it; give it another name
+err| Error: no host matches "it's"
+err| Fix: did you mean `keyway its`?
+$ keyway --print -- -x
+exit 0
+out| -x
+err| ! Host -x: OpenSSH 9.6 and later refuse a host name that starts with -; give it another name
+err| ! Host db$: OpenSSH 9.6 and later refuse a host name with $ in it; give it another name
+$ keyway --print -- '^web'
+exit 0
+out| ^web
+err| ! Host -x: OpenSSH 9.6 and later refuse a host name that starts with -; give it another name
+err| ! Host db$: OpenSSH 9.6 and later refuse a host name with $ in it; give it another name
+$ keyway --print -- 'db$'
+exit 0
+out| db$
+err| ! Host -x: OpenSSH 9.6 and later refuse a host name that starts with -; give it another name
+err| ! Host db$: OpenSSH 9.6 and later refuse a host name with $ in it; give it another name
+$ keyway --print a b
+exit 0
+out| a.b
+err| ! Host -x: OpenSSH 9.6 and later refuse a host name that starts with -; give it another name
+err| ! Host db$: OpenSSH 9.6 and later refuse a host name with $ in it; give it another name
+
+=== control characters in the query
+$ keyway '\x1b]0;x\x07 zz' --non-interactive   (home)
+exit 1
+err| Error: no host matches " ]0;x  zz"
+err| Fix: list every host with `keyway ls`.
+
+=== a warning at a terminal
+$ keyway warm-a   (warns, terminal 80 wide)
+exit 0
+tty| \x1b[33m!\x1b[39m <home>/.ssh/config: skipped, include cycle
+tty| \x1b[38;5;245m>\x1b[39m ssh -- warm-a
+tty| COOKED
+tty| ssh -- warm-a
+file| .local: new, 0700 directory
+file| .local/state: new, 0700 directory
+file| .local/state/keyway: new, 0700 directory
+file| .local/state/keyway/history: new, 0600 "<now>\twarm-a\n"

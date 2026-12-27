@@ -1,0 +1,95 @@
+namespace keyway.tui
+
+priv fn named(key: keyway.picker.Key) -> str {
+    match key {
+        .Char(c) => "char ${std.text.from_scalar(c)}",
+        .Ctrl(c) => "ctrl+${std.text.from_scalar(c.to_u32())}",
+        .F(n) => "f$n",
+        .Enter => "enter",
+        .Esc => "esc",
+        .Backspace => "backspace",
+        .Up => "up",
+        .Down => "down",
+        .PageUp => "pgup",
+        .PageDown => "pgdn",
+        .Home => "home",
+        .End => "end",
+    }
+}
+
+priv fn said(events: Vec<Event>) -> str {
+    let out: Vec<str> = []
+    for event in events {
+        out.push(match event {
+            .Key(key) => named(key),
+            .Paste(text) => "paste <$text>",
+            .Other => "-",
+        })
+    }
+    std.text.join(out, ", ")
+}
+
+priv fn read(bytes: str) -> str {
+    let decoder = Decoder.new()
+    let events: Vec<Event> = []
+    decoder.feed(std.bytes.of_str(bytes).view_of(), false, mut events)
+    said(events)
+}
+
+test "every key the picker knows is read in each way a terminal sends it" {
+    let cases: Vec<(str, str)> = [
+        ("a?กA", "char a, char ?, char ก, char A"),
+        ("\r\n\u{7f}\u{8}", "enter, ctrl+j, backspace, ctrl+h"),
+        ("\u{3}\u{10}\u{15}\u{17}", "ctrl+c, ctrl+p, ctrl+u, ctrl+w"),
+        ("\u{1b}", "esc"),
+        ("\u{1b}\u{1b}", "esc"),
+        ("\u{1b}[A\u{1b}[B\u{1b}[H\u{1b}[F", "up, down, home, end"),
+        ("\u{1b}OA\u{1b}OB\u{1b}OH\u{1b}OF\u{1b}OP", "up, down, home, end, f1"),
+        ("\u{1b}[5~\u{1b}[6~\u{1b}[1~\u{1b}[4~\u{1b}[7~\u{1b}[8~", "pgup, pgdn, home, end, home, end"),
+        ("\u{1b}[11~\u{1b}[[A\u{1b}[P\u{1b}[1;1P\u{1b}[24~", "f1, f1, f1, f1, f12"),
+        ("\u{1b}[1;5A\u{1b}[1;2B", "up, down"),
+        ("\u{1b}[99;5u\u{1b}[13u\u{1b}[27u\u{1b}[97;1:3u\u{1b}[97;3u", "ctrl+c, enter, esc, -, -"),
+        // Arrows left and right, tab, alt with a letter and a click mean nothing.
+        ("\u{1b}[C\u{1b}[D\t\u{1b}x\u{1b}[<0;5;5M\u{1b}[M !!", "-, -, -, -, -, -"),
+        ("\u{1b}[I\u{1b}[O", "-, -"),
+    ]
+    for (bytes, want) in cases { std.test.assert_eq_str("keys", read(bytes), want) }
+}
+
+test "a paste is one text, with the keys in it left alone" {
+    std.test.assert_eq_str("paste", read("\u{1b}[200~web\r\n\u{1b}[A\u{3}\u{1b}[201~x"), "paste <web\r\n\u{1b}[A\u{3}>, char x")
+    std.test.assert_eq_str("empty", read("\u{1b}[200~\u{1b}[201~"), "paste <>")
+}
+
+test "what the terminal answers, and what is no sequence, is no key" {
+    std.test.assert_eq_str("one answer", read("\u{1b}[?62;ca"), "char a")
+    std.test.assert_eq_str("answers", read("\u{1b}[?62;c\u{1b}[?1u\u{1b}[5;5Ra"), "char a")
+    std.test.assert_eq_str("unknown", read("\u{1b}[99~a"), "char a")
+}
+
+test "an escape waits only while more bytes do" {
+    let decoder = Decoder.new()
+    let events: Vec<Event> = []
+    decoder.feed(std.bytes.of_str("\u{1b}").view_of(), true, mut events)
+    assert events.is_empty()
+    decoder.feed(std.bytes.of_str("[A").view_of(), false, mut events)
+    std.test.assert_eq_str("in two reads", said(events), "up")
+}
+
+test "the same bytes are the same keys however they are split" (_seed: u64, mut t: std.Tape) {
+    let parts = [
+        "a", "ก", "日", "\u{1b}[A", "\u{1b}OP", "\u{1b}[200~x\u{1b}[Ay\u{1b}[201~", "\u{1b}[5~", "\u{1b}[1;5B", "\r", "\u{1b}[<0;5;5M",
+    ]
+    let text = ""
+    for _ in 0..t.pick(12) { text.push(parts[t.pick(parts.len())]) }
+    let bytes = std.bytes.of_str(text)
+    let decoder = Decoder.new()
+    let events: Vec<Event> = []
+    let at: u64 = 0
+    while at < bytes.len() {
+        let end = std.num.min(at + 1 + t.pick(5), bytes.len())
+        decoder.feed(bytes.view_of()[at..end], end < bytes.len(), mut events)
+        at = end
+    }
+    std.test.assert_eq_str("split", said(events), read(text))
+}

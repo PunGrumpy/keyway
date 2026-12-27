@@ -1,0 +1,103 @@
+keyway
+80x24
+
+  1|  ╭──────────────────────────────────────────────────────────────────────────╮
+  2|  │  Search host, ENV or what                                      40 hosts  │
+  3|  │                                                                          │
+  4|  │  web-00  machine 0                                                       │
+  5|  │  web-01  machine 1                                                       │
+  6|  │  web-02  machine 2                                                       │
+  7|  │  web-03  machine 3                                                       │
+  8|  │  web-04  machine 4                                                       │
+  9|  │  web-05  machine 5                                                       │
+ 10|  │  web-06  machine 6                                                       │
+ 11|  │  web-07  machine 7                                                       │
+ 12|  │  web-08  machine 8                                                       │
+ 13|  │  web-09  machine 9                                                       │
+ 14|  │  web-10  machine 10                                                      │
+ 15|  │  web-11  machine 11                                                      │
+ 16|  │  web-12  machine 12                                                      │
+ 17|  │  web-13  machine 13                                                      │
+ 18|  │  web-14  machine 14                                                      │
+ 19|  │  web-15  machine 15                                                      │
+ 20|  ├──────────────────────────────────────────────────────────────────────────┤
+ 21|  │  192.0.2.7:2222                                     Keys ?    Connect ↵  │
+ 22|  ╰──────────────────────────────────────────────────────────────────────────╯
+  1: 2-77 245 dim
+  2: 2 245 dim, 4 on 236, 5-28 245 on 236, 29-66 on 236, 67-74 245 on 236, 75 on 236, 77 245 dim
+  3: 2 245 dim, 77 245 dim
+  4: 2 245 dim, 4-75 blue reverse, 77 245 dim
+  5-13: 2 245 dim, 13-21 245, 77 245 dim
+  14-19: 2 245 dim, 13-22 245, 77 245 dim
+  20: 2-77 245 dim
+  21: 2 245 dim, 5-18 245, 56-59 245, 60-62 250 on 236, 66-72 245, 73-75 250 on 236, 77 245 dim
+  22: 2-77 245 dim
+cursor 5,2
+
+> pgdn
+  4|  │  web-16  machine 16                                                      │
+  5|  │  web-17  machine 17                                                      │
+  6|  │  web-18  machine 18                                                      │
+  7|  │  web-19  machine 19                                                      │
+  8|  │  web-20  machine 20                                                      │
+  9|  │  web-21  machine 21                                                      │
+ 10|  │  web-22  machine 22                                                      │
+ 11|  │  web-23  machine 23                                                      │
+ 12|  │  web-24  machine 24                                                      │
+ 13|  │  web-25  machine 25                                                      │
+ 14|  │  web-26  machine 26                                                      │
+ 15|  │  web-27  machine 27                                                      │
+ 16|  │  web-28  machine 28                                                      │
+ 17|  │  web-29  machine 29                                                      │
+ 18|  │  web-30  machine 30                                                      │
+ 19|  │  web-31  machine 31                                                      │
+  4: 2 245 dim, 4-75 blue reverse, 77 245 dim
+  5-19: 2 245 dim, 13-22 245, 77 245 dim
+cursor 5,2
+
+> size 80x8
+  0|  Search host, ENV or what                                            40 hosts
+  2|  web-16  machine 16
+  3|  web-17  machine 17
+  4|  web-18  machine 18
+  5|  web-19  machine 19
+  6|  web-20  machine 20
+  7|  192.0.2.7:2222                               Keys ?    Quit esc    Connect ↵
+  0: 1 on 236, 2-25 245 on 236, 26-69 on 236, 70-77 245 on 236, 78 on 236
+  2: 1-78 blue reverse
+  3-6: 10-19 245
+  7: 2-15 245, 47-50 245, 51-53 250 on 236, 57-60 245, 61-65 250 on 236, 69-75 245, 76-78 250 on 236
+cursor 2,0
+
+> size 80x24
+  1|  ╭──────────────────────────────────────────────────────────────────────────╮
+  2|  │  Search host, ENV or what                                      40 hosts  │
+  3|  │                                                                          │
+  4|  │  web-16  machine 16                                                      │
+  5|  │  web-17  machine 17                                                      │
+  6|  │  web-18  machine 18                                                      │
+  7|  │  web-19  machine 19                                                      │
+  8|  │  web-20  machine 20                                                      │
+  9|  │  web-21  machine 21                                                      │
+ 10|  │  web-22  machine 22                                                      │
+ 11|  │  web-23  machine 23                                                      │
+ 12|  │  web-24  machine 24                                                      │
+ 13|  │  web-25  machine 25                                                      │
+ 14|  │  web-26  machine 26                                                      │
+ 15|  │  web-27  machine 27                                                      │
+ 16|  │  web-28  machine 28                                                      │
+ 17|  │  web-29  machine 29                                                      │
+ 18|  │  web-30  machine 30                                                      │
+ 19|  │  web-31  machine 31                                                      │
+ 20|  ├──────────────────────────────────────────────────────────────────────────┤
+ 21|  │  192.0.2.7:2222                                     Keys ?    Connect ↵  │
+ 22|  ╰──────────────────────────────────────────────────────────────────────────╯
+  1: 2-77 245 dim
+  2: 2 245 dim, 4 on 236, 5-28 245 on 236, 29-66 on 236, 67-74 245 on 236, 75 on 236, 77 245 dim
+  3: 2 245 dim, 77 245 dim
+  4: 2 245 dim, 4-75 blue reverse, 77 245 dim
+  5-19: 2 245 dim, 13-22 245, 77 245 dim
+  20: 2-77 245 dim
+  21: 2 245 dim, 5-18 245, 56-59 245, 60-62 250 on 236, 66-72 245, 73-75 250 on 236, 77 245 dim
+  22: 2-77 245 dim
+cursor 5,2

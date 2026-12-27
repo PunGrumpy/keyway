@@ -1,0 +1,11 @@
+keyway
+80x24
+
+exit code 2
+the shell's screen
+  0|Error: no hosts found in ~/.ssh/config or the files it Includes
+  1|Fix: add `Host` lines; ENV and WHAT come from comments.
+  2|Learn More: https://github.com/PunGrumpy/keyway/blob/main/docs/configuration.md#config-conventions
+  0: 0-5 red bold
+  1: 0-3 bold, 10-13 cyan
+  2: 0-10 bold

@@ -1,0 +1,173 @@
+/// What a person or a script sees, with the disk, the environment, the clock and both streams in
+/// memory.
+namespace keyway.tests
+
+const HOME: str = "/home/me"
+
+/// The in-memory disk keeps no file modes, so no test finds an `ssh` it could run.
+priv layer NoScreen: keyway.tui.Chooser {
+    fn pick(
+        _output: keyway.Output, mut _picker: keyway.picker.Picker, _surface: keyway.interaction.Surface,
+    ) -> keyway.picker.Outcome { .Cancel }
+}
+
+priv layer NoExec: keyway.ssh.Exec {
+    fn replace(_program: str, _words: Vec<str>) -> std.sys.IoKind { .Invalid }
+}
+
+priv struct Seen {
+    status: u8,
+    out: str,
+    err: str,
+}
+
+priv fn keyway_with(files: Vec<(str, str)>, line: Vec<str>) -> Seen
+needs { keyway.home.Accounts, keyway.ssh.Exec, std.os.Libc, std.sys.Tty } fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Process.Test, std.sys.Stdio.Capture, std.sys.Clock.Test, NoScreen } {
+        std.sys.Env.Test.set("HOME", HOME)
+        std.sys.Env.Test.set("PATH", "/none")
+        std.sys.Fs.make_dir_all("$HOME/.ssh/conf.d")?
+        for (path, text) in files { std.sys.Fs.write("$HOME/.ssh/$path", std.bytes.of_str(text))? }
+        let args = keyway.parse(line)
+        let output = keyway.Output.of(args.no_color, args.json)
+        let status = try { keyway.run(args, output)? } catch {
+            keyway.Failure { exit, reason, message, .. } => {
+                std.sys.Stdio.write_err_bytes("$reason: $message\n")?
+                exit
+            }
+        }
+        Seen {
+            status,
+            out: std.sys.Stdio.Capture.stdout_text()?,
+            err: std.sys.Stdio.Capture.stderr_text()?,
+        }
+    }
+}
+
+test "ls prints env, host and what, in ssh's read order" {
+    provide { keyway.home.Accounts, std.os.Libc, std.sys.Tty.Live, NoExec } {
+        let seen = keyway_with([
+            ("config", "Include conf.d/*\n\n# the jump box\nHost bastion\n"),
+            ("conf.d/20-prod.conf", "# PROD — live\n\nHost db1 db1.prod\n"),
+            ("conf.d/10-staging.conf", "Host web*\nHost web1 # tail\n"),
+        ], ["ls"])?
+        assert seen.status == 0
+        assert seen.out == "staging\tweb1\t\nPROD\tdb1\t\n\tbastion\tthe jump box\n"
+        assert seen.err == ""
+    }
+}
+
+test "an include that cannot be read is a warning, and one in a circle ends" {
+    provide { keyway.home.Accounts, std.os.Libc, std.sys.Tty.Live, NoExec } {
+        let seen = keyway_with([
+            ("config", "Include conf.d/a.conf %h/x\nHost a\n"),
+            ("conf.d/a.conf", "Include config\nHost b\n"),
+        ], ["ls"])?
+        assert seen.out == "a\tb\t\n\ta\t\n"
+        assert seen.err == "! /home/me/.ssh/config: skipped, include cycle\n! Include %h/x: skipped, %h is not supported\n"
+    }
+}
+
+test "the exact name wins over better and other matches" {
+    provide { keyway.home.Accounts, std.os.Libc, std.sys.Tty.Live, NoExec } {
+        let config = ("config", "Host web-2\nHost web\nHost web-3\n")
+        assert keyway_with([config.clone()], ["--print", "web"])?.out == "web\n"
+        let several = keyway_with([config.clone()], ["--print", "we"])?
+        assert several.status == 2 && several.out == ""
+        assert several.err.starts_with("several_matches: 3 hosts match \"we\"")
+    }
+}
+
+test "a loose match prints, but never with --non-interactive" {
+    provide { keyway.home.Accounts, std.os.Libc, std.sys.Tty.Live, NoExec } {
+        let config = ("config", "Host prod-db-1\nHost web\n")
+        assert keyway_with([config.clone()], ["--print", "pdb"])?.out == "prod-db-1\n"
+        let refused = keyway_with([config.clone()], ["--non-interactive", "--print", "pdb"])?
+        assert refused.status == 1 && refused.out == ""
+    }
+}
+
+test "no ssh on PATH is its own failure, after the command was said" {
+    provide { keyway.home.Accounts, std.os.Libc, std.sys.Tty.Live, NoExec } {
+        let missing = keyway_with([("config", "Host db\n")], ["db"])?
+        assert missing.status == 127 && missing.out == ""
+        assert missing.err == "ssh_failed: cannot run ssh: No such file or directory (os error 2)\n"
+    }
+}
+
+test "no host, no config and no match each say so" {
+    provide { keyway.home.Accounts, std.os.Libc, std.sys.Tty.Live, NoExec } {
+        assert keyway_with([], ["ls"])?.err.starts_with("config_error: cannot read /home/me/.ssh/config")
+        assert keyway_with([("config", "Host *\n")], ["ls"])?.err.starts_with("no_hosts: ")
+        let none = keyway_with([("config", "Host a\n")], ["ls", "zzz"])?
+        assert none.status == 1 && none.out == "" && none.err == ""
+    }
+}
+
+test "a Thai vowel mark is matched by itself" {
+    provide { keyway.home.Accounts, std.os.Libc, std.sys.Tty.Live, NoExec } {
+        let config = ("config", "Host ลูกค้า\nHost web\n")
+        assert keyway_with([config], ["--print", "ู"])?.out == "ลูกค้า\n"
+    }
+}
+
+test "a command line can be pasted back" {
+    assert keyway.shell_line(["ssh", "--", "it's"]) == "ssh -- 'it'\\''s'"
+    assert keyway.with_query("keyway ls", "-x a") == "keyway ls -- -x a"
+}
+
+priv fn some_config(mut t: std.Tape) -> str {
+    let pieces: Vec<str> = [
+        "Host ", "Host ", "Host ", "host=", "Include ", "Match all", "# ", "\n", "\n", "\n\n", " ", "\t", "\"", "!", "*", "?",
+        "a", "b", "web1", "db-2", "ลูกค้า", "\u{7}", "\u{202e}", "=", "'", "-x", "\r\n", "User me", "%d", "~/x",
+    ]
+    let text = ""
+    for _ in 0..t.pick(40) { text.push(pieces[t.pick(pieces.len())]) }
+    text
+}
+
+test "whatever the config, every row is a name ssh can take and no two rows share one" (_seed: u64, mut t: std.Tape) {
+    let text = some_config(mut t)
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Fs.make_dir_all("$HOME/.ssh")?
+        std.sys.Fs.write("$HOME/.ssh/config", std.bytes.of_str(text))?
+        let entries = try { keyway.config.load(HOME)?.entries.clone() } catch { keyway.config.LoadError { .. } => [] }
+        let names: Set<str> = Set.new()
+        for entry in entries {
+            assert keyway.config.is_literal(entry.host)
+            assert names.insert(entry.host.clone())
+        }
+    }
+}
+
+priv fn covers(text: str, ranges: Vec<keyway.rank.Range>) -> bool {
+    let at: u64 = 0
+    for range in ranges {
+        if range.from < at || range.to <= range.from || range.to > text.len() { return false }
+        at = range.to
+    }
+    let whole = ""
+    for run in keyway.runs(text, ranges) { whole.push(run.text) }
+    whole == text
+}
+
+test "whatever the query, matches are distinct rows and hits lie inside their text" (_seed: u64, mut t: std.Tape) {
+    let text = some_config(mut t)
+    let letters: Vec<str> = ["a", "b", "w", "1", "-", "2", "d", " ", "'", "^", "$$", "!", "\\", "ู", "ล", "A", "@"]
+    let query = ""
+    for _ in 0..t.pick(6) { query.push(letters[t.pick(letters.len())]) }
+    provide { std.sys.MemFs, std.sys.Env.Test } {
+        std.sys.Fs.make_dir_all("$HOME/.ssh")?
+        std.sys.Fs.write("$HOME/.ssh/config", std.bytes.of_str("Host web1 al\n# note b\nHost db-2\nHost ลูกค้า\n$text"))?
+        let entries = try { keyway.config.load(HOME)?.entries.clone() } catch { keyway.config.LoadError { .. } => [] }
+        let total = entries.len()
+        let picker = keyway.picker.Picker.new(move entries, query, keyway.history.Recents.none())
+        let seen: Set<u64> = Set.new()
+        for item in picker.matches {
+            assert item < total && seen.insert(item)
+            let hits = picker.ranker.hits(item)
+            let entry = picker.entry(item)
+            assert covers(entry.env, hits.env) && covers(entry.host, hits.host) && covers(entry.what, hits.what)
+        }
+    }
+}
